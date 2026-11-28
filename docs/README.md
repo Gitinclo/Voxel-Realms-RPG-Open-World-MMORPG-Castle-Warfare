@@ -49,13 +49,28 @@ This index classifies repository documentation strictly into **Implemented**, **
 
 ## 3. Architecture Decision Records & RFCs
 
-- **ADRs:** [`./adr/`](./adr/)
-- **RFC Template & Process:** [`./rfcs/TEMPLATE.md`](./rfcs/TEMPLATE.md) & [`../RFC_PROCESS.md`](../RFC_PROCESS.md)
+- **ADRs (`21` records):** [`./adr/README.md`](./adr/README.md) & [`./adr/TEMPLATE.md`](./adr/TEMPLATE.md)
+- **RFCs (`12` proposals):** [`./rfcs/README.md`](./rfcs/README.md), [`./rfcs/TEMPLATE.md`](./rfcs/TEMPLATE.md) & [`../RFC_PROCESS.md`](../RFC_PROCESS.md)
 
 ---
 
 ## 4. Operations, Security & Quality Runbooks
 
+- **Subsystem SRE Runbooks (`14` runbooks):** [`./runbooks/README.md`](./runbooks/README.md) & [`../runbooks/`](../runbooks/)
 - **Testing & Verification:** [`../test_strategy.md`](../test_strategy.md), [`../real-world QA.md`](../real-world%20QA.md), [`../determinism_validation.md`](../determinism_validation.md)
 - **Production Operations:** [`../deployment validation.md`](../deployment%20validation.md), [`../monitoring.md`](../monitoring.md), [`../backups.md`](../backups.md), [`../incident response.md`](../incident%20response.md), [`../environment hardening.md`](../environment%20hardening.md)
 - **Roadmap & Release History:** [`../ROADMAP.md`](../ROADMAP.md), [`../RELEASE_NOTES.md`](../RELEASE_NOTES.md), [`../dependency.md`](../dependency.md)
+
+---
+
+## 5. Deep Reference Catalogs (Module, API, Schema & Gameplay Guides)
+
+| Catalog                               | Entry Point                                                | Scope                                                                                                                                                     |
+| ------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Source Module Reference**           | [`./modules/README.md`](./modules/README.md)               | `109` TypeScript/TSX modules across `src/game/`, `src/components/`, `src/server/`, `src/db/`, `src/hooks/`, `src/lib/`, `src/types/`                      |
+| **HTTP API Operations (OpenAPI 3.2)** | [`./api/operations/README.md`](./api/operations/README.md) | `34` live Express 5 operations matching `docs/openapi.yaml`                                                                                               |
+| **Cloud SQL PostgreSQL Schema**       | [`./database/README.md`](./database/README.md)             | `7` Drizzle ORM tables (`users`, `commander_profiles`, `realm_saves`, `support_tickets`, `economy_accounts`, `economy_ledger_entries`, `realm_snapshots`) |
+| **Architecture Decision Records**     | [`./adr/README.md`](./adr/README.md)                       | `21` ADRs (`0001`–`0021`) covering rendering, auth, economy, protocol stack & security                                                                    |
+| **Request for Comments (RFCs)**       | [`./rfcs/README.md`](./rfcs/README.md)                     | `12` forward-looking RFCs (`RFC-0001`–`RFC-0012`) for multi-shard scaling & gameplay                                                                      |
+| **Subsystem SRE Runbooks**            | [`./runbooks/README.md`](./runbooks/README.md)             | `14` incident response & recovery runbooks                                                                                                                |
+| **Gameplay, World & Dev Guides**      | [`./guides/README.md`](./guides/README.md)                 | `21` domain handbooks covering combat, causality, siege sectors, species, weather & workflows                                                             |

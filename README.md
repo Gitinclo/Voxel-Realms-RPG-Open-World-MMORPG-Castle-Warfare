@@ -3,7 +3,7 @@
 **Last Updated:** `20/11/2026`  
 **Target Game Launch Date:** `30/03/2030` (`2030-03-30`)  
 **Canonical Maturity Status:** `Pre-Production Prototype` (`v1.5.0`)  
-**Verified Core Stack:** Node.js `v22.23.2` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.8` · Bun `1.4.4` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.3.8` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
+**Verified Core Stack:** Node.js `v22.23.5` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.9` · Bun `1.4.4` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.3.8` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
 
 [![Maturity: Pre-Production / Prototype](https://img.shields.io/badge/Maturity-Pre--Production_%2F_Prototype-f59e0b?style=flat-square)](./docs/README.md)
 [![Launch Date: 30/03/2030](https://img.shields.io/badge/Launch_Date-30%2F03%2F2030-0ea5e9?style=flat-square)](./ROADMAP.md)
@@ -43,7 +43,7 @@ _If you are an AI coding agent or contributor working on this repository, adhere
 - **Strict Constraints:**
   - Never commit `.env` files, private keys, API keys, or Android signing keystores (`*.jks`, `*.keystore`).
   - Always use `npm` (`package-lock.json`), and run `npm run lockfile:regenerate` + `bun install --lockfile-only` whenever [`package.json`](./package.json) changes so `npm run lockfile:verify` stays green.
-  - CI workflows and Docker images run on Node `26` LTS (`node:26-alpine`, `@types/node@26.6.6`, `firebase@13.4.0`), while `engines.node >=22.0.0` remains compatible with local Node 22 development environments.
+  - CI workflows and Docker images run on Node `26` LTS (`node:26-alpine`, `@types/node@26.6.10`, `firebase@13.4.0`), while `engines.node >=22.0.0` remains compatible with local Node 22 development environments.
   - Keep `tsc --noEmit` strict checks (`noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`), `@firebase/eslint-plugin-security-rules`, and Prettier passing across all edits (`npm run validate`).
   - Under Express `5.3.0` (`path-to-regexp` v8), always use named wildcard parameters (`/{*splat}`) rather than bare `*` in [`server.ts`](./server.ts).
 - **Source of Truth:**
@@ -56,10 +56,10 @@ _If you are an AI coding agent or contributor working on this repository, adhere
 
 Exact locked versions verified against [`package.json`](./package.json), [`package-lock.json`](./package-lock.json), and [`bun.lock`](./bun.lock) as of **`20/11/2026`**:
 
-- **Runtime & Package Managers:** Node.js `v22.23.2` (`engines.node >=22.0.0`; Docker `node:26-alpine`), npm `10.9.8` (`package-lock.json`), Bun `1.4.4` (`bun.lock`), plus native reference guardrails in C++20 via [`CMakeLists.txt`](./CMakeLists.txt) & [`vcpkg.json`](./vcpkg.json)
-- **Frontend Framework & Language:** React `19.3.1` (`react-dom@19.3.1`, `React.lazy` + `Suspense`), TypeScript `7.0.2` (strict), Vite `8.3.8` (`@vitejs/plugin-react@6.3.0`)
-- **3D WebGL2 & Data Visualization:** Three.js `0.187.0` (`@types/three@0.187.0`), `three-mesh-bvh@0.9.18`, `cannon-es@0.20.0`, `simplex-noise@4.0.3`, `@tweenjs/tween.js@25.0.0`, D3.js `7.9.2` (`@types/d3@7.4.3`)
-- **Styling & UI Icons/Motion:** Tailwind CSS `4.3.5` (`@tailwindcss/vite@4.3.5`), `autoprefixer@10.7.0`, `lucide-react@1.78.0`, `motion@14.14.0`, `canvas-confetti@1.9.4`
+- **Runtime & Package Managers:** Node.js `v22.23.5` (`engines.node >=22.0.0`; Docker `node:26-alpine`), npm `10.9.9` (`package-lock.json`), Bun `1.4.4` (`bun.lock`), plus native reference guardrails in C++20 via [`CMakeLists.txt`](./CMakeLists.txt) & [`vcpkg.json`](./vcpkg.json)
+- **Frontend Framework & Language:** React `19.3.1` (`react-dom@19.3.1`, `@types/react@19.3.3`, `React.lazy` + `Suspense`), TypeScript `7.0.2` (strict), Vite `8.3.8` (`@vitejs/plugin-react@6.3.0`)
+- **3D WebGL2 & Data Visualization:** Three.js `0.187.0` (`@types/three@0.187.0`), `three-mesh-bvh@0.10.0`, `cannon-es@0.20.0`, `simplex-noise@4.0.3`, `@tweenjs/tween.js@25.0.0`, D3.js `7.9.2` (`@types/d3@7.4.3`)
+- **Styling & UI Icons/Motion:** Tailwind CSS `4.3.5` (`@tailwindcss/vite@4.3.5`), `autoprefixer@10.7.0`, `lucide-react@1.80.0`, `motion@14.14.0`, `canvas-confetti@1.9.4`
 - **Backend & Real-Time Networking:** Express `5.3.0` (`@types/express@5.0.6`), Node HTTP + RFC 6455 WebSocket (`/ws/siege` 20Hz tick loop), `dotenv@18.0.10`, `tsx@4.23.15`
 - **Database, Auth & AI SDK:** PostgreSQL (`pg@8.23.1`) + Drizzle ORM `0.45.4` (`drizzle-kit@0.31.11`), Firebase `13.4.0`, Firebase Admin `14.5.1`, `@google/genai@3.6.1`
 - **Testing & Quality Tooling:** `tsx --test` (`279` tests across `52` files), Playwright `1.65.1`, 4-hour `k6`/`Artillery` soak suites (`loadtest/`), ESLint `10.15.0` + `@firebase/eslint-plugin-security-rules@0.0.2`, Prettier `3.10.1`
@@ -626,7 +626,7 @@ To ensure complete engineering clarity and prevent over-claiming what runs insid
 
 ### Prerequisites
 
-- **Node.js**: Version 22+ (`engines.node >=22.0.0`, validated on Node.js `v22.23.2` LTS)
+- **Node.js**: Version 22+ (`engines.node >=22.0.0`, validated on Node.js `v22.23.5` LTS)
 - **Package Manager**: `npm` (with synchronized [`package-lock.json`](./package-lock.json) and [`bun.lock`](./bun.lock))
 
 ### Installation
@@ -745,6 +745,7 @@ npm run test:rules    # Run Firestore security rule & Dirty Dozen adversarial te
 │   └── verify-readiness.ts            # Live production server load, economy, exploit, crash-recovery & SIGTERM suite
 ├── src/
 │   ├── components/                    # React 19 UI Modals (lazy-loaded) & HUD Overlays
+│   │   ├── ActionCombatOverlay.tsx    # Real-time action combat strip (Z/X/C/Ctrl/G), stamina/HP ghost bar & radial vignette
 │   │   ├── AdminConsoleModal.tsx      # GM cheats, T20 spawner, RBAC, 256x256 chunk grid debug toggle & Omniverse hub
 │   │   ├── CastleModal.tsx            # Citadel Lv 0-100 upgrade & 10-Era progression UI
 │   │   ├── CharacterCreationModal.tsx # 100-Species selector, Tier filters, 3D turntable & Admin permission gate
@@ -759,8 +760,8 @@ npm run test:rules    # Run Firestore security rule & Dirty Dozen adversarial te
 │   │   ├── DailyLoginModal.tsx        # 7-day login decrees & Veteran Scroll sanctum
 │   │   ├── DailyMissionModal.tsx      # Repeatable cultivation-scaled Daily Mission board, rerolls & milestone chests
 │   │   ├── EulaModal.tsx              # Interactive End User License Agreement (EULA v1.5.0) & receipt viewer
-│   │   ├── GameCanvas.tsx             # Three.js 3D viewport, voxel renderer & raycaster
-│   │   ├── GameHUD.tsx                # Platform-scaled top bar, touch controls, command dock & More hub drawer
+│   │   ├── GameCanvas.tsx             # Three.js 3D viewport, 600-cap combat particle pool, Domain aura ring & BVH raycaster
+│   │   ├── GameHUD.tsx                # Platform-scaled top bar, dynamic zone badge, Pause trigger, touch controls & command dock
 │   │   ├── GmailModal.tsx             # Gmail Dispatch Center (inbox, labels, compose & confirm gates)
 │   │   ├── GoogleSignInButton.tsx     # Official Google Identity Material Sign-In button (compact & standard)
 │   │   ├── HeroModal.tsx              # Hero ascension, tavern summons, skins & Avatar/Clones/Shadows console
@@ -768,6 +769,7 @@ npm run test:rules    # Run Firestore security rule & Dirty Dozen adversarial te
 │   │   ├── LoreHistoryModal.tsx       # 7 Epochs, 12 Dynastic Annals, Auto-Populating Codex & 10^100 Akashic Stream
 │   │   ├── MarketplaceModal.tsx       # Commodity Exchange, Caravan Barter, D3 sparklines & Bulk Trade Liquidity Matrix
 │   │   ├── Minimap.tsx                # Collapsible platform-scaled tactical minimap radar & waypoint overlay
+│   │   ├── PauseMenuModal.tsx         # Esc Pause & Ascendant Arsenal (4-Class switcher, Gold Provisions & Causality v2 inspector)
 │   │   ├── ResourceGatherModal.tsx    # Lv 1-10 resource node extraction & march queues
 │   │   ├── TitleScreen.tsx            # Responsive mobile/desktop startup overlay, Realm Systems sheet & quick triggers
 │   │   ├── TroopBarracksModal.tsx     # T1-T20 troop recruitment & live training queue
@@ -786,7 +788,9 @@ npm run test:rules    # Run Firestore security rule & Dirty Dozen adversarial te
 │   │   ├── migrationCheck.test.ts     # Schema & Drizzle table migration verification tests
 │   │   ├── schema.ts                  # 7 PostgreSQL tables (users, commander_profiles, realm_saves, support_tickets, economy_*)
 │   │   └── users.ts                   # Server-side parameterized queries & bounds sanitization
-│   ├── game/                          # Pure Decoupled Game Engine & 36 Unit Test Suites
+│   ├── game/                          # Pure Decoupled Game Engine & 38 Unit Test Suites
+│   │   ├── actionCombat.ts            # 4 Combat Classes, Status Bitmask, Stamina/Dash, Combo/Streak, Domain Lv.1-999, Zones & Gold Shop
+│   │   ├── actionCombat.test.ts       # Action Combat, Domain milestones, Radial Zones, Shade Kiter FSM & Provisions unit tests
 │   │   ├── adminModeration.ts         # Root RBAC (creatergame31@gmail.com), moderation & tickets
 │   │   ├── adminModeration.test.ts    # Admin, GM, Moderator & contact unit tests
 │   │   ├── androidDependencies.ts     # Android Gradle version catalog (10 OSS libs) consistency engine
@@ -861,7 +865,9 @@ npm run test:rules    # Run Firestore security rule & Dirty Dozen adversarial te
 │   │   ├── weather.ts                 # Weather cycle & gathering/combat multipliers
 │   │   ├── weather.test.ts            # Weather system unit tests
 │   │   ├── worldAI.ts                 # A* pathfinding, Lv 1-1000 monsters & NPC state machines
-│   │   └── worldAI.test.ts            # World AI & pathfinding unit tests
+│   │   ├── worldAI.test.ts            # World AI & pathfinding unit tests
+│   │   ├── worldCausalityEngine.ts    # Priority-sorted Causality Engine v2 (SINGLE/AND/OR/NOT) with 10 open-world rules
+│   │   └── worldCausalityEngine.test.ts # Causality Engine v2 priority, combinator, cooldown & maxFires unit tests
 │   ├── hooks/                         # Custom React Lifecycle & Simulation Hooks
 │   │   ├── useDailySystems.ts         # Daily login & daily mission progression hook
 │   │   ├── useLoreAndEula.ts          # Lore codex auto-population & EULA acceptance hook
@@ -1088,7 +1094,7 @@ Before tagging or publishing a release, confirm all release gates pass:
 - [x] `npm run lint` (`tsc --noEmit`) and `npm run lint:rules` (`eslint firestore.rules`) pass with zero errors
 - [x] `npm audit --audit-level=high` reports 0 high/critical vulnerabilities
 - [x] `npx prettier --check .` verifies 100% consistent code formatting across all files
-- [x] `npm test` passes all 267 unit, open-world chunk streaming/debug grid, Clan Diplomacy, Daily Mission, HUD scale, economy, DB transaction, liquidity, protocol, infra, security, EULA/Legal, visual diff, lockfile, and Firestore rule tests across 50 TypeScript test files (`109` cross-system invariants)
+- [x] `npm test` passes all 279 unit, Action Combat/Domain/Causality v2, open-world chunk streaming/debug grid, Clan Diplomacy, Daily Mission, HUD scale, economy, DB transaction, liquidity, protocol, infra, security, EULA/Legal, visual diff, lockfile, and Firestore rule tests across 52 TypeScript test files (`109` cross-system invariants)
 - [x] `npm run validate`, `npm run verify:ops`, and `npm run verify:e2e` pass cleanly against isolated production servers and headless Chromium (`6` modal baselines)
 - [x] `npm run build` succeeds with zero oversized-chunk warnings (`codeSplitting.groups` under `dist/`)
 - [x] Multi-stage non-root `Dockerfile` (`node:26-alpine` + `nginx:1.31-alpine`), `.dockerignore`, `nginx.conf`, and `DEPLOYMENT.md` are up to date
@@ -1101,8 +1107,8 @@ Before tagging or publishing a release, confirm all release gates pass:
 
 ## 🛠️ Tech Stack
 
-- **Framework**: React `19.3.1` (with `React.lazy` & `Suspense` on-demand modal code-splitting + `motion@14.14.0`)
-- **3D Graphics & Spatial Engine**: Three.js `0.187.0` (WebGL2 PBR + HDR Bloom + adaptive software fallback), `three-mesh-bvh` (`0.9.18` `MeshBVH` O(log N) raycasting), `simplex-noise` (`4.0.3` 2D/3D/4D procedural terrain/cavern synthesis), `cannon-es` (`0.20.0` 3D rigid-body physics, siege ballistics & 3-regime object collision solver [`Physics.md`](./Physics.md)), `@tweenjs/tween.js` (`25.0.0` camera & combat interpolation)
+- **Framework**: React `19.3.1` (`@types/react@19.3.3`, with `React.lazy` & `Suspense` on-demand modal code-splitting + `motion@14.14.0`)
+- **3D Graphics & Spatial Engine**: Three.js `0.187.0` (WebGL2 PBR + HDR Bloom + adaptive software fallback), `three-mesh-bvh` (`0.10.0` `MeshBVH` O(log N) raycasting), `simplex-noise` (`4.0.3` 2D/3D/4D procedural terrain/cavern synthesis), `cannon-es` (`0.20.0` 3D rigid-body physics, siege ballistics & 3-regime object collision solver [`Physics.md`](./Physics.md)), `@tweenjs/tween.js` (`25.0.0` camera & combat interpolation)
 - **Hierarchy & Data Visualization**: D3.js (`7.9.2`: `d3-hierarchy`, `d3-zoom`, `d3-selection`)
 - **Backend, Authoritative Anti-Cheat & Real-Time Networking**: Express `5.3.0` (`/{*splat}` SPA fallback, `@types/express@5.0.6`) + Node.js HTTP & RFC 6455 WebSocket (`/ws/siege`) + `dotenv@18.0.10` + Authoritative Anti-Cheat Engine (`src/game/antiCheat.ts`, `/api/online/anti-cheat`) + HMAC-SHA256 Sessions + Atomic `.bak` Persistence
 - **Cloud Database & Auth**: Cloud SQL (PostgreSQL `pg@8.23.1` + Drizzle ORM `0.45.4`), Firebase Authentication (`13.4.0`), Firebase Admin SDK (`14.5.1`), Cloud Firestore (`firestore.rules` + `firebase-blueprint.json`)
@@ -1110,7 +1116,7 @@ Before tagging or publishing a release, confirm all release gates pass:
 - **Styling**: Tailwind CSS v4 (`4.3.5`, `@tailwindcss/vite@4.3.5`, `autoprefixer@10.7.0`)
 - **Language**: TypeScript `7.0.2` (Strict) & C++20 (`vcpkg.json`: `entt`, `fmt`, `glm`, `sdl2`, `bullet3`, `fastnoise2`, `recastnavigation`, `enet`, `lz4`, `gtest`)
 - **Bundler**: Vite `8.3.8` (`@vitejs/plugin-react@6.3.0` Rolldown `codeSplitting.groups` vendor chunk splitting)
-- **Icons**: Lucide React (`1.78.0`)
+- **Icons**: Lucide React (`1.80.0`)
 - **Audio**: Web Audio API Procedural Synthesizer
 - **CI/CD & Security Linting**: GitHub Actions (`build.yml`, `release.yml`, Node `26` LTS), ESLint `10.15.0` (`@firebase/eslint-plugin-security-rules@0.0.2`), Prettier `3.10.1`, Playwright `1.65.1`, `clang-tidy`, `clang-format`
 
