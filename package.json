@@ -65,7 +65,7 @@
     "three": "0.187.0",
     "three-mesh-bvh": "0.10.0",
     "tsx": "4.23.15",
-    "vite": "8.3.8"
+    "vite": "8.4.1"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "0.0.2",
