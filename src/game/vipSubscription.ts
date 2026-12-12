@@ -11,6 +11,9 @@ export type VipTierId = 'free' | 'silver_vanguard' | 'golden_immortal' | 'celest
 
 export type BillingCycle = 'monthly' | 'annual';
 
+export type VipLifecycleStatus =
+  'FREE' | 'TRIALING' | 'ACTIVE' | 'GRACE_PERIOD' | 'PAST_DUE' | 'CANCELED' | 'EXPIRED' | 'REVOKED';
+
 export interface VipDailyStipend {
   diamonds: bigint;
   spiritStones: bigint;
@@ -29,6 +32,9 @@ export interface VipTierConfig {
   accentColor: 'slate' | 'cyan' | 'amber' | 'purple';
   monthlyPriceUsd: string;
   annualPriceUsd: string;
+  /** Integer minor-unit USD cents (zero floating-point drift) */
+  monthlyPriceCents: number;
+  annualPriceCents: number;
   monthlyDiamondCost: bigint;
   annualDiamondCost: bigint;
   instantActivationDiamonds: bigint;
@@ -58,11 +64,21 @@ export interface PersistedVipSubscriptionState {
   totalStipendsClaimed: number;
   vipLoyaltyPoints: number;
   simulatedVipDayOffset: number;
+  /** Explicit deterministic lifecycle state (defaults gracefully for legacy snapshots) */
+  lifecycleStatus?: VipLifecycleStatus;
+  /** Monotonic event timestamp (epoch ms) guarding against out-of-order replays */
+  lastEventTimestampMs?: number;
+  /** Bounded list of processed webhook/billing event idempotency keys (max 64) */
+  processedEventIds?: string[];
+  /** Grace period remaining days when payment retry is pending */
+  graceDaysRemaining?: number;
 }
 
 export interface VipSubscriptionEvaluation {
   tierConfig: VipTierConfig;
+  lifecycleStatus: VipLifecycleStatus;
   isActiveSubscriber: boolean;
+  inGracePeriod: boolean;
   canClaimDailyStipend: boolean;
   vipLoyaltyLevel: number;
   nextLevelPointsRequired: number;
@@ -84,6 +100,8 @@ export const VIP_TIER_CONFIGS: Record<VipTierId, VipTierConfig> = {
     accentColor: 'slate',
     monthlyPriceUsd: '$0.00',
     annualPriceUsd: '$0.00',
+    monthlyPriceCents: 0,
+    annualPriceCents: 0,
     monthlyDiamondCost: 0n,
     annualDiamondCost: 0n,
     instantActivationDiamonds: 0n,
@@ -128,6 +146,8 @@ export const VIP_TIER_CONFIGS: Record<VipTierId, VipTierConfig> = {
     accentColor: 'cyan',
     monthlyPriceUsd: '$4.99',
     annualPriceUsd: '$47.88',
+    monthlyPriceCents: 499,
+    annualPriceCents: 4788,
     monthlyDiamondCost: 12_500n,
     annualDiamondCost: 120_000n,
     instantActivationDiamonds: 6_000n,
@@ -173,6 +193,8 @@ export const VIP_TIER_CONFIGS: Record<VipTierId, VipTierConfig> = {
     accentColor: 'amber',
     monthlyPriceUsd: '$9.99',
     annualPriceUsd: '$95.88',
+    monthlyPriceCents: 999,
+    annualPriceCents: 9588,
     monthlyDiamondCost: 25_000n,
     annualDiamondCost: 240_000n,
     instantActivationDiamonds: 15_000n,
@@ -218,6 +240,8 @@ export const VIP_TIER_CONFIGS: Record<VipTierId, VipTierConfig> = {
     accentColor: 'purple',
     monthlyPriceUsd: '$19.99',
     annualPriceUsd: '$191.88',
+    monthlyPriceCents: 1999,
+    annualPriceCents: 19188,
     monthlyDiamondCost: 50_000n,
     annualDiamondCost: 480_000n,
     instantActivationDiamonds: 45_000n,
@@ -273,6 +297,10 @@ export const INITIAL_VIP_SUBSCRIPTION_STATE: PersistedVipSubscriptionState = {
   totalStipendsClaimed: 0,
   vipLoyaltyPoints: 250, // Starts at VIP Loyalty Lv.1
   simulatedVipDayOffset: 0,
+  lifecycleStatus: 'FREE',
+  lastEventTimestampMs: 0,
+  processedEventIds: [],
+  graceDaysRemaining: 0,
 };
 
 /**
@@ -344,22 +372,52 @@ export interface VipAccessCheckResult {
  * Evaluates current VIP subscription status, multipliers, and daily stipend eligibility.
  * Enforces strict validation so expired, unsubscribed, or malformed states always resolve to 'free'.
  */
-export function evaluateVipSubscription(
-  state: PersistedVipSubscriptionState,
-  currentDateKey: string
-): VipSubscriptionEvaluation {
+export function resolveVipLifecycleStatus(
+  state: PersistedVipSubscriptionState
+): VipLifecycleStatus {
   const hasValidPaidTier =
     state.activeTier === 'silver_vanguard' ||
     state.activeTier === 'golden_immortal' ||
     state.activeTier === 'celestial_sovereign';
 
-  const isActiveSubscriber =
-    hasValidPaidTier &&
+  const hasValidRemainingDays =
     typeof state.expiresAtDaysRemaining === 'number' &&
     Number.isFinite(state.expiresAtDaysRemaining) &&
     state.expiresAtDaysRemaining > 0 &&
     typeof state.subscribedAtDateKey === 'string' &&
     state.subscribedAtDateKey.trim().length > 0;
+
+  if (state.lifecycleStatus === 'REVOKED') return 'REVOKED';
+  if (!hasValidPaidTier) return 'FREE';
+
+  if (state.lifecycleStatus === 'GRACE_PERIOD') {
+    const graceDays = typeof state.graceDaysRemaining === 'number' ? state.graceDaysRemaining : 0;
+    return graceDays > 0 || hasValidRemainingDays ? 'GRACE_PERIOD' : 'EXPIRED';
+  }
+  if (state.lifecycleStatus === 'PAST_DUE') return 'PAST_DUE';
+  if (state.lifecycleStatus === 'EXPIRED') return 'EXPIRED';
+  if (state.lifecycleStatus === 'CANCELED') {
+    return hasValidRemainingDays ? 'CANCELED' : 'EXPIRED';
+  }
+  if (state.lifecycleStatus === 'TRIALING') {
+    return hasValidRemainingDays ? 'TRIALING' : 'EXPIRED';
+  }
+  return hasValidRemainingDays ? 'ACTIVE' : 'EXPIRED';
+}
+
+export function evaluateVipSubscription(
+  state: PersistedVipSubscriptionState,
+  currentDateKey: string
+): VipSubscriptionEvaluation {
+  const lifecycleStatus = resolveVipLifecycleStatus(state);
+  const inGracePeriod = lifecycleStatus === 'GRACE_PERIOD';
+  const entitledStatuses = new Set<VipLifecycleStatus>([
+    'TRIALING',
+    'ACTIVE',
+    'GRACE_PERIOD',
+    'CANCELED',
+  ]);
+  const isActiveSubscriber = entitledStatuses.has(lifecycleStatus);
 
   const effectiveTierId: VipTierId = isActiveSubscriber ? state.activeTier : 'free';
   const tierConfig = VIP_TIER_CONFIGS[effectiveTierId] || VIP_TIER_CONFIGS.free;
@@ -378,7 +436,9 @@ export function evaluateVipSubscription(
 
   return {
     tierConfig,
+    lifecycleStatus,
     isActiveSubscriber,
+    inGracePeriod,
     canClaimDailyStipend,
     vipLoyaltyLevel: loyalty.level,
     nextLevelPointsRequired: loyalty.nextLevelPointsRequired,
@@ -579,6 +639,8 @@ export function activateVipSubscription(
         activeTier: 'free',
         expiresAtDaysRemaining: 0,
         autoRenewEnabled: false,
+        lifecycleStatus: 'FREE',
+        graceDaysRemaining: 0,
       },
       instantBonusDiamonds: 0n,
       pointsAdded: 0,
@@ -604,6 +666,8 @@ export function activateVipSubscription(
         : cycleDays,
       autoRenewEnabled: true,
       vipLoyaltyPoints: prevState.vipLoyaltyPoints + pointsAdded,
+      lifecycleStatus: 'ACTIVE',
+      graceDaysRemaining: 0,
     },
     instantBonusDiamonds,
     pointsAdded,
@@ -665,5 +729,309 @@ export function applyVipDiscountToCosts(
     grain: (baseCosts.grain * multiplier) / 100n,
     oil: (baseCosts.oil * multiplier) / 100n,
     diamond: (baseCosts.diamond * multiplier) / 100n,
+  };
+}
+
+// ============================================================================
+// DETERMINISTIC 8-STATE VIP SUBSCRIPTION LIFECYCLE ENGINE
+// ============================================================================
+
+export const MAX_VIP_PROCESSED_EVENT_IDS = 64;
+
+export const VIP_LIFECYCLE_TRANSITIONS: Readonly<
+  Record<VipLifecycleStatus, ReadonlySet<VipLifecycleStatus>>
+> = {
+  FREE: new Set(['FREE', 'TRIALING', 'ACTIVE']),
+  TRIALING: new Set(['TRIALING', 'ACTIVE', 'CANCELED', 'EXPIRED', 'REVOKED']),
+  ACTIVE: new Set(['ACTIVE', 'GRACE_PERIOD', 'PAST_DUE', 'CANCELED', 'EXPIRED', 'REVOKED']),
+  GRACE_PERIOD: new Set(['GRACE_PERIOD', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED', 'REVOKED']),
+  PAST_DUE: new Set(['PAST_DUE', 'ACTIVE', 'GRACE_PERIOD', 'EXPIRED', 'REVOKED']),
+  CANCELED: new Set(['CANCELED', 'ACTIVE', 'EXPIRED', 'REVOKED', 'FREE']),
+  EXPIRED: new Set(['EXPIRED', 'FREE', 'ACTIVE', 'TRIALING']),
+  REVOKED: new Set(['REVOKED', 'FREE', 'ACTIVE']),
+};
+
+export function canTransitionVipLifecycle(
+  from: VipLifecycleStatus,
+  to: VipLifecycleStatus
+): boolean {
+  return VIP_LIFECYCLE_TRANSITIONS[from]?.has(to) ?? false;
+}
+
+export type VipBillingEventType =
+  | 'TRIAL_STARTED'
+  | 'SUBSCRIPTION_ACTIVATED'
+  | 'SUBSCRIPTION_RENEWED'
+  | 'PAYMENT_GRACE_ENTERED'
+  | 'PAYMENT_PAST_DUE'
+  | 'SUBSCRIPTION_CANCELED'
+  | 'SUBSCRIPTION_EXPIRED'
+  | 'SUBSCRIPTION_REVOKED';
+
+export interface VipLifecycleEvent {
+  eventId: string;
+  eventTimestampMs: number;
+  eventType: VipBillingEventType;
+  targetTier?: VipTierId;
+  billingCycle?: BillingCycle;
+  dateKey?: string;
+  graceDays?: number;
+}
+
+export interface VipLifecycleTransitionResult {
+  applied: boolean;
+  idempotentReplay: boolean;
+  rejectedReason: string | null;
+  previousStatus: VipLifecycleStatus;
+  nextStatus: VipLifecycleStatus;
+  nextState: PersistedVipSubscriptionState;
+  instantBonusDiamonds: bigint;
+  pointsAdded: number;
+}
+
+function mapEventToTargetStatus(eventType: VipBillingEventType): VipLifecycleStatus {
+  switch (eventType) {
+    case 'TRIAL_STARTED':
+      return 'TRIALING';
+    case 'SUBSCRIPTION_ACTIVATED':
+    case 'SUBSCRIPTION_RENEWED':
+      return 'ACTIVE';
+    case 'PAYMENT_GRACE_ENTERED':
+      return 'GRACE_PERIOD';
+    case 'PAYMENT_PAST_DUE':
+      return 'PAST_DUE';
+    case 'SUBSCRIPTION_CANCELED':
+      return 'CANCELED';
+    case 'SUBSCRIPTION_EXPIRED':
+      return 'EXPIRED';
+    case 'SUBSCRIPTION_REVOKED':
+      return 'REVOKED';
+  }
+}
+
+/**
+ * Formats integer minor-unit USD cents without floating-point rounding drift.
+ */
+export function formatMinorUnitsUsd(cents: number): string {
+  const safe = Math.max(0, Math.trunc(cents));
+  const dollars = Math.floor(safe / 100);
+  const rem = safe % 100;
+  return `$${dollars}.${String(rem).padStart(2, '0')}`;
+}
+
+/**
+ * Computes integer annual savings percentage from minor-unit cents (no floats).
+ */
+export function computeAnnualSavingsPct(tier: VipTierConfig): number {
+  const fullYearlyCents = tier.monthlyPriceCents * 12;
+  if (fullYearlyCents <= 0 || tier.annualPriceCents >= fullYearlyCents) return 0;
+  return Math.round(((fullYearlyCents - tier.annualPriceCents) * 100) / fullYearlyCents);
+}
+
+/**
+ * Deterministic VIP subscription state-machine reducer enforcing:
+ *  1. Idempotency key deduplication (`processedEventIds`)
+ *  2. Monotonic timestamp ordering (`eventTimestampMs >= lastEventTimestampMs`)
+ *  3. Explicit transition matrix validation (`VIP_LIFECYCLE_TRANSITIONS`)
+ *  4. Non-destructive downgrade (loyalty points & stipend history are always preserved)
+ */
+export function applyVipLifecycleEvent(
+  prevState: PersistedVipSubscriptionState,
+  event: VipLifecycleEvent
+): VipLifecycleTransitionResult {
+  const previousStatus = resolveVipLifecycleStatus(prevState);
+  const processedIds = prevState.processedEventIds ?? [];
+
+  if (!event.eventId || event.eventId.trim().length < 3 || event.eventId.length > 128) {
+    return {
+      applied: false,
+      idempotentReplay: false,
+      rejectedReason: 'Invalid eventId; must be 3..128 characters.',
+      previousStatus,
+      nextStatus: previousStatus,
+      nextState: prevState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  if (processedIds.includes(event.eventId)) {
+    return {
+      applied: false,
+      idempotentReplay: true,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: previousStatus,
+      nextState: prevState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  const lastTs = prevState.lastEventTimestampMs ?? 0;
+  if (!Number.isFinite(event.eventTimestampMs) || event.eventTimestampMs < lastTs) {
+    return {
+      applied: false,
+      idempotentReplay: false,
+      rejectedReason: `Out-of-order billing event timestamp (${event.eventTimestampMs} < ${lastTs}).`,
+      previousStatus,
+      nextStatus: previousStatus,
+      nextState: prevState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  const targetStatus = mapEventToTargetStatus(event.eventType);
+  if (!canTransitionVipLifecycle(previousStatus, targetStatus)) {
+    return {
+      applied: false,
+      idempotentReplay: false,
+      rejectedReason: `Illegal VIP lifecycle transition from ${previousStatus} to ${targetStatus}.`,
+      previousStatus,
+      nextStatus: previousStatus,
+      nextState: prevState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  const nextProcessedIds = [...processedIds, event.eventId].slice(-MAX_VIP_PROCESSED_EVENT_IDS);
+  const dateKey = event.dateKey || new Date(event.eventTimestampMs).toISOString().slice(0, 10);
+
+  if (event.eventType === 'TRIAL_STARTED') {
+    const tier =
+      event.targetTier && event.targetTier !== 'free' ? event.targetTier : 'silver_vanguard';
+    const nextState: PersistedVipSubscriptionState = {
+      ...prevState,
+      activeTier: tier,
+      billingCycle: event.billingCycle ?? 'monthly',
+      subscribedAtDateKey: dateKey,
+      expiresAtDaysRemaining: 7,
+      autoRenewEnabled: true,
+      lifecycleStatus: 'TRIALING',
+      lastEventTimestampMs: event.eventTimestampMs,
+      processedEventIds: nextProcessedIds,
+      graceDaysRemaining: 0,
+    };
+    return {
+      applied: true,
+      idempotentReplay: false,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: 'TRIALING',
+      nextState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  if (event.eventType === 'SUBSCRIPTION_ACTIVATED' || event.eventType === 'SUBSCRIPTION_RENEWED') {
+    const tier =
+      event.targetTier ??
+      (prevState.activeTier !== 'free' ? prevState.activeTier : 'silver_vanguard');
+    const cycle = event.billingCycle ?? prevState.billingCycle ?? 'monthly';
+    const activated = activateVipSubscription(prevState, tier, cycle, dateKey);
+    const nextState: PersistedVipSubscriptionState = {
+      ...activated.nextState,
+      lifecycleStatus: tier === 'free' ? 'FREE' : 'ACTIVE',
+      lastEventTimestampMs: event.eventTimestampMs,
+      processedEventIds: nextProcessedIds,
+      graceDaysRemaining: 0,
+    };
+    return {
+      applied: true,
+      idempotentReplay: false,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: nextState.lifecycleStatus ?? 'ACTIVE',
+      nextState,
+      instantBonusDiamonds: activated.instantBonusDiamonds,
+      pointsAdded: activated.pointsAdded,
+    };
+  }
+
+  if (event.eventType === 'PAYMENT_GRACE_ENTERED') {
+    const graceDays = Math.min(14, Math.max(1, Math.trunc(event.graceDays ?? 5)));
+    const nextState: PersistedVipSubscriptionState = {
+      ...prevState,
+      lifecycleStatus: 'GRACE_PERIOD',
+      graceDaysRemaining: graceDays,
+      lastEventTimestampMs: event.eventTimestampMs,
+      processedEventIds: nextProcessedIds,
+    };
+    return {
+      applied: true,
+      idempotentReplay: false,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: 'GRACE_PERIOD',
+      nextState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  if (event.eventType === 'PAYMENT_PAST_DUE') {
+    const nextState: PersistedVipSubscriptionState = {
+      ...prevState,
+      lifecycleStatus: 'PAST_DUE',
+      graceDaysRemaining: 0,
+      lastEventTimestampMs: event.eventTimestampMs,
+      processedEventIds: nextProcessedIds,
+    };
+    return {
+      applied: true,
+      idempotentReplay: false,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: 'PAST_DUE',
+      nextState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  if (event.eventType === 'SUBSCRIPTION_CANCELED') {
+    // Non-destructive cancel: keeps access until expiresAtDaysRemaining runs out
+    const nextState: PersistedVipSubscriptionState = {
+      ...prevState,
+      autoRenewEnabled: false,
+      lifecycleStatus: prevState.expiresAtDaysRemaining > 0 ? 'CANCELED' : 'EXPIRED',
+      lastEventTimestampMs: event.eventTimestampMs,
+      processedEventIds: nextProcessedIds,
+    };
+    return {
+      applied: true,
+      idempotentReplay: false,
+      rejectedReason: null,
+      previousStatus,
+      nextStatus: nextState.lifecycleStatus ?? 'CANCELED',
+      nextState,
+      instantBonusDiamonds: 0n,
+      pointsAdded: 0,
+    };
+  }
+
+  // SUBSCRIPTION_EXPIRED or SUBSCRIPTION_REVOKED — non-destructive downgrade (retains loyalty & history)
+  const nextState: PersistedVipSubscriptionState = {
+    ...prevState,
+    activeTier: event.eventType === 'SUBSCRIPTION_REVOKED' ? 'free' : prevState.activeTier,
+    expiresAtDaysRemaining: 0,
+    autoRenewEnabled: false,
+    graceDaysRemaining: 0,
+    lifecycleStatus: targetStatus,
+    lastEventTimestampMs: event.eventTimestampMs,
+    processedEventIds: nextProcessedIds,
+  };
+  return {
+    applied: true,
+    idempotentReplay: false,
+    rejectedReason: null,
+    previousStatus,
+    nextStatus: targetStatus,
+    nextState,
+    instantBonusDiamonds: 0n,
+    pointsAdded: 0,
   };
 }

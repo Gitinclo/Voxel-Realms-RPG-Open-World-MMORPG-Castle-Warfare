@@ -114,6 +114,10 @@ const MODAL_LOADERS = {
   eula: () => import('./components/EulaModal').then((m) => ({ default: m.EulaModal })),
   marketplace: () =>
     import('./components/MarketplaceModal').then((m) => ({ default: m.MarketplaceModal })),
+  orbital_planet: () =>
+    import('./components/OrbitalPlanetOverlay').then((m) => ({
+      default: m.OrbitalPlanetOverlay,
+    })),
 } as const;
 
 type PrefetchableModalKey = keyof typeof MODAL_LOADERS;
@@ -168,6 +172,7 @@ const CosmologicalAdminModal = lazy(MODAL_LOADERS.cosmological_admin);
 const GmailModal = lazy(MODAL_LOADERS.gmail);
 const EulaModal = lazy(MODAL_LOADERS.eula);
 const MarketplaceModal = lazy(MODAL_LOADERS.marketplace);
+const OrbitalPlanetOverlay = lazy(MODAL_LOADERS.orbital_planet);
 import { ChunkGridDebugOverlay } from './components/ChunkGridDebugOverlay';
 import { ActionCombatOverlay, ActionCombatTrigger } from './components/ActionCombatOverlay';
 import { PauseMenuModal } from './components/PauseMenuModal';
@@ -272,7 +277,8 @@ type ActiveModal =
   | 'cosmological_admin'
   | 'gmail'
   | 'eula'
-  | 'marketplace';
+  | 'marketplace'
+  | 'orbital_planet';
 
 export default function App() {
   const {
@@ -641,6 +647,7 @@ export default function App() {
     handleTeleportToWaypoint,
     handleTeleportToCoordinates,
     handleForwardBlink,
+    handlePlanetarySurfaceDrop,
   } = useSovereignFlightAndTeleport({
     activeAccountEmail,
     godmode,
@@ -2754,6 +2761,7 @@ export default function App() {
           onOpenGmail={() => setActiveModal('gmail')}
           onOpenEula={() => setActiveModal('eula')}
           onOpenMarketplace={() => setActiveModal('marketplace')}
+          onOpenOrbitalPlanet={() => setActiveModal('orbital_planet')}
           authUserEmail={authUser?.email ?? null}
           authLoading={authLoading}
           isSyncingAccount={isSyncingAccount}
@@ -2877,6 +2885,7 @@ export default function App() {
           activeZoneName={activeWorldZone.name}
           activeZoneSafe={activeWorldZone.safe}
           onOpenPause={() => setGameState('paused')}
+          onOpenOrbitalPlanet={() => setActiveModal('orbital_planet')}
         />
       )}
 
@@ -3455,6 +3464,17 @@ export default function App() {
             onAcceptEula={handleAcceptEula}
             onRevokeEula={handleRevokeEula}
             onClose={() => setActiveModal('none')}
+          />
+        )}
+
+        {activeModal === 'orbital_planet' && (
+          <OrbitalPlanetOverlay
+            onClose={() => setActiveModal('none')}
+            onLandOnSurface={(band) => {
+              setActiveModal('none');
+              setGameState('playing');
+              handlePlanetarySurfaceDrop(band.spawnCoords.x, band.spawnCoords.z, band.realmTitle);
+            }}
           />
         )}
       </Suspense>

@@ -37,6 +37,7 @@ import {
   DownloadCloud,
   ClipboardList,
   Pause,
+  Globe,
 } from 'lucide-react';
 import { CharacterAppearance, GameResources, ResourceNode } from '../types/game';
 import { WeatherType, WEATHER_CONFIGS } from '../game/weather';
@@ -122,6 +123,7 @@ interface GameHUDProps {
   activeZoneName?: string;
   activeZoneSafe?: boolean;
   onOpenPause?: () => void;
+  onOpenOrbitalPlanet?: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -198,6 +200,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   activeZoneName = 'Solara Citadel',
   activeZoneSafe = true,
   onOpenPause,
+  onOpenOrbitalPlanet,
 }) => {
   const [isDockCollapsed, setIsDockCollapsed] = useState(false);
   const [isInventoryDrawerOpen, setIsInventoryDrawerOpen] = useState(false);
@@ -820,6 +823,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <Volume2 className={`${hc.statusIcon} text-emerald-400`} />
             )}
           </button>
+
+          {/* 1,000,000 km BRBGW Orbital Planet View Toggle */}
+          {onOpenOrbitalPlanet && (
+            <button
+              type="button"
+              data-testid="hud-orbital-planet-btn"
+              aria-label="Open 1,000,000 km BRBGW Orbital Planet View"
+              onClick={() => {
+                sound.playSwing();
+                onOpenOrbitalPlanet();
+              }}
+              className={`${hc.statusIconButton} rounded-lg bg-slate-900/90 border border-sky-500/45 hover:bg-sky-950/70 text-sky-300 cursor-pointer shrink-0`}
+              title="Launch 1,000,000 km BRBGW Orbital Planet View & Biome Drop"
+            >
+              <Globe className={hc.statusIcon} />
+            </button>
+          )}
 
           {/* Pause & Ascendant Arsenal Button */}
           {onOpenPause && (

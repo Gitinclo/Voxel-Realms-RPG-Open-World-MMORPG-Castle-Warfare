@@ -190,10 +190,11 @@ test('Firestore rules & blueprint cover all declared collections with zero-trust
   assert.match(rules, /match \/users\/\{userId\}\/public\/profile/);
   assert.match(rules, /match \/users\/\{userId\}\/private\/account/);
   assert.match(rules, /match \/users\/\{userId\}\/saves\/\{saveId\}/);
+  assert.match(rules, /match \/users\/\{userId\}\/entitlements\/vip/);
   assert.match(rules, /match \/supportTickets\/\{ticketId\}/);
   assert.match(rules, /match \/admins\/\{userId\}/);
 
-  assert.equal(Object.keys(blueprint.firestore).length, 5);
+  assert.equal(Object.keys(blueprint.firestore).length, 6);
 });
 
 test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DENIED)', () => {
@@ -330,4 +331,10 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   assert.equal(canWriteAdmins, false);
   const ticketOwnedByOther = { ownerId: user1.uid };
   assert.equal(ticketOwnedByOther.ownerId === user2.uid || isAdmin(user2, adminUids), false);
+
+  // 13. Client-side VIP rank self-elevation blocked in firestore.rules
+  const rulesText = fs.readFileSync(RULES_PATH, 'utf8');
+  assert.match(rulesText, /incoming\(\)\.vipRank == 0/);
+  assert.match(rulesText, /incoming\(\)\.vipRank == existing\(\)\.vipRank/);
+  assert.match(rulesText, /match \/users\/\{userId\}\/entitlements\/vip/);
 });

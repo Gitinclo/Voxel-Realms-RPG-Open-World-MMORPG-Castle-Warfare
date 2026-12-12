@@ -24,14 +24,18 @@ import {
 } from '../game/serverAuth';
 import { CommanderEconomyAccount, createInitialEconomyAccount } from '../game/economyLedger';
 import {
+  AUDIT_CHAIN_GENESIS_HASH,
   BruteForceLockoutGuard,
   OPERATIONAL_LIMITS,
   SlidingWindowRateLimiter,
   TickLatencyTracker,
+  computeAuditEntryHash,
   containsUnsafePrototypeKey,
   pruneCommanderMap,
+  redactSensitiveText,
   verifySameOriginRequest,
 } from '../game/serverHardening';
+import { resolveEnvelopeKeyRingFromEnv } from '../game/cryptoEnvelope';
 import { AtomicRealmPersistence } from '../game/serverPersistence';
 import { AntiCheatGuard } from '../game/antiCheat';
 import type { PgTransactionalPool } from '../db/economyRepository';
@@ -57,6 +61,7 @@ import { registerDbRoutes } from './routes/dbRoutes';
 import { registerOnlineRoutes } from './routes/onlineRoutes';
 import { registerEconomyRoutes } from './routes/economyRoutes';
 import { registerPrivacyRoutes } from './routes/privacyRoutes';
+import { registerVipRoutes, type RawBodyRequest } from './routes/vipRoutes';
 import { attachSiegeWebSocketGateway, startSiegeTickLoop } from './wsGateway';
 
 export interface CreateVoxelServerOptions {
@@ -84,10 +89,21 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   const env = options.env ?? process.env;
   const maxAuditEntries = OPERATIONAL_LIMITS.MAX_AUDIT_LOG_ENTRIES;
 
+  let encryptionKeyRing = null;
+  try {
+    encryptionKeyRing = resolveEnvelopeKeyRingFromEnv(env);
+  } catch (err) {
+    console.warn(
+      '[Voxel Realms Security] Invalid VOXEL_ENCRYPTION_KEY_RING configuration; continuing with SHA-256 v2 signed saves:',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+
   const persistence = new AtomicRealmPersistence<PersistedMultiRegionStore>({
     dataDir: options.dataDir,
     fileName: 'online_realm_state.json',
     validateState: isValidPersistedStore,
+    encryptionKeyRing,
   });
 
   const store = persistence.loadWithBackupRecovery(createDefaultStore);
@@ -154,7 +170,14 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   });
 
   const appendAuditEntry = (entry: SecurityAuditEntry): void => {
-    store.securityAuditLog.unshift(entry);
+    const prevHash = store.securityAuditLog[0]?.entryHash ?? AUDIT_CHAIN_GENESIS_HASH;
+    const sanitized: SecurityAuditEntry = {
+      ...entry,
+      detail: redactSensitiveText(entry.detail),
+      prevHash,
+    };
+    sanitized.entryHash = computeAuditEntryHash(sanitized, prevHash);
+    store.securityAuditLog.unshift(sanitized);
     if (store.securityAuditLog.length > maxAuditEntries) {
       store.securityAuditLog.length = maxAuditEntries;
     }
@@ -292,6 +315,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     port: options.port,
     trustProxy,
     securityConfig: options.securityConfig,
+    encryptionKeyRing,
     store,
     persistence,
     peers,
@@ -323,7 +347,14 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     app.set('trust proxy', 'loopback');
   }
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '512kb' }));
+  app.use(
+    express.json({
+      limit: '512kb',
+      verify: (req, _res, buf) => {
+        (req as RawBodyRequest).rawBody = Buffer.from(buf);
+      },
+    })
+  );
 
   app.use((req, res, next) => {
     opsCounters.httpRequestsTotal += 1;
@@ -405,6 +436,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   registerOnlineRoutes(app, ctx);
   registerEconomyRoutes(app, ctx);
   registerPrivacyRoutes(app, ctx);
+  registerVipRoutes(app, ctx);
 
   const siegeTickInterval = options.enableTickLoop === false ? null : startSiegeTickLoop(ctx);
   const sweepInterval = setInterval(() => {

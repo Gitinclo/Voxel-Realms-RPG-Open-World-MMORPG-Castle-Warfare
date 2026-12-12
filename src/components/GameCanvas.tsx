@@ -835,7 +835,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       clearAllKeys();
     };
     const onVisibilityChange = () => {
-      if (document.hidden) clearAllKeys();
+      if (document.hidden) {
+        clearAllKeys();
+        chunkStreamer.disposeAll();
+        renderer.renderLists.dispose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -876,6 +880,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const dom = renderer.domElement;
+    let isContextLost = false;
+    const onWebGlContextLost = (e: Event) => {
+      e.preventDefault();
+      isContextLost = true;
+      clearAllKeys();
+      chunkStreamer.disposeAll();
+      renderer.renderLists.dispose();
+    };
+    const onWebGlContextRestored = () => {
+      isContextLost = false;
+    };
+    dom.addEventListener('webglcontextlost', onWebGlContextLost, false);
+    dom.addEventListener('webglcontextrestored', onWebGlContextRestored, false);
     dom.addEventListener('mousedown', onMouseDown);
     dom.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('mousemove', onMouseMove);
@@ -1675,10 +1692,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       });
 
       // Render Scene (Use EffectComposer HDR Bloom + NextGenColorGradePass on hardware GPUs)
-      if (!isSoftwareGl && composer && postProfile.enableComposer) {
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
+      if (!isContextLost) {
+        if (!isSoftwareGl && composer && postProfile.enableComposer) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
       }
 
       if (isSoftwareGl) {
@@ -1700,6 +1719,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      dom.removeEventListener('webglcontextlost', onWebGlContextLost);
+      dom.removeEventListener('webglcontextrestored', onWebGlContextRestored);
       dom.removeEventListener('mousedown', onMouseDown);
       dom.removeEventListener('wheel', onWheel);
       window.removeEventListener('mousemove', onMouseMove);

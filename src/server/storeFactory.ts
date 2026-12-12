@@ -58,5 +58,6 @@ export function createDefaultStore(): PersistedMultiRegionStore {
     activeDecrees: [],
     speciesSwitchGlobalApproved: false,
     economyAccounts: {},
+    vipSubscriptions: {},
   };
 }

@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { buildClearSessionCookieHeader, createAuditEntry } from '../../game/serverAuth';
+import { encryptJsonEnvelope } from '../../game/cryptoEnvelope';
 import { isPostgresConfigured } from '../../db/index.ts';
 import { deleteUserDataForUid } from '../../db/users.ts';
 import { isHttpsRequest } from '../securityHeaders';
@@ -18,12 +19,12 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
 
     const commander = ctx.store.commanders[session.commanderId] ?? null;
     const economy = ctx.store.economyAccounts?.[session.commanderId] ?? null;
+    const vipSubscription = ctx.store.vipSubscriptions?.[session.commanderId] ?? null;
     const tickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() === session.email.toLowerCase()
     );
 
-    res.json({
-      ok: true,
+    const exportBundle = {
       exportedAtIso: new Date().toISOString(),
       account: {
         commanderId: session.commanderId,
@@ -33,6 +34,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       },
       commanderSnapshot: commander,
       economyAccount: economy,
+      vipSubscription,
       supportTickets: tickets,
       backingStores: {
         memoryAndDiskStore: 'included',
@@ -40,6 +42,30 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
         firestoreClientSync: 'client_owned_or_user_scoped',
         gmailOAuthTokens: 'in_memory_browser_only_not_persisted_on_server',
       },
+    };
+
+    const wantsEncrypted = req.query.encrypted === 'true' && Boolean(ctx.encryptionKeyRing);
+    if (wantsEncrypted && ctx.encryptionKeyRing) {
+      const aadContext = `dsar-export:${session.commanderId}`;
+      const encryptedEnvelope = encryptJsonEnvelope({
+        payload: exportBundle,
+        keyRing: ctx.encryptionKeyRing,
+        purpose: 'dsar-export',
+        aadContext,
+      });
+      res.json({
+        ok: true,
+        encrypted: true,
+        algorithm: 'AES-256-GCM-HKDF-SHA256',
+        aadContext,
+        encryptedEnvelope,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      ...exportBundle,
     });
   });
 
@@ -55,6 +81,9 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     delete ctx.store.commanders[session.commanderId];
     if (ctx.store.economyAccounts) {
       delete ctx.store.economyAccounts[session.commanderId];
+    }
+    if (ctx.store.vipSubscriptions) {
+      delete ctx.store.vipSubscriptions[session.commanderId];
     }
     ctx.store.supportTickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() !== session.email.toLowerCase()

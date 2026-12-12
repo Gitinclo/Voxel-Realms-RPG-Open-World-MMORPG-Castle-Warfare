@@ -20,6 +20,8 @@ import type {
   TerritorySectorCode,
 } from '../game/siegeNetProtocol';
 import type { CommanderEconomyAccount } from '../game/economyLedger';
+import type { EnvelopeKeyRing } from '../game/cryptoEnvelope';
+import type { PersistedVipSubscriptionState } from '../game/vipSubscription';
 import type {
   BruteForceLockoutGuard,
   SlidingWindowRateLimiter,
@@ -51,6 +53,7 @@ export interface PersistedMultiRegionStore {
   activeDecrees: ServerDecreeRecord[];
   speciesSwitchGlobalApproved: boolean;
   economyAccounts?: Record<string, CommanderEconomyAccount>;
+  vipSubscriptions?: Record<string, PersistedVipSubscriptionState>;
 }
 
 export interface ConnectedSiegePeer {
@@ -86,6 +89,7 @@ export interface ServerContext {
   port: number;
   trustProxy: boolean | number | string | string[];
   securityConfig: ServerRuntimeSecurityConfig;
+  encryptionKeyRing: EnvelopeKeyRing | null;
   store: PersistedMultiRegionStore;
   persistence: AtomicRealmPersistence<PersistedMultiRegionStore>;
   peers: Map<string, ConnectedSiegePeer>;

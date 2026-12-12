@@ -22,6 +22,7 @@ import {
   Menu,
   X,
   ChevronDown,
+  Globe,
 } from 'lucide-react';
 import { sound } from '../game/audio';
 import { PRIMARY_ADMIN_EMAIL } from '../game/adminModeration';
@@ -44,6 +45,7 @@ interface TitleScreenProps {
   onOpenGmail?: () => void;
   onOpenEula?: () => void;
   onOpenMarketplace?: () => void;
+  onOpenOrbitalPlanet?: () => void;
   authUserEmail?: string | null;
   authLoading?: boolean;
   isSyncingAccount?: boolean;
@@ -70,6 +72,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenGmail,
   onOpenEula,
   onOpenMarketplace,
+  onOpenOrbitalPlanet,
   authUserEmail = null,
   authLoading = false,
   isSyncingAccount = false,
@@ -81,6 +84,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDesktopMoreOpen, setIsDesktopMoreOpen] = useState(false);
+  const [backdropFailed, setBackdropFailed] = useState(false);
 
   const totalAlertCount =
     (canClaimDailyLogin ? 1 : 0) +
@@ -124,7 +128,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   };
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-between px-3 py-3 sm:px-5 sm:py-5 lg:px-5 xl:px-8 lg:py-6 overflow-y-auto overflow-x-hidden bg-gradient-to-b from-slate-950/70 via-slate-950/20 to-slate-950/75 pointer-events-auto select-none">
+    <div className="absolute inset-0 z-40 flex flex-col justify-between px-3 py-3 sm:px-5 sm:py-5 lg:px-5 xl:px-8 lg:py-6 overflow-y-auto overflow-x-hidden bg-slate-950/60 pointer-events-auto select-none">
+      {/* Highland Mountain Landscape Atmospheric Backdrop + Calibrated Contrast Scrim */}
+      {!backdropFailed && (
+        <img
+          src="/assets/aistudio/35mm-north-W3_MIcf4nyE-unsplash_fd5f2f86.jpg"
+          alt="Highland mountain valley horizon over Voxel Realms"
+          referrerPolicy="no-referrer"
+          onError={() => setBackdropFailed(true)}
+          className="fixed inset-0 w-full h-full object-cover object-center opacity-45 pointer-events-none select-none -z-10"
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/40 to-slate-950/85 pointer-events-none -z-10"
+      />
+
       {/* Compact Single-Row Top Bar */}
       <div className="shrink-0 w-full max-w-7xl mx-auto flex items-center justify-between gap-2 relative z-20">
         {/* Left: Version Emblem */}
@@ -252,6 +271,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <div className="px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800">
                   Realm Systems &amp; Archives
                 </div>
+
+                {onOpenOrbitalPlanet && (
+                  <button
+                    type="button"
+                    data-testid="title-orbital-planet-btn"
+                    onClick={() => handleMenuAction(onOpenOrbitalPlanet)}
+                    className="w-full px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-xs font-bold text-sky-200 flex items-center gap-2.5 transition-colors cursor-pointer text-left"
+                  >
+                    <Globe className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>1M km BRBGW Orbital Planet</span>
+                  </button>
+                )}
 
                 {onOpenMarketplace && (
                   <button
@@ -652,6 +683,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <div className="text-[10px] font-mono text-slate-400">10 Species</div>
                 </div>
               </button>
+
+              {onOpenOrbitalPlanet && (
+                <button
+                  type="button"
+                  onClick={() => handleMenuAction(onOpenOrbitalPlanet)}
+                  className="min-h-[54px] p-2.5 rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-left flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4 text-sky-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-sky-100 truncate">Orbital Planet</div>
+                    <div className="text-[10px] font-mono text-sky-300">1M km BRBGW</div>
+                  </div>
+                </button>
+              )}
 
               {onOpenMarketplace && (
                 <button

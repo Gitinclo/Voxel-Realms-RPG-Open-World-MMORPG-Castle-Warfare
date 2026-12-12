@@ -5,11 +5,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createVoxelServerRuntime } from './createApp';
+import { decryptJsonEnvelope, resolveEnvelopeKeyRingFromEnv } from '../game/cryptoEnvelope';
 import type {
   EconomyAccountRow,
   EconomyLedgerRow,
@@ -19,6 +21,7 @@ import type {
 async function startEphemeralRuntime(options?: {
   isProduction?: boolean;
   pgPool?: PgTransactionalPool | null;
+  extraEnv?: Record<string, string>;
 }) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-int-test-'));
   const runtime = createVoxelServerRuntime({
@@ -30,6 +33,7 @@ async function startEphemeralRuntime(options?: {
       NODE_ENV: options?.isProduction ? 'production' : 'test',
       ALLOW_PREVIEW_IFRAME: 'false',
       VOXEL_TRUST_PROXY: 'loopback',
+      ...(options?.extraEnv ?? {}),
     },
     securityConfig: {
       isProduction: Boolean(options?.isProduction),
@@ -395,5 +399,165 @@ test('OpenAPI 3.2 contract parity: every path documented in docs/openapi.yaml is
   } finally {
     void runtime.shutdown();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('VIP authoritative routes, signed raw-body webhook, and encrypted AES-256-GCM DSAR export work end-to-end', async () => {
+  const testKeyHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const sessionSecret = 'integration-test-session-secret-0123456789abcdef';
+  const { baseUrl, cleanup } = await startEphemeralRuntime({
+    extraEnv: {
+      VOXEL_ENCRYPTION_KEY_RING: `1:${testKeyHex}`,
+      VOXEL_ENCRYPTION_ACTIVE_KEY_ID: '1',
+    },
+  });
+
+  try {
+    const loginRes = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commanderId: 'vip-int-cmdr-1', displayName: 'Sovereign Tester' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = extractSessionCookie(loginRes);
+    const loginJson = (await loginRes.json()) as { session: { commanderId: string } };
+    const commanderId = loginJson.session.commanderId;
+
+    // 1. Check initial VIP status
+    const statusRes = await fetch(`${baseUrl}/api/online/vip/status`, {
+      method: 'GET',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      lifecycleStatus: string;
+      effectiveTier: string;
+    };
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.effectiveTier, 'free');
+    assert.equal(statusJson.lifecycleStatus, 'FREE');
+
+    // 2. Activate silver_vanguard via signed raw-body VIP billing webhook
+    const actPayload = JSON.stringify({
+      eventId: 'int-wh-act-1',
+      commanderId,
+      eventType: 'SUBSCRIPTION_ACTIVATED',
+      targetTier: 'silver_vanguard',
+      billingCycle: 'monthly',
+      eventTimestampMs: Date.now() + 1_000,
+    });
+    const tsHeader = String(Math.floor(Date.now() / 1000));
+    const actSig = crypto
+      .createHmac('sha256', sessionSecret)
+      .update(`${tsHeader}.${actPayload}`)
+      .digest('hex');
+
+    const actWhRes = await fetch(`${baseUrl}/api/online/vip/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-voxel-webhook-timestamp': tsHeader,
+        'x-voxel-webhook-signature': actSig,
+      },
+      body: actPayload,
+    });
+    assert.equal(actWhRes.status, 200);
+    const actWhJson = (await actWhRes.json()) as {
+      ok: boolean;
+      lifecycleStatus: string;
+      effectiveTier: string;
+    };
+    assert.equal(actWhJson.ok, true);
+    assert.equal(actWhJson.effectiveTier, 'silver_vanguard');
+    assert.equal(actWhJson.lifecycleStatus, 'ACTIVE');
+
+    // 3. Claim daily VIP stipend once and confirm second claim returns 409
+    const stipendRes = await fetch(`${baseUrl}/api/online/vip/stipend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(stipendRes.status, 200);
+    const stipendDupRes = await fetch(`${baseUrl}/api/online/vip/stipend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(stipendDupRes.status, 409);
+
+    // 4. Transition to PAST_DUE via signed raw-body webhook
+    const pastDuePayload = JSON.stringify({
+      eventId: 'int-wh-pastdue-1',
+      commanderId,
+      eventType: 'PAYMENT_PAST_DUE',
+      eventTimestampMs: Date.now() + 2_000,
+    });
+    const pastDueSig = crypto
+      .createHmac('sha256', sessionSecret)
+      .update(`${tsHeader}.${pastDuePayload}`)
+      .digest('hex');
+
+    const whRes = await fetch(`${baseUrl}/api/online/vip/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-voxel-webhook-timestamp': tsHeader,
+        'x-voxel-webhook-signature': pastDueSig,
+      },
+      body: pastDuePayload,
+    });
+    assert.equal(whRes.status, 200);
+    const whJson = (await whRes.json()) as {
+      ok: boolean;
+      lifecycleStatus: string;
+    };
+    assert.equal(whJson.ok, true);
+    assert.equal(whJson.lifecycleStatus, 'PAST_DUE');
+
+    // 5. Reject forged webhook signature
+    const badWhRes = await fetch(`${baseUrl}/api/online/vip/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-voxel-webhook-timestamp': tsHeader,
+        'x-voxel-webhook-signature':
+          '0000000000000000000000000000000000000000000000000000000000000000',
+      },
+      body: pastDuePayload,
+    });
+    assert.equal(badWhRes.status, 401);
+
+    // 6. Encrypted AES-256-GCM DSAR account export decrypts cleanly with configured key ring
+    const exportRes = await fetch(`${baseUrl}/api/online/account/export?encrypted=true`, {
+      method: 'GET',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as {
+      ok: boolean;
+      encrypted: boolean;
+      aadContext: string;
+      encryptedEnvelope: string;
+    };
+    assert.equal(exportJson.encrypted, true);
+    const keyRing = resolveEnvelopeKeyRingFromEnv({
+      VOXEL_ENCRYPTION_KEY_RING: `1:${testKeyHex}`,
+      VOXEL_ENCRYPTION_ACTIVE_KEY_ID: '1',
+    });
+    assert.ok(keyRing, 'Expected resolved test encryption key ring');
+    const decrypted = decryptJsonEnvelope<{
+      account: { commanderId: string };
+      vipSubscription: { lifecycleStatus: string };
+    }>({
+      envelope: exportJson.encryptedEnvelope,
+      keyRing,
+      purpose: 'dsar-export',
+      aadContext: exportJson.aadContext,
+    });
+    assert.equal(decrypted.payload.account.commanderId, commanderId);
+    assert.equal(decrypted.payload.vipSubscription.lifecycleStatus, 'PAST_DUE');
+  } finally {
+    await cleanup();
   }
 });

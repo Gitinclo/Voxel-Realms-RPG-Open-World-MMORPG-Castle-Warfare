@@ -55,6 +55,11 @@ tags:
     parent: economy
     kind: nav
     description: Server-computed commodity swaps with tax accounting.
+  - name: economy-vip
+    summary: VIP Entitlements & Billing
+    parent: economy
+    kind: nav
+    description: Server-authoritative 8-state VIP subscription lifecycle, stipend claims, and HMAC-signed webhooks.
   - name: persistence
     summary: Cloud SQL Persistence
     kind: nav
@@ -782,3 +787,72 @@ paths:
         '503':
           summary: PostgreSQL unavailable
           description: PostgreSQL not configured or unreachable
+  /api/online/vip/status:
+    get:
+      operationId: getAuthoritativeVipStatus
+      summary: Fetch server-authoritative VIP lifecycle state and active multipliers
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Authoritative VIP entitlement snapshot
+          description: Active tier, lifecycle state, loyalty progress, and effective multipliers
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+  /api/online/vip/activate:
+    post:
+      operationId: activateAuthoritativeVipTier
+      summary: Activate or upgrade a VIP tier with idempotent ledger debit
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: VIP tier activated or replayed idempotently
+          description: Updated VIP subscription state and instant bonus receipt
+        '400':
+          summary: Invalid VIP tier or billing cycle
+          description: Validation error on tierId or billingCycle
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+        '409':
+          summary: Insufficient balance or illegal transition
+          description: Insufficient Diamonds or rejected lifecycle transition
+  /api/online/vip/stipend:
+    post:
+      operationId: claimAuthoritativeVipStipend
+      summary: Claim daily VIP stipend once per UTC calendar day
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Daily VIP stipend credited
+          description: Stipend resources credited and loyalty points incremented
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+        '409':
+          summary: Stipend already claimed today
+          description: Duplicate daily stipend claim blocked
+  /api/online/vip/webhook:
+    post:
+      operationId: ingestVipBillingWebhook
+      summary: Process raw-body HMAC-SHA256 signed VIP billing lifecycle webhook
+      tags: [economy-vip]
+      responses:
+        '200':
+          summary: Billing lifecycle event applied or idempotently replayed
+          description: Monotonic state-machine transition succeeded
+        '400':
+          summary: Malformed webhook payload
+          description: Missing required eventId, commanderId, or eventType
+        '401':
+          summary: Invalid HMAC signature or stale timestamp
+          description: Signature mismatch or outside 5-minute replay window
+        '409':
+          summary: Out-of-order timestamp or illegal state transition
+          description: Lifecycle transition rejected by state machine

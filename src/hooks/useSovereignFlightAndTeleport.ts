@@ -241,6 +241,27 @@ export function useSovereignFlightAndTeleport({
     ]
   );
 
+  const handlePlanetarySurfaceDrop = useCallback(
+    (targetX: number, targetZ: number, realmTitle: string) => {
+      const clampedX = Math.max(-240, Math.min(240, Math.round(targetX)));
+      const clampedZ = Math.max(-240, Math.min(240, Math.round(targetZ)));
+      playerWorldPosRef.current = { x: clampedX, z: clampedZ };
+      setHudPlayerCoords({ x: clampedX, z: clampedZ });
+      setIsFlying(false);
+      setFlightAltitude(0);
+      setTeleportCommand((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        x: clampedX,
+        y: 0,
+        z: clampedZ,
+      }));
+      setToastMessage(
+        `🌍 Orbital Touchdown: ${realmTitle} (${clampedX}m, ${clampedZ}m) — Walkable Voxel Surface Ready`
+      );
+    },
+    [playerWorldPosRef, setHudPlayerCoords, setToastMessage]
+  );
+
   return {
     isFlying,
     setIsFlying,
@@ -255,5 +276,6 @@ export function useSovereignFlightAndTeleport({
     handleTeleportToWaypoint,
     handleTeleportToCoordinates,
     handleForwardBlink,
+    handlePlanetarySurfaceDrop,
   };
 }

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { validateOutboundUrl } from '../game/serverHardening';
+
 /**
  * Pluggable coordination store contract for session revocation and distributed metadata.
  * Defaults to bounded in-memory storage for single-instance runs and supports an optional
@@ -151,6 +153,13 @@ export function createCoordinationStore(
   const restUrl = env.REDIS_REST_URL?.trim();
   const restToken = env.REDIS_REST_TOKEN?.trim();
   if (restUrl && restToken) {
+    const urlCheck = validateOutboundUrl(restUrl);
+    if (!urlCheck.allowed) {
+      console.warn(
+        `[CoordinationStore] Rejected unsafe REDIS_REST_URL (${urlCheck.reason}); falling back to InMemoryCoordinationStore.`
+      );
+      return new InMemoryCoordinationStore();
+    }
     return new RedisRestCoordinationStore({ restUrl, restToken });
   }
   return new InMemoryCoordinationStore();

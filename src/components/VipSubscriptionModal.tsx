@@ -98,7 +98,7 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
               >
                 IMPERIAL VIP MEMBER SUBSCRIPTION &amp; IMMORTAL COVENANT
               </h2>
-              <div className="flex items-center gap-2 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 <span>Active Status: {activeTierConfig.name}</span>
                 <span aria-hidden="true">·</span>
                 <span
@@ -106,6 +106,13 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                   data-testid="vip-active-badge"
                 >
                   {activeTierConfig.badgeLabel}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className="font-mono tabular-nums text-emerald-300"
+                  data-testid="vip-lifecycle-status"
+                >
+                  Lifecycle: {evaluation.lifecycleStatus}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-cyan-300">
@@ -150,9 +157,11 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                     Current Membership Privilege
                   </span>
                   <span className="text-xs font-mono font-bold text-amber-300 tabular-nums">
-                    {evaluation.isActiveSubscriber
-                      ? `${vipState.expiresAtDaysRemaining} Days Remaining`
-                      : 'Permanent Free Tier'}
+                    {evaluation.inGracePeriod
+                      ? `Grace Period (${vipState.graceDaysRemaining ?? 0}d left)`
+                      : evaluation.isActiveSubscriber
+                        ? `${vipState.expiresAtDaysRemaining} Days Remaining`
+                        : 'Permanent Free Tier'}
                   </span>
                 </div>
                 <div className="text-base font-bold font-cinzel text-white">
@@ -174,6 +183,10 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                   <span className="whitespace-nowrap">
                     Castle Cost: -{activeTierConfig.perks.castleUpgradeDiscountPct}%
                   </span>
+                </div>
+                <div className="text-[11px] text-slate-400 pt-1">
+                  Server-verified state machine · Loyalty points &amp; earned inventory are always
+                  preserved if a pass lapses.
                 </div>
               </div>
 

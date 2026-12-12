@@ -31,6 +31,8 @@ tags:
     description: Server-computed castle upgrades and tier-gated T1-T20 troop recruitment.
   - name: economy-marketplace
     description: Server-computed commodity swaps with tax accounting.
+  - name: economy-vip
+    description: Server-authoritative 8-state VIP subscription lifecycle, stipend claims, and HMAC-signed webhooks.
   - name: persistence
     description: Firebase-authenticated commander profiles, realm save snapshots, and support tickets in PostgreSQL (Drizzle ORM).
   - name: privacy
@@ -675,3 +677,59 @@ paths:
           description: Subject and message are required
         '503':
           description: PostgreSQL not configured or unreachable
+  /api/online/vip/status:
+    get:
+      operationId: getAuthoritativeVipStatus
+      summary: Fetch server-authoritative VIP lifecycle state and active multipliers
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Active tier, lifecycle state, loyalty progress, and effective multipliers
+        '401':
+          description: Missing or revoked server session
+  /api/online/vip/activate:
+    post:
+      operationId: activateAuthoritativeVipTier
+      summary: Activate or upgrade a VIP tier with idempotent ledger debit
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Updated VIP subscription state and instant bonus receipt
+        '400':
+          description: Validation error on tierId or billingCycle
+        '401':
+          description: Missing or revoked server session
+        '409':
+          description: Insufficient Diamonds or rejected lifecycle transition
+  /api/online/vip/stipend:
+    post:
+      operationId: claimAuthoritativeVipStipend
+      summary: Claim daily VIP stipend once per UTC calendar day
+      tags: [economy-vip]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Stipend resources credited and loyalty points incremented
+        '401':
+          description: Missing or revoked server session
+        '409':
+          description: Duplicate daily stipend claim blocked
+  /api/online/vip/webhook:
+    post:
+      operationId: ingestVipBillingWebhook
+      summary: Process raw-body HMAC-SHA256 signed VIP billing lifecycle webhook
+      tags: [economy-vip]
+      responses:
+        '200':
+          description: Monotonic state-machine transition succeeded
+        '400':
+          description: Missing required eventId, commanderId, or eventType
+        '401':
+          description: Signature mismatch or outside 5-minute replay window
+        '409':
+          description: Lifecycle transition rejected by state machine

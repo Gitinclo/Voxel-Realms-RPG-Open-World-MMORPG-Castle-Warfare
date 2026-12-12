@@ -225,23 +225,58 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidVipEntitlement(data, userId) {
+      return data.keys().hasAll(['uid', 'activeTier', 'lifecycleStatus', 'vipRank', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'activeTier', 'lifecycleStatus', 'vipRank', 'updatedAt']) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.activeTier is string &&
+        data.activeTier.size() >= 4 &&
+        data.activeTier.size() <= 24 &&
+        data.activeTier in ['free', 'silver_vanguard', 'golden_immortal', 'celestial_sovereign'] &&
+        data.lifecycleStatus is string &&
+        data.lifecycleStatus.size() >= 4 &&
+        data.lifecycleStatus.size() <= 16 &&
+        data.lifecycleStatus in [
+          'FREE',
+          'TRIALING',
+          'ACTIVE',
+          'GRACE_PERIOD',
+          'PAST_DUE',
+          'CANCELED',
+          'EXPIRED',
+          'REVOKED'
+        ] &&
+        data.vipRank is int &&
+        data.vipRank >= 0 &&
+        data.vipRank <= 3 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
     // =========================================================================
     // 4. COLLECTION MATCH BLOCKS (1:1 WITH firebase-blueprint.json)
     // =========================================================================
     match /users/{userId}/public/profile {
       allow get: if isEmailVerified() && isValidId(userId);
       allow list: if false;
-      allow create: if isOwner(userId) && isValidUserPublicProfile(incoming(), userId);
+      allow create: if isValidUserPublicProfile(incoming(), userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().vipRank == 0
+        )
+      );
       allow update: if isValidUserPublicProfile(incoming(), userId) && (
         isAdmin() || (
           isOwner(userId) &&
           incoming().uid == existing().uid &&
+          incoming().vipRank == existing().vipRank &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'commanderName',
             'allianceTag',
             'castleLevel',
             'cultivationRealmIndex',
-            'vipRank',
             'karmaValue',
             'garrisonTroopsWire',
             'discoveredCodexCount',
@@ -249,6 +284,13 @@ service cloud.firestore {
           ])
         )
       );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /users/{userId}/entitlements/vip {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(userId) && isValidVipEntitlement(incoming(), userId);
       allow delete: if isAdmin() && isValidId(userId);
     }
 

@@ -78,11 +78,15 @@ export interface SecurityAuditEntry {
     | 'TICKET_UPDATED'
     | 'SYNC_SANITIZED'
     | 'WS_COMMAND_REJECTED'
-    | 'ANTI_CHEAT_TRIGGERED';
+    | 'ANTI_CHEAT_TRIGGERED'
+    | 'VIP_ENTITLEMENT_UPDATED'
+    | 'VIP_WEBHOOK_VERIFIED';
   actorEmail: string;
   actorRole: StaffRole | 'anonymous';
   outcome: 'allowed' | 'denied' | 'clamped';
   detail: string;
+  prevHash?: string;
+  entryHash?: string;
 }
 
 export interface ModeratedPlayerRecord {

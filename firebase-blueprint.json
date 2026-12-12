@@ -270,6 +270,49 @@
         }
       },
       "required": ["uid", "email", "grantedAt"]
+    },
+    "VipEntitlement": {
+      "title": "VipEntitlement",
+      "description": "Server-managed VIP subscription lifecycle entitlement readable only by the owning player or admins; client writes strictly denied.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the entitled commander.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "activeTier": {
+          "type": "string",
+          "description": "Authoritative VIP tier identifier.",
+          "enum": ["free", "silver_vanguard", "golden_immortal", "celestial_sovereign"]
+        },
+        "lifecycleStatus": {
+          "type": "string",
+          "description": "Deterministic 8-state subscription lifecycle status.",
+          "enum": [
+            "FREE",
+            "TRIALING",
+            "ACTIVE",
+            "GRACE_PERIOD",
+            "PAST_DUE",
+            "CANCELED",
+            "EXPIRED",
+            "REVOKED"
+          ]
+        },
+        "vipRank": {
+          "type": "integer",
+          "description": "Numeric rank tier (0 to 3)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-enforced timestamp of last entitlement update."
+        }
+      },
+      "required": ["uid", "activeTier", "lifecycleStatus", "vipRank", "updatedAt"]
     }
   },
   "firestore": {
@@ -296,6 +339,12 @@
         "$ref": "#/entities/SupportTicket"
       },
       "description": "Support tickets readable/updatable by the owning verified user (while open) or admins; list queries enforced via ownerId."
+    },
+    "/users/{userId}/entitlements/vip": {
+      "schema": {
+        "$ref": "#/entities/VipEntitlement"
+      },
+      "description": "Server-managed VIP entitlement record readable strictly by owner or admin; client writes forbidden."
     },
     "/admins/{userId}": {
       "schema": {

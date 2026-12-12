@@ -553,3 +553,320 @@ export function pruneCommanderMap<T extends { updatedAtIso: string }>(
   }
   return evicted;
 }
+
+// ============================================================================
+// OUTBOUND URL / SSRF PRIVATE-NETWORK GUARD
+// ============================================================================
+
+export interface OutboundUrlValidationResult {
+  allowed: boolean;
+  normalizedUrl: string | null;
+  reason?: string;
+}
+
+function isPrivateOrReservedIpv4(hostname: string): boolean {
+  const parts = hostname.split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+
+  const [a, b] = nums;
+  if (a === 0) return true; // 0.0.0.0/8 ("this network")
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 192 && b === 0 && nums[2] === 2) return true; // TEST-NET-1
+  if (a >= 224) return true; // Multicast & reserved (224.0.0.0/4+)
+  return false;
+}
+
+function isPrivateOrReservedIpv6(rawHost: string): boolean {
+  const host = rawHost.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host.includes(':')) return false;
+  if (host === '::' || host === '::1' || host === '0:0:0:0:0:0:0:1') return true;
+  if (host.startsWith('fc') || host.startsWith('fd')) return true; // ULA fc00::/7
+  if (/^fe[89ab]/.test(host)) return true; // Link-local fe80::/10
+  if (host.startsWith('ff')) return true; // Multicast ff00::/8
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  const v4Mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4Mapped && isPrivateOrReservedIpv4(v4Mapped[1])) return true;
+  if (host.startsWith('::ffff:')) return true;
+  return false;
+}
+
+/**
+ * Validates outbound server-initiated URLs against SSRF, private-network,
+ * loopback, link-local metadata, credential-embedding, and unsafe scheme attacks.
+ */
+export function validateOutboundUrl(
+  rawUrl: string,
+  options?: {
+    allowHttp?: boolean;
+    allowedHostSuffixes?: string[];
+  }
+): OutboundUrlValidationResult {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { allowed: false, normalizedUrl: null, reason: 'URL cannot be empty.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { allowed: false, normalizedUrl: null, reason: 'Malformed URL.' };
+  }
+
+  const allowedProtocols = options?.allowHttp ? new Set(['https:', 'http:']) : new Set(['https:']);
+  if (!allowedProtocols.has(parsed.protocol)) {
+    return {
+      allowed: false,
+      normalizedUrl: null,
+      reason: `Disallowed protocol "${parsed.protocol}"; expected ${[...allowedProtocols].join(' or ')}.`,
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      allowed: false,
+      normalizedUrl: null,
+      reason: 'Embedded URL credentials are forbidden.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    /^\d+$/.test(host) || // Decimal integer IP obfuscation (e.g. 2130706433)
+    /^0x[0-9a-f]+$/i.test(host) || // Hex IP obfuscation
+    isPrivateOrReservedIpv4(host) ||
+    isPrivateOrReservedIpv6(host)
+  ) {
+    return {
+      allowed: false,
+      normalizedUrl: null,
+      reason: `Blocked loopback, private, metadata, or obfuscated host "${host}".`,
+    };
+  }
+
+  if (options?.allowedHostSuffixes && options.allowedHostSuffixes.length > 0) {
+    const matched = options.allowedHostSuffixes.some((suffix) => {
+      const clean = suffix.toLowerCase().replace(/^\./, '');
+      return host === clean || host.endsWith(`.${clean}`);
+    });
+    if (!matched) {
+      return {
+        allowed: false,
+        normalizedUrl: null,
+        reason: `Host "${host}" is not in the configured allowlist.`,
+      };
+    }
+  }
+
+  return { allowed: true, normalizedUrl: parsed.toString() };
+}
+
+// ============================================================================
+// AUTOMATIC SENSITIVE-DATA & PII LOG REDACTION
+// ============================================================================
+
+const SENSITIVE_KEY_PATTERN =
+  /(pass(word|key)?|secret|token|authorization|cookie|api[-_]?key|private[-_]?key|signature|email)/i;
+
+export function redactSensitiveText(input: string): string {
+  if (!input) return input;
+  return input
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED_TOKEN]')
+    .replace(/(voxel_session=)[^;\s]+/gi, '$1[REDACTED_COOKIE]')
+    .replace(/([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, '$1***@$2')
+    .replace(
+      /\b(sk-[A-Za-z0-9]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,})\b/g,
+      '[REDACTED_SECRET]'
+    );
+}
+
+export function redactStructuredLogObject(value: unknown, depth: number = 0): unknown {
+  if (depth > 6) return '[MAX_DEPTH]';
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (value === null || value === undefined || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => redactStructuredLogObject(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_KEY_PATTERN.test(k)) {
+      if (k.toLowerCase().includes('email') && typeof v === 'string') {
+        out[k] = redactSensitiveText(v);
+      } else {
+        out[k] = '[REDACTED]';
+      }
+    } else {
+      out[k] = redactStructuredLogObject(v, depth + 1);
+    }
+  }
+  return out;
+}
+
+// ============================================================================
+// TAMPER-EVIDENT HASH-CHAINED AUDIT SEAL (PURE FNV/SHA-COMPATIBLE BROWSER+NODE)
+// ============================================================================
+
+/**
+ * Deterministic 64-char hex digest over canonical audit payload + previous chain hash.
+ * Uses pure JS SHA-256 (FIPS 180-4) so it works identically in Node.js and browser bundles
+ * without leaking node:crypto into Vite client builds.
+ */
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+export function sha256HexUtf8(message: string): string {
+  const bytes = new TextEncoder().encode(message);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 =
+        ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^
+        ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^
+        (w[i - 15] >>> 3);
+      const s1 =
+        ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^
+        ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^
+        (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+export const AUDIT_CHAIN_GENESIS_HASH = '0'.repeat(64);
+
+export interface HashChainedAuditRecord {
+  id: string;
+  timestampIso: string;
+  eventType: string;
+  actorEmail: string;
+  actorRole: string;
+  outcome: string;
+  detail: string;
+  prevHash?: string;
+  entryHash?: string;
+}
+
+export function computeAuditEntryHash(
+  entry: Omit<HashChainedAuditRecord, 'entryHash'>,
+  prevHash: string = AUDIT_CHAIN_GENESIS_HASH
+): string {
+  const canonical = JSON.stringify({
+    id: entry.id,
+    timestampIso: entry.timestampIso,
+    eventType: entry.eventType,
+    actorEmail: entry.actorEmail,
+    actorRole: entry.actorRole,
+    outcome: entry.outcome,
+    detail: entry.detail,
+    prevHash,
+  });
+  return sha256HexUtf8(canonical);
+}
+
+/**
+ * Verifies a newest-first audit log array (as stored in `store.securityAuditLog`) for unbroken SHA-256 chain integrity.
+ */
+export function verifyAuditHashChain(entriesNewestFirst: HashChainedAuditRecord[]): {
+  valid: boolean;
+  verifiedCount: number;
+  brokenIndex: number | null;
+} {
+  const chronological = [...entriesNewestFirst].reverse();
+  let verifiedCount = 0;
+  for (let i = 0; i < chronological.length; i++) {
+    const item = chronological[i];
+    if (!item.entryHash || !item.prevHash) continue;
+    const expectedPrev =
+      i > 0 && chronological[i - 1].entryHash ? chronological[i - 1].entryHash! : item.prevHash;
+    if (item.prevHash !== expectedPrev) {
+      return { valid: false, verifiedCount, brokenIndex: i };
+    }
+    const recomputed = computeAuditEntryHash(item, item.prevHash);
+    if (recomputed !== item.entryHash) {
+      return { valid: false, verifiedCount, brokenIndex: i };
+    }
+    verifiedCount += 1;
+  }
+  return { valid: true, verifiedCount, brokenIndex: null };
+}

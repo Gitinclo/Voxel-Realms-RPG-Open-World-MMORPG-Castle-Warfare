@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EnvelopeKeyRing, decryptJsonEnvelope, encryptJsonEnvelope } from './cryptoEnvelope';
 
 /**
  * Resolves VOXEL_DATA_DIR safely so accidental emails or random secret strings
@@ -45,6 +46,14 @@ export interface SignedSaveEnvelope<T> {
   state: T;
 }
 
+export interface EncryptedSaveEnvelope {
+  schemaVersion: 3;
+  savedAtIso: string;
+  algorithm: 'AES-256-GCM-HKDF-SHA256';
+  aadContext: string;
+  envelope: string;
+}
+
 export interface PersistenceHealthMetrics {
   primaryPath: string;
   backupPath: string;
@@ -56,6 +65,8 @@ export interface PersistenceHealthMetrics {
   lastFlushAtIso: string | null;
   lastError: string | null;
   writable: boolean;
+  encryptionAtRestEnabled: boolean;
+  activeEncryptionKeyId: number | null;
 }
 
 export function computeCanonicalJsonSha256(payload: unknown): string {
@@ -74,10 +85,25 @@ function isSignedSaveEnvelope<T>(raw: unknown): raw is SignedSaveEnvelope<T> {
   );
 }
 
+function isEncryptedSaveEnvelope(raw: unknown): raw is EncryptedSaveEnvelope {
+  if (!raw || typeof raw !== 'object') return false;
+  const candidate = raw as Partial<EncryptedSaveEnvelope>;
+  return (
+    candidate.schemaVersion === 3 &&
+    candidate.algorithm === 'AES-256-GCM-HKDF-SHA256' &&
+    typeof candidate.savedAtIso === 'string' &&
+    typeof candidate.aadContext === 'string' &&
+    typeof candidate.envelope === 'string'
+  );
+}
+
 function readAndVerifyFile<T>(
   filePath: string,
-  validateState: (state: unknown) => state is T
-): { ok: true; state: T; legacyUnverified: boolean } | { ok: false; reason: string } {
+  validateState: (state: unknown) => state is T,
+  encryptionKeyRing: EnvelopeKeyRing | null
+):
+  | { ok: true; state: T; legacyUnverified: boolean; needsReEncrypt: boolean }
+  | { ok: false; reason: string } {
   try {
     if (!fs.existsSync(filePath)) {
       return { ok: false, reason: `File does not exist: ${path.basename(filePath)}` };
@@ -87,6 +113,33 @@ function readAndVerifyFile<T>(
       return { ok: false, reason: `File is empty: ${path.basename(filePath)}` };
     }
     const parsed = JSON.parse(rawText) as unknown;
+
+    if (isEncryptedSaveEnvelope(parsed)) {
+      if (!encryptionKeyRing) {
+        return {
+          ok: false,
+          reason: `Encrypted v3 snapshot in ${path.basename(filePath)} requires VOXEL_ENCRYPTION_KEY_RING.`,
+        };
+      }
+      const decrypted = decryptJsonEnvelope<T>({
+        envelope: parsed.envelope,
+        keyRing: encryptionKeyRing,
+        purpose: 'realm-save',
+        aadContext: parsed.aadContext,
+      });
+      if (!validateState(decrypted.payload)) {
+        return {
+          ok: false,
+          reason: `Decrypted v3 schema validation failed in ${path.basename(filePath)}`,
+        };
+      }
+      return {
+        ok: true,
+        state: decrypted.payload,
+        legacyUnverified: false,
+        needsReEncrypt: decrypted.keyId !== encryptionKeyRing.activeKeyId,
+      };
+    }
 
     if (isSignedSaveEnvelope<T>(parsed)) {
       const expectedHash = computeCanonicalJsonSha256(parsed.state);
@@ -104,12 +157,22 @@ function readAndVerifyFile<T>(
           reason: `Schema validation failed in ${path.basename(filePath)}`,
         };
       }
-      return { ok: true, state: parsed.state, legacyUnverified: false };
+      return {
+        ok: true,
+        state: parsed.state,
+        legacyUnverified: false,
+        needsReEncrypt: Boolean(encryptionKeyRing),
+      };
     }
 
     // Legacy v1 raw snapshot migration support
     if (validateState(parsed)) {
-      return { ok: true, state: parsed, legacyUnverified: true };
+      return {
+        ok: true,
+        state: parsed,
+        legacyUnverified: true,
+        needsReEncrypt: Boolean(encryptionKeyRing),
+      };
     }
 
     return {
@@ -126,9 +189,11 @@ function readAndVerifyFile<T>(
 
 export class AtomicRealmPersistence<T> {
   private readonly dataDir: string;
+  private readonly fileName: string;
   private readonly primaryPath: string;
   private readonly backupPath: string;
   private readonly validateState: (state: unknown) => state is T;
+  private readonly encryptionKeyRing: EnvelopeKeyRing | null;
   private writeCounter = 0;
 
   private metrics: PersistenceHealthMetrics;
@@ -137,12 +202,14 @@ export class AtomicRealmPersistence<T> {
     dataDir: string;
     fileName?: string;
     validateState: (state: unknown) => state is T;
+    encryptionKeyRing?: EnvelopeKeyRing | null;
   }) {
     this.dataDir = path.resolve(params.dataDir);
-    const fileName = params.fileName || 'online_realm_state.json';
-    this.primaryPath = path.join(this.dataDir, fileName);
-    this.backupPath = path.join(this.dataDir, `${fileName}.bak`);
+    this.fileName = params.fileName || 'online_realm_state.json';
+    this.primaryPath = path.join(this.dataDir, this.fileName);
+    this.backupPath = path.join(this.dataDir, `${this.fileName}.bak`);
     this.validateState = params.validateState;
+    this.encryptionKeyRing = params.encryptionKeyRing ?? null;
     this.metrics = {
       primaryPath: this.primaryPath,
       backupPath: this.backupPath,
@@ -154,6 +221,8 @@ export class AtomicRealmPersistence<T> {
       lastFlushAtIso: null,
       lastError: null,
       writable: true,
+      encryptionAtRestEnabled: Boolean(this.encryptionKeyRing),
+      activeEncryptionKeyId: this.encryptionKeyRing?.activeKeyId ?? null,
     };
   }
 
@@ -171,17 +240,25 @@ export class AtomicRealmPersistence<T> {
       this.metrics.lastError = `Cannot create data dir: ${err instanceof Error ? err.message : String(err)}`;
     }
 
-    const primaryAttempt = readAndVerifyFile(this.primaryPath, this.validateState);
+    const primaryAttempt = readAndVerifyFile(
+      this.primaryPath,
+      this.validateState,
+      this.encryptionKeyRing
+    );
     if (primaryAttempt.ok) {
-      if (primaryAttempt.legacyUnverified) {
-        // Upgrade legacy snapshot into atomic SHA-256 envelope + backup immediately
+      if (primaryAttempt.legacyUnverified || primaryAttempt.needsReEncrypt) {
+        // Upgrade legacy v1/v2 snapshot or rotated keyId into active envelope + backup immediately
         this.saveAtomic(primaryAttempt.state);
       }
       return primaryAttempt.state;
     }
 
     // Primary missing or corrupted — try verified rolling backup
-    const backupAttempt = readAndVerifyFile(this.backupPath, this.validateState);
+    const backupAttempt = readAndVerifyFile(
+      this.backupPath,
+      this.validateState,
+      this.encryptionKeyRing
+    );
     if (backupAttempt.ok) {
       this.metrics.recoveredFromBackup = true;
       this.metrics.recoveryReason = primaryAttempt.reason;
@@ -216,13 +293,31 @@ export class AtomicRealmPersistence<T> {
         fs.mkdirSync(this.dataDir, { recursive: true });
       }
 
-      const envelope: SignedSaveEnvelope<T> = {
-        schemaVersion: 2,
-        savedAtIso: nowIso,
-        checksumSha256: computeCanonicalJsonSha256(state),
-        state,
-      };
-      const serialized = JSON.stringify(envelope);
+      let serialized: string;
+      if (this.encryptionKeyRing) {
+        const aadContext = `${this.fileName}:v3`;
+        const envelope: EncryptedSaveEnvelope = {
+          schemaVersion: 3,
+          savedAtIso: nowIso,
+          algorithm: 'AES-256-GCM-HKDF-SHA256',
+          aadContext,
+          envelope: encryptJsonEnvelope({
+            payload: state,
+            keyRing: this.encryptionKeyRing,
+            purpose: 'realm-save',
+            aadContext,
+          }),
+        };
+        serialized = JSON.stringify(envelope);
+      } else {
+        const envelope: SignedSaveEnvelope<T> = {
+          schemaVersion: 2,
+          savedAtIso: nowIso,
+          checksumSha256: computeCanonicalJsonSha256(state),
+          state,
+        };
+        serialized = JSON.stringify(envelope);
+      }
 
       // 1. Write full payload to isolated temp file and fsync descriptor before rename
       const fd = fs.openSync(tempPath, 'w', 0o600);
@@ -235,7 +330,11 @@ export class AtomicRealmPersistence<T> {
 
       // 2. Promote current primary to .bak ONLY if primary is currently valid
       if (fs.existsSync(this.primaryPath)) {
-        const currentCheck = readAndVerifyFile(this.primaryPath, this.validateState);
+        const currentCheck = readAndVerifyFile(
+          this.primaryPath,
+          this.validateState,
+          this.encryptionKeyRing
+        );
         if (currentCheck.ok) {
           fs.copyFileSync(this.primaryPath, this.backupPath);
         }
