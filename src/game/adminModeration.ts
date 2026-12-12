@@ -80,7 +80,9 @@ export interface SecurityAuditEntry {
     | 'WS_COMMAND_REJECTED'
     | 'ANTI_CHEAT_TRIGGERED'
     | 'VIP_ENTITLEMENT_UPDATED'
-    | 'VIP_WEBHOOK_VERIFIED';
+    | 'VIP_WEBHOOK_VERIFIED'
+    | 'USB_GUARD_ALERT'
+    | 'CHARGE_SAFE_LOCKDOWN';
   actorEmail: string;
   actorRole: StaffRole | 'anonymous';
   outcome: 'allowed' | 'denied' | 'clamped';

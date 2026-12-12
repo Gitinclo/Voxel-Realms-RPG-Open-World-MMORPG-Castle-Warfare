@@ -36,6 +36,7 @@ import {
   verifySameOriginRequest,
 } from '../game/serverHardening';
 import { resolveEnvelopeKeyRingFromEnv } from '../game/cryptoEnvelope';
+import { USB_HARDWARE_PERMISSIONS_POLICY } from '../game/usbJuiceJackGuard';
 import { AtomicRealmPersistence } from '../game/serverPersistence';
 import { AntiCheatGuard } from '../game/antiCheat';
 import type { PgTransactionalPool } from '../db/economyRepository';
@@ -63,6 +64,7 @@ import { registerEconomyRoutes } from './routes/economyRoutes';
 import { registerPrivacyRoutes } from './routes/privacyRoutes';
 import { registerVipRoutes, type RawBodyRequest } from './routes/vipRoutes';
 import { registerProgressionRoutes } from './routes/progressionRoutes';
+import { registerUsbGuardRoutes } from './routes/usbGuardRoutes';
 import { attachSiegeWebSocketGateway, startSiegeTickLoop } from './wsGateway';
 
 export interface CreateVoxelServerOptions {
@@ -161,6 +163,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     antiCheatRejections: 0,
     antiCheatSanitizedWrites: 0,
     antiCheatStrikeLockouts: 0,
+    chargeSafeBlocks: 0,
   };
   let shuttingDown = false;
   const peers = new Map<string, ConnectedSiegePeer>();
@@ -252,6 +255,31 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     return authz.session;
   };
 
+  const requireChargeSafeUnlocked = (req: Request, res: Response, commanderId: string): boolean => {
+    const lockState = store.chargeSafeLocks?.[commanderId];
+    if (!lockState?.locked) {
+      return true;
+    }
+    opsCounters.chargeSafeBlocks += 1;
+    appendAuditEntry(
+      createAuditEntry({
+        eventType: 'CHARGE_SAFE_LOCKDOWN',
+        actorEmail: commanderId,
+        actorRole: 'player',
+        outcome: 'denied',
+        detail: `Blocked ${req.method} ${req.path} while Charge-Safe Lock is active (${lockState.reason ?? 'manual lock'})`,
+      })
+    );
+    res.status(423).json({
+      ok: false,
+      code: 'CHARGE_SAFE_LOCKED',
+      error:
+        'Charge-Safe Lockdown is active on this account. Unlock USB Shield before performing high-value mutations.',
+      chargeSafeState: lockState,
+    });
+    return false;
+  };
+
   const getOrCreateEconomyAccount = (commanderId: string): CommanderEconomyAccount => {
     if (!store.economyAccounts) {
       store.economyAccounts = {};
@@ -336,6 +364,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     resolveRequestSession,
     requireAuthenticatedSession,
     requireStaffPermission,
+    requireChargeSafeUnlocked,
     getOrCreateEconomyAccount,
     broadcastToSector,
     broadcastSectorPresence,
@@ -364,7 +393,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     opsCounters.httpRequestsTotal += 1;
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', USB_HARDWARE_PERMISSIONS_POLICY);
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('Content-Security-Policy', cspHeaderValue);
     if (options.securityConfig.isProduction && env.ALLOW_PREVIEW_IFRAME !== 'true') {
@@ -442,6 +471,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   registerPrivacyRoutes(app, ctx);
   registerVipRoutes(app, ctx);
   registerProgressionRoutes(app, ctx);
+  registerUsbGuardRoutes(app, ctx);
 
   const siegeTickInterval = options.enableTickLoop === false ? null : startSiegeTickLoop(ctx);
   const sweepInterval = setInterval(() => {

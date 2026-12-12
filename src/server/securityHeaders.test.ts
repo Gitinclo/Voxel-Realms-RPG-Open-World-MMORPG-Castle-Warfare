@@ -73,3 +73,21 @@ test('nginx.conf production CSP removes unsafe-inline and unsafe-eval from scrip
     );
   }
 });
+
+test('nginx.conf Permissions-Policy blocks usb, hid, serial, and bluetooth hardware bridges', () => {
+  const nginxConf = fs.readFileSync(path.join(process.cwd(), 'nginx.conf'), 'utf8');
+  const policyMatches = Array.from(
+    nginxConf.matchAll(/Permissions-Policy\s+"([^"]+)"/g),
+    (m) => m[1]
+  );
+  assert.ok(policyMatches.length >= 3, 'Expected Permissions-Policy headers in nginx.conf');
+  for (const policy of policyMatches) {
+    for (const token of ['usb=()', 'hid=()', 'serial=()', 'bluetooth=()']) {
+      assert.equal(
+        policy.includes(token),
+        true,
+        `nginx.conf Permissions-Policy must block ${token}`
+      );
+    }
+  }
+});

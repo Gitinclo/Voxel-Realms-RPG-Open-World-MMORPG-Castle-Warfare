@@ -73,6 +73,7 @@ import { useSpatialAudioCues } from './hooks/useSpatialAudioCues';
 import { useSovereignFlightAndTeleport } from './hooks/useSovereignFlightAndTeleport';
 import { useDailySystems } from './hooks/useDailySystems';
 import { useLoreAndEula } from './hooks/useLoreAndEula';
+import { useUsbJuiceJackGuard } from './hooks/useUsbJuiceJackGuard';
 import { authoritativeEconomyClient, createDeterministicEventId } from './lib/apiClient';
 import {
   computeAscendedHero,
@@ -139,6 +140,10 @@ const MODAL_LOADERS = {
     import('./components/OrbitalPlanetOverlay').then((m) => ({
       default: m.OrbitalPlanetOverlay,
     })),
+  usb_shield: () =>
+    import('./components/UsbSecurityShieldModal').then((m) => ({
+      default: m.UsbSecurityShieldModal,
+    })),
 } as const;
 
 type PrefetchableModalKey = keyof typeof MODAL_LOADERS;
@@ -194,6 +199,7 @@ const GmailModal = lazy(MODAL_LOADERS.gmail);
 const EulaModal = lazy(MODAL_LOADERS.eula);
 const MarketplaceModal = lazy(MODAL_LOADERS.marketplace);
 const OrbitalPlanetOverlay = lazy(MODAL_LOADERS.orbital_planet);
+const UsbSecurityShieldModal = lazy(MODAL_LOADERS.usb_shield);
 import { ChunkGridDebugOverlay } from './components/ChunkGridDebugOverlay';
 import { ActionCombatOverlay, ActionCombatTrigger } from './components/ActionCombatOverlay';
 import { PauseMenuModal } from './components/PauseMenuModal';
@@ -299,7 +305,8 @@ type ActiveModal =
   | 'gmail'
   | 'eula'
   | 'marketplace'
-  | 'orbital_planet';
+  | 'orbital_planet'
+  | 'usb_shield';
 
 export default function App() {
   const {
@@ -506,6 +513,16 @@ export default function App() {
   const [selectedMonster, setSelectedMonster] = useState<MonsterTarget>(INITIAL_MONSTERS[0]);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Always-on Anti-Juice-Jacking & Charge-Safe Defense Shield runtime monitor
+  const usbGuard = useUsbJuiceJackGuard({
+    hasServerSession: Boolean(serverSession),
+    authorizedFetch,
+    onNotify: (msg) => setToastMessage(msg),
+    onSessionRevoked: () => {
+      void signOutGoogle();
+    },
+  });
 
   // Day / Night Cycle (hours: 0 to 24)
   const [timeOfDayHours, setTimeOfDayHours] = useState<number>(14.0); // Starts at 2 PM golden daylight
@@ -3273,6 +3290,8 @@ export default function App() {
           activeZoneSafe={activeWorldZone.safe}
           onOpenPause={() => setGameState('paused')}
           onOpenOrbitalPlanet={() => setActiveModal('orbital_planet')}
+          onOpenUsbShield={() => setActiveModal('usb_shield')}
+          isChargeSafeLocked={usbGuard.chargeSafeState.locked}
         />
       )}
 
@@ -3884,6 +3903,31 @@ export default function App() {
               setGameState('playing');
               handlePlanetarySurfaceDrop(band.spawnCoords.x, band.spawnCoords.z, band.realmTitle);
             }}
+          />
+        )}
+
+        {activeModal === 'usb_shield' && (
+          <UsbSecurityShieldModal
+            chargeSafeState={usbGuard.chargeSafeState}
+            autoLockEnabled={usbGuard.autoLockEnabled}
+            onToggleAutoLock={usbGuard.setAutoLockEnabled}
+            alerts={usbGuard.alerts}
+            onClearAlerts={usbGuard.clearAlerts}
+            serverPolicyHeader={usbGuard.serverPolicyHeader}
+            hardwareProbe={usbGuard.hardwareProbe}
+            batteryTelemetry={usbGuard.batteryTelemetry}
+            isSyncing={usbGuard.isSyncing}
+            lastError={usbGuard.lastError}
+            drills={usbGuard.drills}
+            onEnableLock={() => usbGuard.enableChargeSafeLock()}
+            onUnlock={() => usbGuard.unlockChargeSafeLock()}
+            onEmergencyRevoke={() => usbGuard.triggerEmergencyRevoke()}
+            onRunBadUsbDrill={usbGuard.runBadUsbBurstDrill}
+            onRunPowerFlapDrill={usbGuard.runPowerFlapDrill}
+            onRunServerLockDrill={usbGuard.runServerLockEnforcementDrill}
+            onRunAllDrills={usbGuard.runAllDrills}
+            onRefresh={usbGuard.refreshStatus}
+            onClose={() => setActiveModal('none')}
           />
         )}
       </Suspense>

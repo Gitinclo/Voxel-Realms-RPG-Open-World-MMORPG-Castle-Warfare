@@ -16,6 +16,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
   app.get('/api/online/account/export', (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const commander = ctx.store.commanders[session.commanderId] ?? null;
     const economy = ctx.store.economyAccounts?.[session.commanderId] ?? null;
@@ -25,6 +26,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     const resourceNodeStates =
       ctx.store.resourceNodeStateByCommander?.[session.commanderId] ?? null;
     const leaderboardEntry = ctx.store.leaderboardEntries?.[session.commanderId] ?? null;
+    const chargeSafeState = ctx.store.chargeSafeLocks?.[session.commanderId] ?? null;
     const tickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() === session.email.toLowerCase()
     );
@@ -44,6 +46,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       heroPity,
       resourceNodeStates,
       leaderboardEntry,
+      chargeSafeState,
       supportTickets: tickets,
       backingStores: {
         memoryAndDiskStore: 'included',
@@ -81,6 +84,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
   app.delete('/api/online/account', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const dsrReceiptId = `dsr_${crypto.randomUUID().slice(0, 12)}`;
     const existedCommander = Boolean(ctx.store.commanders[session.commanderId]);
@@ -108,6 +112,9 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     }
     if (ctx.store.leaderboardEntries) {
       delete ctx.store.leaderboardEntries[session.commanderId];
+    }
+    if (ctx.store.chargeSafeLocks) {
+      delete ctx.store.chargeSafeLocks[session.commanderId];
     }
     ctx.store.supportTickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() !== session.email.toLowerCase()

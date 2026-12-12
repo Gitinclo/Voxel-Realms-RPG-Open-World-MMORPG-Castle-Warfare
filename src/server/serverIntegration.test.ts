@@ -824,3 +824,108 @@ test('production VIP webhook fails closed when VOXEL_VIP_WEBHOOK_SECRET is missi
     fs.rmSync(prodDataDir, { recursive: true, force: true });
   }
 });
+
+test('USB Guard enforces hardware isolation headers, Charge-Safe HTTP 423 lockdown, and emergency revocation', async () => {
+  const { baseUrl, cleanup } = await startEphemeralRuntime();
+  try {
+    const authRes = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commanderId: 'cmdr-usb-guard-1',
+        displayName: 'Shielded Commander',
+      }),
+    });
+    assert.equal(authRes.status, 200);
+    const policyHeader = authRes.headers.get('permissions-policy') ?? '';
+    for (const token of ['usb=()', 'hid=()', 'serial=()', 'bluetooth=()']) {
+      assert.equal(
+        policyHeader.includes(token),
+        true,
+        `Express Permissions-Policy must include ${token}`
+      );
+    }
+    const cookie = extractSessionCookie(authRes);
+
+    // 1. Report rigged-cable BadUSB burst anomaly -> auto-engages Charge-Safe Lock
+    const anomalyRes = await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+      },
+      body: JSON.stringify({
+        action: 'report_anomaly',
+        threatKind: 'badusb_keystroke_burst',
+        reason: 'Automated test: simulated rigged cable burst at 71 keys/sec',
+      }),
+    });
+    assert.equal(anomalyRes.status, 200);
+    const anomalyBody = (await anomalyRes.json()) as {
+      ok: boolean;
+      chargeSafeState: { locked: boolean; anomalyCount: number };
+    };
+    assert.equal(anomalyBody.ok, true);
+    assert.equal(anomalyBody.chargeSafeState.locked, true);
+    assert.equal(anomalyBody.chargeSafeState.anomalyCount, 1);
+
+    // 2. While Charge-Safe Locked, economy, VIP, export, and delete must all return 423 Locked
+    const blockedEconomy = await fetch(`${baseUrl}/api/online/economy/transact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        idempotencyKey: 'usb-lock-tx-1',
+        resource: 'wood',
+        direction: 'debit',
+        amountWire: '1',
+        reason: 'MARKET_TRADE',
+      }),
+    });
+    assert.equal(blockedEconomy.status, 423);
+    const blockedEconomyBody = (await blockedEconomy.json()) as { code: string };
+    assert.equal(blockedEconomyBody.code, 'CHARGE_SAFE_LOCKED');
+
+    const blockedExport = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(blockedExport.status, 423);
+
+    const blockedDelete = await fetch(`${baseUrl}/api/online/account`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(blockedDelete.status, 423);
+
+    // 3. Unlock restores access cleanly
+    const unlockRes = await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ action: 'unlock' }),
+    });
+    assert.equal(unlockRes.status, 200);
+    const allowedExport = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(allowedExport.status, 200);
+
+    // 4. Emergency revoke locks account AND immediately invalidates the active session cookie
+    const revokeRes = await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        action: 'emergency_revoke',
+        threatKind: 'untrusted_charger_policy',
+      }),
+    });
+    assert.equal(revokeRes.status, 200);
+    const revokeBody = (await revokeRes.json()) as { sessionRevoked: boolean };
+    assert.equal(revokeBody.sessionRevoked, true);
+
+    const replayedGuard = await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(replayedGuard.status, 401);
+  } finally {
+    await cleanup();
+  }
+});

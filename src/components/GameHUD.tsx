@@ -124,6 +124,8 @@ interface GameHUDProps {
   activeZoneSafe?: boolean;
   onOpenPause?: () => void;
   onOpenOrbitalPlanet?: () => void;
+  onOpenUsbShield?: () => void;
+  isChargeSafeLocked?: boolean;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -201,6 +203,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   activeZoneSafe = true,
   onOpenPause,
   onOpenOrbitalPlanet,
+  onOpenUsbShield,
+  isChargeSafeLocked = false,
 }) => {
   const [isDockCollapsed, setIsDockCollapsed] = useState(false);
   const [isInventoryDrawerOpen, setIsInventoryDrawerOpen] = useState(false);
@@ -841,6 +845,35 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </button>
           )}
 
+          {/* USB & Charge-Safe Defense Shield Toggle */}
+          {onOpenUsbShield && (
+            <button
+              type="button"
+              data-testid="hud-usb-shield-btn"
+              aria-label={
+                isChargeSafeLocked
+                  ? 'USB Shield: Charge-Safe Lock Active'
+                  : 'Open USB & Charge-Safe Defense Shield'
+              }
+              onClick={() => {
+                sound.playSwing();
+                onOpenUsbShield();
+              }}
+              className={`${hc.statusIconButton} rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                isChargeSafeLocked
+                  ? 'bg-amber-950/90 border-amber-400 text-amber-200 hover:bg-amber-900/90'
+                  : 'bg-slate-900/90 border-emerald-500/45 hover:bg-emerald-950/70 text-emerald-300'
+              }`}
+              title={
+                isChargeSafeLocked
+                  ? 'Charge-Safe Lock Active — Click to manage USB Shield or unlock'
+                  : 'USB & Charge-Safe Defense Shield (Anti-Juice-Jacking)'
+              }
+            >
+              <Shield className={hc.statusIcon} />
+            </button>
+          )}
+
           {/* Pause & Ascendant Arsenal Button */}
           {onOpenPause && (
             <button
@@ -968,6 +1001,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
       </div>
+
+      {/* Charge-Safe Lockdown Notice Bar (Shown only while account lock is engaged) */}
+      {isChargeSafeLocked && onOpenUsbShield && (
+        <div
+          data-testid="hud-charge-safe-banner"
+          role="status"
+          className="pointer-events-auto mx-auto mt-1 max-w-xl w-full px-4 py-2 rounded-xl bg-slate-950/92 border border-amber-400/50 shadow-xl flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Shield className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="text-xs font-medium text-amber-100 truncate">
+              Charge-Safe Lock active — Economy, VIP, and Account Export writes are frozen.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playSwing();
+              onOpenUsbShield();
+            }}
+            className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Manage Shield
+          </button>
+        </div>
+      )}
 
       {/* Chunk Boundary Visual Warning & Area Data Fetch Prompt Banner */}
       {isNearChunkEdge && boundaryStatus && (

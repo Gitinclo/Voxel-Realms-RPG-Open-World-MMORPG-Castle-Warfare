@@ -54,6 +54,7 @@ export function registerEconomyRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/economy/transact', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as {
       idempotencyKey?: string;
@@ -206,6 +207,7 @@ export function registerEconomyRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/economy/castle-upgrade', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     try {
       const tx = await ctx.economyService.mutateAccount({
@@ -276,6 +278,7 @@ export function registerEconomyRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/economy/purchase-troops', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     try {
       const tx = await ctx.economyService.mutateAccount({
@@ -351,6 +354,7 @@ export function registerEconomyRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/economy/market-trade', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     try {
       const tx = await ctx.economyService.mutateAccount({

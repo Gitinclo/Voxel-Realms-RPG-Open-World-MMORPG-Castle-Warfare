@@ -803,3 +803,28 @@ paths:
           description: Out-of-bounds castleLevel, powerWire, or monstersSlain
         '401':
           description: Missing or revoked server session
+  /api/online/security/usb-guard:
+    get:
+      operationId: getUsbChargeSafeGuardState
+      summary: Fetch authenticated commander Charge-Safe Lockdown state and hardware isolation policy
+      tags: [privacy]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Returns active lock state, anomaly count, and hardware isolation policy
+        '401':
+          description: Missing or revoked server session
+    post:
+      operationId: updateUsbChargeSafeGuardState
+      summary: Enable or unlock Charge-Safe Lockdown, report a rigged-cable anomaly, or trigger emergency session revocation
+      tags: [privacy]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Updated lock state, anomaly telemetry, and optional session revocation status
+        '400':
+          description: Action must be lock, unlock, emergency_revoke, or report_anomaly
+        '401':
+          description: Missing or revoked server session

@@ -197,7 +197,41 @@ int main() {
         return fail("Bounded AndroidEngineSession failed oversized cohort/AOI clamping test");
     }
 
+    // ------------------------------------------------------------------------
+    // 6. Android Native Anti-Juice-Jacking USB Guard (Charge-Only vs Data/ADB/HID)
+    // ------------------------------------------------------------------------
+    using namespace voxel::security::usb_guard;
+    const auto safeWallPlug = session.onUsbStateChanged(UsbPortTelemetry{
+        .isUsbConnected = true,
+        .isDataConfigured = false,
+        .isTrustedHost = false,
+        .activeFunctionMask = static_cast<uint32_t>(UsbFunctionBit::ChargeOnly),
+        .rapidFlaps15s = 0U,
+    });
+    if (safeWallPlug.shouldLockSession || safeWallPlug.action != UsbGuardAction::WarnUntrustedPort) {
+        return fail("Untrusted charge-only port should warn without forcing immediate lock");
+    }
+
+    const auto riggedAdbCable = session.onUsbStateChanged(UsbPortTelemetry{
+        .isUsbConnected = true,
+        .isDataConfigured = true,
+        .isTrustedHost = false,
+        .activeFunctionMask = static_cast<uint32_t>(UsbFunctionBit::AdbDebugging) |
+                              static_cast<uint32_t>(UsbFunctionBit::ExternalHid),
+        .rapidFlaps15s = 5U,
+    });
+    if (!riggedAdbCable.shouldLockSession || !riggedAdbCable.shouldRevokeSession ||
+        riggedAdbCable.action != UsbGuardAction::RevokeSessionImmediately ||
+        !session.isChargeSafeLocked()) {
+        return fail("Rigged untrusted ADB/HID USB cable must trigger immediate session revoke + lock");
+    }
+    session.unlockChargeSafeSession();
+    if (session.isChargeSafeLocked()) {
+        return fail("unlockChargeSafeSession failed to clear Charge-Safe Lock");
+    }
+
     std::cout << "[PASS] C++20 Engine Suite: 10,000 AOI cohorts, " << deltaPkt.size()
-              << "B delta vs " << fullPkt.size() << "B snapshot, HDR10+ PQ, Android JNI, 1,000T Castle math OK\n";
+              << "B delta vs " << fullPkt.size()
+              << "B snapshot, HDR10+ PQ, Android JNI, USB Guard, 1,000T Castle math OK\n";
     return 0;
 }

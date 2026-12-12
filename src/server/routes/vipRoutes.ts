@@ -160,6 +160,7 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/vip/activate', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as {
       tierId?: unknown;
@@ -311,6 +312,7 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/vip/stipend', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const nowIso = new Date().toISOString();
     const dateKey = nowIso.slice(0, 10);

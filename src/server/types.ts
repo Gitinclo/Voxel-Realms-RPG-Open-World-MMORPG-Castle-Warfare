@@ -23,6 +23,7 @@ import type { CommanderEconomyAccount } from '../game/economyLedger';
 import type { EnvelopeKeyRing } from '../game/cryptoEnvelope';
 import type { PersistedVipSubscriptionState } from '../game/vipSubscription';
 import type { HeroPityState, ServerLeaderboardEntry } from '../game/progressionSystem';
+import type { CommanderChargeSafeState } from '../game/usbJuiceJackGuard';
 import type { HeroRarity, TroopType } from '../types/game';
 import type {
   BruteForceLockoutGuard,
@@ -85,6 +86,7 @@ export interface PersistedMultiRegionStore {
   heroesByCommander?: Record<string, PersistedHeroRecord[]>;
   resourceNodeStateByCommander?: Record<string, Record<string, PersistedResourceNodeState>>;
   leaderboardEntries?: Record<string, ServerLeaderboardEntry>;
+  chargeSafeLocks?: Record<string, CommanderChargeSafeState>;
 }
 
 export interface ConnectedSiegePeer {
@@ -114,6 +116,7 @@ export interface OpsCounters {
   antiCheatRejections: number;
   antiCheatSanitizedWrites: number;
   antiCheatStrikeLockouts: number;
+  chargeSafeBlocks: number;
 }
 
 export interface ServerContext {
@@ -142,6 +145,7 @@ export interface ServerContext {
     res: Response,
     permission: keyof AdminPermissions
   ) => ServerSessionInfo | null;
+  requireChargeSafeUnlocked: (req: Request, res: Response, commanderId: string) => boolean;
   getOrCreateEconomyAccount: (commanderId: string) => CommanderEconomyAccount;
   broadcastToSector: <TPayload>(
     sector: TerritorySectorCode,

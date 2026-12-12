@@ -7,6 +7,7 @@
 
 #include "AndroidHdr10Renderer.hpp"
 #include "ProgressionEconomyKernel.hpp"
+#include "UsbJuiceJackGuard.hpp"
 #include "VoxelEngineCore.hpp"
 #include "VoxelNetFramework.hpp"
 
@@ -31,6 +32,8 @@ struct NativeTelemetrySnapshot final {
     uint32_t hdr10PeakNits{1600U};
     float renderScale{1.0F};
     uint32_t targetFps{120U};
+    bool chargeSafeLocked{false};
+    uint32_t usbRiskScore{0U};
 };
 
 constexpr std::size_t kMinCohorts = 256U;
@@ -101,6 +104,28 @@ class AndroidEngineSession final {
         displayPeakNits = std::clamp(peakNits, 200.0F, 4000.0F);
     }
 
+    voxel::security::usb_guard::UsbGuardDecision onUsbStateChanged(
+        const voxel::security::usb_guard::UsbPortTelemetry& telemetry) {
+        std::lock_guard<std::mutex> lock(mu);
+        const auto decision = voxel::security::usb_guard::evaluateAndroidUsbJuiceJackRisk(telemetry);
+        usbRiskScore = decision.riskScore;
+        if (decision.shouldLockSession) {
+            chargeSafeLocked = true;
+        }
+        return decision;
+    }
+
+    void unlockChargeSafeSession() {
+        std::lock_guard<std::mutex> lock(mu);
+        chargeSafeLocked = false;
+        usbRiskScore = 0U;
+    }
+
+    [[nodiscard]] bool isChargeSafeLocked() const {
+        std::lock_guard<std::mutex> lock(mu);
+        return chargeSafeLocked;
+    }
+
     [[nodiscard]] NativeTelemetrySnapshot getTelemetrySnapshot() const {
         std::lock_guard<std::mutex> lock(mu);
         return NativeTelemetrySnapshot{
@@ -112,6 +137,8 @@ class AndroidEngineSession final {
             .hdr10PeakNits = static_cast<uint32_t>(displayPeakNits),
             .renderScale = policy.renderScale,
             .targetFps = policy.targetFps,
+            .chargeSafeLocked = chargeSafeLocked,
+            .usbRiskScore = usbRiskScore,
         };
     }
 
@@ -128,6 +155,8 @@ class AndroidEngineSession final {
     uint64_t lastTick{0ULL};
     uint32_t outSequence{0U};
     uint32_t lastDeltaBytes{0U};
+    bool chargeSafeLocked{false};
+    uint32_t usbRiskScore{0U};
     std::vector<std::size_t> lastAoiIndices;
 };
 
@@ -185,6 +214,26 @@ Java_com_voxelrealms_engine_VoxelNativeBridge_nativeSubmitTroopCommand(
     return session->submitTroopCommand(static_cast<std::size_t>(cohortIndex), targetX, targetZ, fmt)
                ? JNI_TRUE
                : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeOnUsbStateChanged(
+    JNIEnv*, jobject, jlong handle, jboolean isUsbConnected, jboolean isDataConfigured,
+    jboolean isTrustedHost, jint activeFunctionMask, jint rapidFlaps15s) {
+    auto* session = reinterpret_cast<voxel::android_jni::AndroidEngineSession*>(handle);
+    if (session == nullptr) {
+        return 0;
+    }
+    const voxel::security::usb_guard::UsbPortTelemetry telemetry{
+        .isUsbConnected = isUsbConnected == JNI_TRUE,
+        .isDataConfigured = isDataConfigured == JNI_TRUE,
+        .isTrustedHost = isTrustedHost == JNI_TRUE,
+        .activeFunctionMask =
+            activeFunctionMask < 0 ? 0U : static_cast<uint32_t>(activeFunctionMask),
+        .rapidFlaps15s = rapidFlaps15s < 0 ? 0U : static_cast<uint32_t>(rapidFlaps15s),
+    };
+    const auto decision = session->onUsbStateChanged(telemetry);
+    return static_cast<jint>(decision.action);
 }
 
 } // extern "C"
