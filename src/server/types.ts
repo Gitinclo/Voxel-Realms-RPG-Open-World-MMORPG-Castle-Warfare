@@ -22,6 +22,8 @@ import type {
 import type { CommanderEconomyAccount } from '../game/economyLedger';
 import type { EnvelopeKeyRing } from '../game/cryptoEnvelope';
 import type { PersistedVipSubscriptionState } from '../game/vipSubscription';
+import type { HeroPityState, ServerLeaderboardEntry } from '../game/progressionSystem';
+import type { HeroRarity, TroopType } from '../types/game';
 import type {
   BruteForceLockoutGuard,
   SlidingWindowRateLimiter,
@@ -32,6 +34,31 @@ import type { AntiCheatGuard } from '../game/antiCheat';
 import type { ServerRuntimeSecurityConfig } from '../game/serverAuth';
 import type { ServerCoordinationStore } from './coordinationStore';
 import type { AuthoritativeEconomyService } from './economyService';
+
+export interface PersistedHeroRecord {
+  id: string;
+  name: string;
+  title: string;
+  rarity: HeroRarity;
+  level: number;
+  star: number;
+  powerWire: string;
+  avatarIcon: string;
+  troopSpecialty: TroopType;
+  statBonus: {
+    attackBonusPct: number;
+    defenseBonusPct: number;
+    hpBonusPct: number;
+    rallyBonusPct: number;
+  };
+  skillName: string;
+  skillDesc: string;
+}
+
+export interface PersistedResourceNodeState {
+  remainingCapacityWire: string;
+  respawnAtIso: string | null;
+}
 
 export interface ServerDecreeRecord {
   id: string;
@@ -54,6 +81,10 @@ export interface PersistedMultiRegionStore {
   speciesSwitchGlobalApproved: boolean;
   economyAccounts?: Record<string, CommanderEconomyAccount>;
   vipSubscriptions?: Record<string, PersistedVipSubscriptionState>;
+  heroPityByCommander?: Record<string, HeroPityState>;
+  heroesByCommander?: Record<string, PersistedHeroRecord[]>;
+  resourceNodeStateByCommander?: Record<string, Record<string, PersistedResourceNodeState>>;
+  leaderboardEntries?: Record<string, ServerLeaderboardEntry>;
 }
 
 export interface ConnectedSiegePeer {

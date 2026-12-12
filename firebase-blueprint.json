@@ -313,6 +313,68 @@
         }
       },
       "required": ["uid", "activeTier", "lifecycleStatus", "vipRank", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Non-PII global commander ranking document synchronized across realms for Power, Castle Lv 0-100, and Titan Kills leaderboards.",
+      "type": "object",
+      "properties": {
+        "commanderId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the ranked commander.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "commanderName": {
+          "type": "string",
+          "description": "Public in-game commander display name.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "clanTag": {
+          "type": "string",
+          "description": "Public clan/alliance tag.",
+          "pattern": "^[A-Za-z0-9_\\-]{2,8}$",
+          "minLength": 2,
+          "maxLength": 8
+        },
+        "castleLevel": {
+          "type": "integer",
+          "description": "Current Castle fortification level (0 to 100)."
+        },
+        "powerWire": {
+          "type": "string",
+          "description": "Lossless decimal wire representation of Lord Might / Combat Power.",
+          "pattern": "^[0-9]{1,30}$",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "monstersSlain": {
+          "type": "integer",
+          "description": "Total world monsters and titans defeated (0 to 10,000,000)."
+        },
+        "rankTier": {
+          "type": "string",
+          "description": "Computed sovereign ranking tier.",
+          "enum": ["Sovereign", "Grand Marshal", "Warlord", "Commander", "Vanguard"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-enforced timestamp of last standing update."
+        }
+      },
+      "required": [
+        "commanderId",
+        "commanderName",
+        "clanTag",
+        "castleLevel",
+        "powerWire",
+        "monstersSlain",
+        "rankTier",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -351,6 +413,12 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Server-managed administrator registry used for role lookups; all client writes are denied."
+    },
+    "/leaderboards/{commanderId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Non-PII global leaderboard standings readable by verified signed-in users and writable strictly by the owning commander or admins."
     }
   }
 }

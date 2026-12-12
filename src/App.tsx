@@ -6,7 +6,12 @@
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { useAuth } from './contexts/AuthContext';
-import { subscribeToCommanderSave, syncUserAccountDocuments } from './lib/firestore';
+import {
+  publishGlobalLeaderboardEntry,
+  subscribeToCommanderSave,
+  subscribeToGlobalLeaderboard,
+  syncUserAccountDocuments,
+} from './lib/firestore';
 import {
   CharacterAppearance,
   Clan,
@@ -69,7 +74,23 @@ import { useSovereignFlightAndTeleport } from './hooks/useSovereignFlightAndTele
 import { useDailySystems } from './hooks/useDailySystems';
 import { useLoreAndEula } from './hooks/useLoreAndEula';
 import { authoritativeEconomyClient, createDeterministicEventId } from './lib/apiClient';
-import { GameCanvas } from './components/GameCanvas';
+import {
+  computeAscendedHero,
+  computeResourceNodeHarvest,
+  executeDeterministicHeroSummonBatch,
+  getHeroAscensionDiamondCost,
+  HERO_SUMMON_SINGLE_DIAMOND_COST,
+  HERO_SUMMON_TEN_DIAMOND_COST,
+  parseBigIntWireSafe,
+  type HeroPityState,
+  type ServerLeaderboardEntry,
+} from './game/progressionSystem';
+import { SiegeWebSocketClient, type LiveSiegeTelemetry } from './lib/siegeWsClient';
+import {
+  GameCanvas,
+  type Hdr10DisplayPreset,
+  type LiveMarchingCohortVisual,
+} from './components/GameCanvas';
 import { GameHUD } from './components/GameHUD';
 import { TitleScreen } from './components/TitleScreen';
 
@@ -373,6 +394,37 @@ export default function App() {
   const [resourceNodes, setResourceNodes] = useState<ResourceNode[]>(INITIAL_RESOURCE_NODES);
   const [npcs, setNpcs] = useState<NPC[]>(INITIAL_NPCS);
   const [leaderboard] = useState<LeaderboardEntry[]>(INITIAL_LEADERBOARD);
+  const [serverLeaderboardEntries, setServerLeaderboardEntries] = useState<
+    ServerLeaderboardEntry[]
+  >([]);
+  const [firestoreLeaderboardEntries, setFirestoreLeaderboardEntries] = useState<
+    ServerLeaderboardEntry[]
+  >([]);
+  const [leaderboardSyncStatus, setLeaderboardSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+  const [lastLeaderboardSyncIso, setLastLeaderboardSyncIso] = useState<string | null>(null);
+  const [heroPity, setHeroPity] = useState<HeroPityState>({
+    totalPulls: 0,
+    pullsSinceLegendary: 0,
+    pullsSinceDivine: 0,
+  });
+  const [summonFeedback, setSummonFeedback] = useState<string | null>(null);
+  const [nodeRespawnIsoById, setNodeRespawnIsoById] = useState<Record<string, string | null>>({});
+  const [hdr10Preset, setHdr10Preset] = useState<Hdr10DisplayPreset>('hdr10_1000');
+  const siegeWsRef = useRef<SiegeWebSocketClient | null>(null);
+  const [liveWsTelemetry, setLiveWsTelemetry] = useState<LiveSiegeTelemetry>({
+    connected: false,
+    reconnecting: false,
+    sector: 'B2',
+    serverTick: 0,
+    connectedPeers: 0,
+    authenticatedPeers: 0,
+    packetsReceived: 0,
+    lastPacketBytes: 0,
+    cohorts: [],
+    lastError: null,
+  });
   const [selectedNpcId, setSelectedNpcId] = useState<string>(INITIAL_NPCS[0].id);
   const playerWorldPosRef = useRef<{ x: number; z: number }>({ x: 0, z: 18 });
   const cameraYawRef = useRef<number>(0);
@@ -2100,19 +2152,163 @@ export default function App() {
     setToastMessage(`⛏️ Dispatched ${formatBigInt(troopsAmount)} troops to extract supplies!`);
   };
 
-  // Collect Harvest
+  // Hero Summoning Altar (1x = 300💎, 10x = 2,700💎, 30-pull Legendary / 80-pull Divine pity)
+  const handleSummonHeroes = async (count: 1 | 10) => {
+    const cost = count === 10 ? HERO_SUMMON_TEN_DIAMOND_COST : HERO_SUMMON_SINGLE_DIAMOND_COST;
+    if (resources.diamond < cost && !godImmunity.immuneToAllThings) {
+      setToastMessage(`💎 Need ${formatBigInt(cost)} Diamonds for ${count}x Hero Summon!`);
+      return;
+    }
+
+    let summonedHeroes: Hero[] | null = null;
+    let nextPityState: HeroPityState | null = null;
+
+    if (serverSession) {
+      try {
+        const res = await authorizedFetch('/api/online/progression/hero-summon', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            count,
+            idempotencyKey: createDeterministicEventId(`hero_summon_${count}`),
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            summoned?: Array<Omit<Hero, 'power'> & { powerWire?: string; power?: string }>;
+            pity?: HeroPityState;
+          };
+          if (Array.isArray(data.summoned) && data.summoned.length > 0) {
+            summonedHeroes = data.summoned.map((h) => ({
+              ...h,
+              power: parseBigIntWireSafe(h.powerWire ?? String(h.power ?? '0')),
+            }));
+          }
+          if (data.pity) {
+            nextPityState = data.pity;
+          }
+        }
+      } catch {
+        // Fallback to deterministic local roll when offline or unauthenticated
+      }
+    }
+
+    if (!summonedHeroes || !nextPityState) {
+      const localBatch = executeDeterministicHeroSummonBatch({
+        commanderId: authUser?.uid || playerAppearance.name || 'commander_local',
+        pity: heroPity,
+        count,
+        salt: `altar_${Date.now()}`,
+      });
+      summonedHeroes = localBatch.summoned;
+      nextPityState = localBatch.nextPity;
+    }
+
+    if (!godImmunity.immuneToAllThings) {
+      setResources((prev) => ({
+        ...prev,
+        diamond: prev.diamond >= cost ? prev.diamond - cost : 0n,
+      }));
+    }
+    setHeroes((prev) => [...summonedHeroes!, ...prev]);
+    setHeroPity(nextPityState);
+
+    const bestHero = summonedHeroes[0];
+    const hasHighRarity = summonedHeroes.some(
+      (h) => h.rarity === 'legendary' || h.rarity === 'mythic' || h.rarity === 'divine'
+    );
+    if (hasHighRarity) {
+      confetti({ particleCount: 85, spread: 90 });
+    }
+    const summary =
+      count === 10
+        ? `Summoned 10 Heroes — Best Pull: ${bestHero.name} (${bestHero.rarity.toUpperCase()})!`
+        : `Summoned ${bestHero.name} (${bestHero.rarity.toUpperCase()} · ${formatBigInt(bestHero.power)} Might)!`;
+    setSummonFeedback(summary);
+    setToastMessage(`✨ ${summary}`);
+  };
+
+  // Hero Star Ascension (1★ -> 5★)
+  const handleAscendHero = async (heroId: string) => {
+    const targetHero = heroes.find((h) => h.id === heroId);
+    if (!targetHero || targetHero.star >= 5) return;
+    const diamondCost = getHeroAscensionDiamondCost(targetHero);
+    if (resources.diamond < diamondCost && !godImmunity.immuneToAllThings) {
+      setToastMessage(
+        `💎 Need ${formatBigInt(diamondCost)} Diamonds to ascend ${targetHero.name}!`
+      );
+      return;
+    }
+
+    if (serverSession) {
+      try {
+        await authorizedFetch('/api/online/progression/hero-ascend', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            heroId,
+            idempotencyKey: createDeterministicEventId(`hero_ascend_${heroId}`),
+          }),
+        });
+      } catch {
+        // Apply deterministic local ascension even if server session is offline
+      }
+    }
+
+    const ascended = computeAscendedHero(targetHero);
+    if (!godImmunity.immuneToAllThings) {
+      setResources((prev) => ({
+        ...prev,
+        diamond: prev.diamond >= diamondCost ? prev.diamond - diamondCost : 0n,
+      }));
+    }
+    setHeroes((prev) => prev.map((h) => (h.id === heroId ? ascended : h)));
+    confetti({ particleCount: 60, spread: 70 });
+    setToastMessage(
+      `⭐ ${ascended.name} ascended to ${ascended.star}★ (${formatBigInt(ascended.power)} Might)!`
+    );
+  };
+
+  // Dispatch Live Marching Cohort via /ws/siege WebSocket transport
+  const handleMarchCohortToBattlefield = (type: TroopType, tier: number) => {
+    const angle = ((tier * 37) % 360) * (Math.PI / 180);
+    const radius = 26 + (tier % 5) * 8;
+    const targetX = Math.round(Math.cos(angle) * radius * 10) / 10;
+    const targetZ = Math.round(Math.sin(angle) * radius * 10) / 10;
+    const cohortIndex =
+      (type === 'shieldbearer' ? 0 : type === 'shooter' ? 20 : 40) +
+      Math.min(19, Math.max(0, tier - 1));
+    const sent = siegeWsRef.current?.sendTroopMoveCommand({
+      commanderId: serverSession?.commanderId || authUser?.uid || 'commander_local',
+      cohortId: cohortIndex,
+      targetX,
+      targetZ,
+      primaryBranch: type,
+      facingAngleRad: angle,
+    });
+    if (sent) {
+      setToastMessage(
+        `⚔️ Live /ws/siege March Dispatched: T${tier} ${type.toUpperCase()} cohort advancing to [${targetX}, ${targetZ}].`
+      );
+    } else {
+      setToastMessage(
+        `⚔️ T${tier} ${type.toUpperCase()} cohort staged at [${targetX}, ${targetZ}] (reconnects automatically when /ws/siege is online).`
+      );
+    }
+  };
+
+  // Collect Harvest (with Lv 1-10 Depletion, Respawn Timer & Server Sync)
   const handleHarvestCollect = (nodeId: string) => {
     const node = resourceNodes.find((n) => n.id === nodeId);
     if (!node) return;
 
-    const baseAmount = BigInt(
-      Math.min(
-        Number(node.totalCapacity - node.remainingCapacity + 25000n),
-        Number(node.totalCapacity)
-      )
-    );
     const weatherMult = WEATHER_CONFIGS[weather].gatherYieldMultipliers[node.type] ?? 1.0;
-    const gatheredAmount = BigInt(Math.max(1, Math.floor(Number(baseAmount) * weatherMult)));
+    const harvest = computeResourceNodeHarvest({
+      node,
+      durationSec: 60,
+      weatherYieldMultiplier: weatherMult,
+    });
+    const gatheredAmount = harvest.harvestedAmount > 0n ? harvest.harvestedAmount : 25000n;
 
     setResources((prev) => ({
       ...prev,
@@ -2120,11 +2316,42 @@ export default function App() {
     }));
 
     setResourceNodes((prev) =>
-      prev.map((n) => (n.id === nodeId ? { ...n, assignedTroops: 0n } : n))
+      prev.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              assignedTroops: 0n,
+              remainingCapacity: harvest.remainingCapacity,
+            }
+          : n
+      )
     );
 
+    if (harvest.depleted && harvest.respawnAtIso) {
+      setNodeRespawnIsoById((prev) => ({ ...prev, [nodeId]: harvest.respawnAtIso }));
+    }
+
+    if (serverSession) {
+      void authorizedFetch('/api/online/progression/gather-claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nodeId: node.id,
+          resourceType: node.type,
+          nodeLevel: node.level,
+          durationSec: 60,
+          weatherYieldMultiplier: weatherMult,
+          idempotencyKey: createDeterministicEventId(`gather_${node.id}`),
+        }),
+      }).catch(() => {
+        // Local harvest state already updated
+      });
+    }
+
     setToastMessage(
-      `🌾 Harvested +${formatBigInt(gatheredAmount)} ${node.type.toUpperCase()} (${Math.round(weatherMult * 100)}% ${WEATHER_CONFIGS[weather].name} yield)!`
+      harvest.depleted
+        ? `🌾 Harvested +${formatBigInt(gatheredAmount)} ${node.type.toUpperCase()} — Deposit depleted & respawning!`
+        : `🌾 Harvested +${formatBigInt(gatheredAmount)} ${node.type.toUpperCase()} (${Math.round(weatherMult * 100)}% ${WEATHER_CONFIGS[weather].name} yield)!`
     );
     recordDailyMissionProgress('resource_harvest', 1, { resource: node.type });
   };
@@ -2610,6 +2837,164 @@ export default function App() {
     };
   }, [authLoading, authUser, authorizedFetch, getFreshIdToken]);
 
+  // Connect Live RFC 6455 /ws/siege 20Hz Multiplayer WebSocket Client
+  useEffect(() => {
+    const client = new SiegeWebSocketClient('B2');
+    siegeWsRef.current = client;
+    const unsubscribe = client.subscribe((snapshot) => {
+      setLiveWsTelemetry(snapshot);
+    });
+    client.connect('B2');
+    return () => {
+      unsubscribe();
+      client.disconnect();
+      siegeWsRef.current = null;
+    };
+  }, []);
+
+  // Subscribe to Global Firestore Leaderboard when authenticated & email-verified
+  useEffect(() => {
+    if (authLoading || !authUser || !authUser.emailVerified) {
+      return;
+    }
+    const unsubscribe = subscribeToGlobalLeaderboard(
+      (entries) => {
+        setFirestoreLeaderboardEntries(entries);
+      },
+      () => {
+        // Non-fatal: server & local leaderboard remain available
+      }
+    );
+    return () => unsubscribe();
+  }, [authLoading, authUser]);
+
+  const fetchGlobalLeaderboard = useCallback(async () => {
+    setLeaderboardSyncStatus('syncing');
+    try {
+      const res = await fetch('/api/online/leaderboard?sortBy=power');
+      if (res.ok) {
+        const data = (await res.json()) as {
+          players?: ServerLeaderboardEntry[];
+          entries?: ServerLeaderboardEntry[];
+        };
+        const list = Array.isArray(data.players)
+          ? data.players
+          : Array.isArray(data.entries)
+            ? data.entries
+            : null;
+        if (list) {
+          setServerLeaderboardEntries(list);
+        }
+        setLastLeaderboardSyncIso(new Date().toISOString());
+        setLeaderboardSyncStatus('synced');
+      } else {
+        setLeaderboardSyncStatus('error');
+      }
+    } catch {
+      setLeaderboardSyncStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeModal === 'leaderboard') {
+      void fetchGlobalLeaderboard();
+    }
+  }, [activeModal, fetchGlobalLeaderboard]);
+
+  const handleSyncPlayerRank = useCallback(async () => {
+    setLeaderboardSyncStatus('syncing');
+    const monstersSlainCount = Math.max(0, actionCombatRef.current.totalKills ?? 0);
+    const payload = {
+      commanderName: playerAppearance.name,
+      clanTag: clan.tag,
+      castleLevel,
+      powerWire: playerPower.toString(),
+      monstersSlain: monstersSlainCount,
+    };
+
+    try {
+      if (serverSession) {
+        await authorizedFetch('/api/online/leaderboard/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+      if (authUser && authUser.emailVerified) {
+        await publishGlobalLeaderboardEntry(authUser, payload);
+      }
+      await fetchGlobalLeaderboard();
+      setToastMessage(
+        `🏆 Global Rank Synced: [${clan.tag}] ${playerAppearance.name} (Castle Lv.${castleLevel} · ${formatBigInt(playerPower)} Might)`
+      );
+    } catch {
+      setLeaderboardSyncStatus('error');
+      setToastMessage('⚠️ Unable to sync global rank right now — local standing preserved.');
+    }
+  }, [
+    authUser,
+    authorizedFetch,
+    castleLevel,
+    clan.tag,
+    fetchGlobalLeaderboard,
+    playerAppearance.name,
+    playerPower,
+    serverSession,
+  ]);
+
+  const totalStationedTroops = Object.values(troops).reduce((sum, cur) => sum + cur, 0n);
+
+  const mergedLeaderboardEntries: LeaderboardEntry[] = (() => {
+    const byKey = new Map<string, LeaderboardEntry>();
+    for (const entry of leaderboard) {
+      byKey.set(entry.name.toLowerCase(), entry);
+    }
+    const remoteSources = [...serverLeaderboardEntries, ...firestoreLeaderboardEntries];
+    for (const remote of remoteSources) {
+      const key = remote.commanderName.toLowerCase();
+      const existing = byKey.get(key);
+      const isPlayerEntry =
+        remote.commanderId === authUser?.uid ||
+        remote.commanderName.toLowerCase() === playerAppearance.name.toLowerCase();
+      byKey.set(key, {
+        rank: existing?.rank ?? 0,
+        name: remote.commanderName,
+        clanTag: remote.clanTag,
+        castleLevel: remote.castleLevel,
+        power: parseBigIntWireSafe(remote.powerWire),
+        troopsTotal:
+          existing?.troopsTotal ?? calculateCastleTroopCapacity(remote.castleLevel) / 10n,
+        monstersSlain: remote.monstersSlain,
+        isPlayer: isPlayerEntry || Boolean(existing?.isPlayer),
+      });
+    }
+    // Always keep the local player's live stats authoritative in their highlighted row
+    byKey.set(playerAppearance.name.toLowerCase(), {
+      rank: 1,
+      name: playerAppearance.name,
+      clanTag: clan.tag,
+      castleLevel,
+      power: playerPower,
+      troopsTotal: totalStationedTroops,
+      monstersSlain: Math.max(0, actionCombat.totalKills ?? 0),
+      isPlayer: true,
+    });
+    return [...byKey.values()];
+  })();
+
+  const liveMarchingCohorts: LiveMarchingCohortVisual[] = liveWsTelemetry.cohorts.map((c) => {
+    const pos = SiegeWebSocketClient.dequantizeCohortPosition(c);
+    const isOwn = c.commanderId === serverSession?.commanderId || c.commanderId === authUser?.uid;
+    return {
+      id: `cohort_${c.cohortId}`,
+      x: pos.x,
+      z: pos.z,
+      troopType: c.primaryBranch,
+      tier: c.troopTier,
+      faction: isOwn ? 'player' : c.faction === 'ATTACKER' ? 'enemy' : 'ally',
+    };
+  });
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
       {/* 3D WebGL Canvas Viewport */}
@@ -2632,6 +3017,8 @@ export default function App() {
         graphicsQuality={graphicsQuality}
         targetPlatform={targetPlatform}
         hdPackMounted={hdPackMounted}
+        hdr10Preset={hdr10Preset}
+        liveMarchingCohorts={liveMarchingCohorts}
         onSelectMonster={(m) => {
           setSelectedMonster(m);
           setLoreCodexState((prev) => {
@@ -3056,6 +3443,7 @@ export default function App() {
             onOpenVipSubscription={() => setActiveModal('vip_subscription')}
             onTrainTroops={handleTrainTroops}
             onPromoteTroops={handlePromoteTroops}
+            onMarchCohortToBattlefield={handleMarchCohortToBattlefield}
             onClose={() => setActiveModal('none')}
           />
         )}
@@ -3099,8 +3487,12 @@ export default function App() {
             heroes={heroes}
             playerExp={playerExp}
             diamonds={resources.diamond}
+            heroPity={heroPity}
+            summonFeedback={summonFeedback}
             onLevelUpHero={handleLevelUpHero}
             onRecruitHero={handleRecruitHero}
+            onSummonHeroes={handleSummonHeroes}
+            onAscendHero={handleAscendHero}
             onSelectHeroSkin={handleSelectHeroSkin}
             onClose={() => setActiveModal('none')}
           />
@@ -3157,6 +3549,7 @@ export default function App() {
             weather={weather}
             maxGatherMarches={1 + vipEvaluation.tierConfig.perks.extraMarchQueues}
             vipBadgeLabel={vipEvaluation.tierConfig.badgeLabel}
+            nodeRespawnIsoById={nodeRespawnIsoById}
             onOpenVipSubscription={() => setActiveModal('vip_subscription')}
             onDispatchGather={handleDispatchGather}
             onHarvestCollect={handleHarvestCollect}
@@ -3192,10 +3585,14 @@ export default function App() {
 
         {activeModal === 'leaderboard' && (
           <LeaderboardModal
-            entries={leaderboard}
+            entries={mergedLeaderboardEntries}
             clanEntries={clanLeaderboard}
             playerPower={playerPower}
             playerCastleLevel={castleLevel}
+            globalSyncStatus={leaderboardSyncStatus}
+            lastSyncedAtIso={lastLeaderboardSyncIso}
+            onRefreshLeaderboard={() => void fetchGlobalLeaderboard()}
+            onSyncPlayerRank={() => void handleSyncPlayerRank()}
             onClose={() => setActiveModal('none')}
           />
         )}
@@ -3205,6 +3602,18 @@ export default function App() {
             targetPlatform={targetPlatform}
             graphicsQuality={graphicsQuality}
             hdPackMounted={hdPackMounted}
+            hdr10Preset={hdr10Preset}
+            liveWsTelemetry={liveWsTelemetry}
+            onChangeHdr10Preset={(preset) => {
+              setHdr10Preset(preset);
+              setToastMessage(
+                preset === 'hdr10_plus_4000'
+                  ? '🌈 Display Pipeline: HDR10+ Dynamic Tone Mapping (4,000 nits PQ headroom) active.'
+                  : preset === 'hdr10_1000'
+                    ? '🌈 Display Pipeline: HDR10 Standard (1,000 nits ACES Filmic) active.'
+                    : '🖥️ Display Pipeline: SDR sRGB (100 nits baseline) active.'
+              );
+            }}
             onChangeTargetPlatform={(plat) => {
               setTargetPlatform(plat);
               setToastMessage(

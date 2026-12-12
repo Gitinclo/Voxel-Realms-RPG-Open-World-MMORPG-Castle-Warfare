@@ -64,6 +64,7 @@ interface TroopBarracksModalProps {
     targetTier: number,
     amount: bigint
   ) => { ok: boolean; error?: string; powerGained?: bigint };
+  onMarchCohortToBattlefield?: (type: TroopType, tier: number) => void;
   onClose: () => void;
 }
 
@@ -79,6 +80,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
   onOpenVipSubscription,
   onTrainTroops,
   onPromoteTroops,
+  onMarchCohortToBattlefield,
   onClose,
 }) => {
   const [selectedType, setSelectedType] = useState<TroopType>('shieldbearer');
@@ -160,6 +162,33 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
   });
 
   const queueFull = Boolean(activeJob) && queuedJobs.length >= maxQueueSlots;
+
+  const remainingCapacity =
+    maxCapacity > totalTroopsCount + reservedTroops
+      ? maxCapacity - (totalTroopsCount + reservedTroops)
+      : 0n;
+
+  const computeMaxAffordableBatch = (): bigint => {
+    if (remainingCapacity <= 0n) return 100n;
+    let limit = remainingCapacity;
+    const clampByResource = (available: bigint, unitCost: bigint) => {
+      if (unitCost > 0n) {
+        const affordable = available / unitCost;
+        if (affordable < limit) limit = affordable;
+      }
+    };
+    clampByResource(availableResources.wood, currentInfo.woodCost);
+    clampByResource(availableResources.steel, currentInfo.steelCost);
+    clampByResource(availableResources.copper, currentInfo.copperCost);
+    clampByResource(availableResources.grain, currentInfo.grainCost);
+    clampByResource(availableResources.oil, currentInfo.oilCost);
+    clampByResource(availableResources.diamond, currentInfo.diamondCost);
+    return limit > 0n ? limit : 100n;
+  };
+
+  const onePctCapBatch = maxCapacity / 100n > 100n ? maxCapacity / 100n : 100n;
+  const tenPctCapBatch = maxCapacity / 10n > 1000n ? maxCapacity / 10n : 1000n;
+  const maxAffordableBatch = computeMaxAffordableBatch();
 
   const canAfford =
     !queueFull &&
@@ -594,7 +623,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
                 </h3>
                 <p className="text-xs text-slate-400">{currentInfo.description}</p>
               </div>
-              <div className="flex items-center gap-4 sm:text-right shrink-0">
+              <div className="flex items-center gap-4 sm:text-right shrink-0 flex-wrap">
                 <div>
                   <div className="text-xs text-slate-400">Stationed</div>
                   <div
@@ -610,6 +639,20 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
                     {formatBigInt(currentInfo.powerPerUnit)}
                   </div>
                 </div>
+                {onMarchCohortToBattlefield && ownedSelectedTierCount > 0n && (
+                  <button
+                    type="button"
+                    data-testid="barracks-march-cohort-btn"
+                    onClick={() => {
+                      sound.playSwing();
+                      onMarchCohortToBattlefield(selectedType, selectedTier);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Swords className="w-3.5 h-3.5" />
+                    March Cohort
+                  </button>
+                )}
               </div>
             </div>
 
@@ -660,13 +703,36 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
                 <button
                   key={b.label}
                   onClick={() => setTrainMultiplier(b.val)}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-mono font-bold border transition-all whitespace-nowrap ${
+                  className={`py-1.5 px-3 rounded-lg text-xs font-mono font-bold border transition-all whitespace-nowrap cursor-pointer ${
                     trainMultiplier === b.val
                       ? 'bg-red-500 text-white border-red-400'
                       : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
                   }`}
                 >
                   +{b.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              {[
+                { label: `1% Cap (${formatBigInt(onePctCapBatch)})`, val: onePctCapBatch },
+                { label: `10% Cap (${formatBigInt(tenPctCapBatch)})`, val: tenPctCapBatch },
+                {
+                  label: `Max Affordable (${formatBigInt(maxAffordableBatch)})`,
+                  val: maxAffordableBatch,
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setTrainMultiplier(preset.val)}
+                  className={`py-1.5 px-2.5 rounded-lg text-[11px] font-mono tabular-nums font-bold border transition-all truncate cursor-pointer ${
+                    trainMultiplier === preset.val
+                      ? 'bg-amber-500 text-slate-950 border-amber-300'
+                      : 'bg-slate-900/90 text-amber-200/90 border-slate-700 hover:border-amber-500/40'
+                  }`}
+                >
+                  {preset.label}
                 </button>
               ))}
             </div>

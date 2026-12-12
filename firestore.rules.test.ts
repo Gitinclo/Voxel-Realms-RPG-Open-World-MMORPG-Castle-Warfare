@@ -193,8 +193,9 @@ test('Firestore rules & blueprint cover all declared collections with zero-trust
   assert.match(rules, /match \/users\/\{userId\}\/entitlements\/vip/);
   assert.match(rules, /match \/supportTickets\/\{ticketId\}/);
   assert.match(rules, /match \/admins\/\{userId\}/);
+  assert.match(rules, /match \/leaderboards\/\{commanderId\}/);
 
-  assert.equal(Object.keys(blueprint.firestore).length, 6);
+  assert.equal(Object.keys(blueprint.firestore).length, 7);
 });
 
 test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DENIED)', () => {
@@ -337,4 +338,9 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   assert.match(rulesText, /incoming\(\)\.vipRank == 0/);
   assert.match(rulesText, /incoming\(\)\.vipRank == existing\(\)\.vipRank/);
   assert.match(rulesText, /match \/users\/\{userId\}\/entitlements\/vip/);
+
+  // 14. Leaderboard bounds & cross-owner overwrite protection enforced in firestore.rules
+  assert.match(rulesText, /isValidLeaderboardEntry\(incoming\(\), commanderId\)/);
+  assert.match(rulesText, /data\.castleLevel <= 100/);
+  assert.match(rulesText, /request\.query\.limit <= 100/);
 });

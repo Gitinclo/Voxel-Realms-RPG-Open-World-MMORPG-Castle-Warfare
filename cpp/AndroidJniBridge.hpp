@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// AndroidJniBridge.hpp - Thread-safe Android NDK JNI Lifecycle Bridge & Telemetry Facade
+// Connects Kotlin/Android Activity lifecycle (onThermalStatusChanged, onTrimMemory, Surface HDR10+)
+// to the C++20 SoA ECS, Spatial AOI Grid, Bitmasked Delta Networking, and Vulkan HDR10+ pipeline.
+
+#pragma once
+
+#include "AndroidHdr10Renderer.hpp"
+#include "ProgressionEconomyKernel.hpp"
+#include "VoxelEngineCore.hpp"
+#include "VoxelNetFramework.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <vector>
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
+
+namespace voxel::android_jni {
+
+struct NativeTelemetrySnapshot final {
+    uint64_t tick{0ULL};
+    uint32_t activeCohorts{0U};
+    uint32_t visibleAoiCohorts{0U};
+    uint32_t lastDeltaBytes{0U};
+    uint32_t thermalStatus{0U};
+    uint32_t hdr10PeakNits{1600U};
+    float renderScale{1.0F};
+    uint32_t targetFps{120U};
+};
+
+class AndroidEngineSession final {
+  public:
+    explicit AndroidEngineSession(std::size_t maxCohorts = 16384U) : sim(maxCohorts) {
+        policy = voxel::render::android_hdr10::evaluateAndroidThermalPolicy(
+            voxel::render::android_hdr10::AndroidThermalStatus::None, true, false);
+    }
+
+    std::size_t spawnTroopCohort(uint32_t entityId, uint32_t ownerId, float x, float z, float tx,
+                                 float tz, uint64_t troops, uint8_t tier,
+                                 voxel::engine::TroopBranch branch) {
+        std::lock_guard<std::mutex> lock(mu);
+        return sim.mutableCohorts().spawnCohort(entityId, ownerId, x, z, tx, tz, troops, tier,
+                                                branch);
+    }
+
+    bool submitTroopCommand(std::size_t cohortIndex, float targetX, float targetZ,
+                            voxel::engine::FormationType formation) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (cohortIndex >= sim.getCohorts().size()) {
+            return false;
+        }
+        sim.issueMoveOrder(cohortIndex, targetX, targetZ, formation);
+        return true;
+    }
+
+    std::size_t stepSimulationAndEncodeDelta(float observerX, float observerZ, int32_t aoiRadius,
+                                             bool forceKeyframe,
+                                             std::vector<uint8_t>& outFrame) {
+        std::lock_guard<std::mutex> lock(mu);
+        const auto metrics = sim.stepFixedTick(voxel::engine::kFixedSimDtSec);
+        lastTick = metrics.tickNumber;
+        sim.getAoiGrid().queryNeighborhood(observerX, observerZ, aoiRadius, lastAoiIndices);
+        outFrame = voxel::net::encodeAoiDeltaFrame(
+            sim.getCohorts(), lastAoiIndices, ++outSequence, ackTracker.getLatestRemoteSeq(),
+            ackTracker.getAckBitfield(), forceKeyframe);
+        sim.mutableCohorts().clearDirtyFlags();
+        lastDeltaBytes = static_cast<uint32_t>(outFrame.size());
+        return outFrame.size();
+    }
+
+    void onThermalStatusChanged(uint32_t rawStatus, bool displaySupportsHdr10Plus) {
+        std::lock_guard<std::mutex> lock(mu);
+        const uint32_t clamped = std::min<uint32_t>(rawStatus, 4U);
+        thermalStatus = static_cast<voxel::render::android_hdr10::AndroidThermalStatus>(clamped);
+        hdr10PlusSupported = displaySupportsHdr10Plus;
+        policy = voxel::render::android_hdr10::evaluateAndroidThermalPolicy(
+            thermalStatus, hdr10PlusSupported, lowMemoryTrimActive);
+    }
+
+    void onTrimMemory(uint32_t androidTrimLevel) {
+        std::lock_guard<std::mutex> lock(mu);
+        // ComponentCallbacks2::TRIM_MEMORY_RUNNING_CRITICAL = 15
+        lowMemoryTrimActive = androidTrimLevel >= 15U;
+        policy = voxel::render::android_hdr10::evaluateAndroidThermalPolicy(
+            thermalStatus, hdr10PlusSupported, lowMemoryTrimActive);
+    }
+
+    void setDisplayPeakNits(float peakNits) {
+        std::lock_guard<std::mutex> lock(mu);
+        displayPeakNits = std::clamp(peakNits, 200.0F, 4000.0F);
+    }
+
+    [[nodiscard]] NativeTelemetrySnapshot getTelemetrySnapshot() const {
+        std::lock_guard<std::mutex> lock(mu);
+        return NativeTelemetrySnapshot{
+            .tick = lastTick,
+            .activeCohorts = static_cast<uint32_t>(sim.getCohorts().size()),
+            .visibleAoiCohorts = static_cast<uint32_t>(lastAoiIndices.size()),
+            .lastDeltaBytes = lastDeltaBytes,
+            .thermalStatus = static_cast<uint32_t>(thermalStatus),
+            .hdr10PeakNits = static_cast<uint32_t>(displayPeakNits),
+            .renderScale = policy.renderScale,
+            .targetFps = policy.targetFps,
+        };
+    }
+
+  private:
+    mutable std::mutex mu;
+    voxel::engine::AuthoritativeWorldSimulator sim;
+    voxel::net::SequenceAckTracker ackTracker;
+    voxel::render::android_hdr10::AndroidThermalStatus thermalStatus{
+        voxel::render::android_hdr10::AndroidThermalStatus::None};
+    voxel::render::android_hdr10::AndroidRenderQualityPolicy policy{};
+    bool hdr10PlusSupported{true};
+    bool lowMemoryTrimActive{false};
+    float displayPeakNits{1600.0F};
+    uint64_t lastTick{0ULL};
+    uint32_t outSequence{0U};
+    uint32_t lastDeltaBytes{0U};
+    std::vector<std::size_t> lastAoiIndices;
+};
+
+} // namespace voxel::android_jni
+
+#if defined(__ANDROID__)
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeInitEngine(JNIEnv*, jobject, jint maxCohorts) {
+    const std::size_t capped =
+        maxCohorts < 256 ? 256U : static_cast<std::size_t>(maxCohorts);
+    auto* session = new voxel::android_jni::AndroidEngineSession(capped);
+    return reinterpret_cast<jlong>(session);
+}
+
+JNIEXPORT void JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeDestroyEngine(JNIEnv*, jobject, jlong handle) {
+    auto* session = reinterpret_cast<voxel::android_jni::AndroidEngineSession*>(handle);
+    delete session;
+}
+
+JNIEXPORT void JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeOnThermalStatusChanged(
+    JNIEnv*, jobject, jlong handle, jint thermalStatus, jboolean hdr10PlusSupported) {
+    auto* session = reinterpret_cast<voxel::android_jni::AndroidEngineSession*>(handle);
+    if (session != nullptr) {
+        session->onThermalStatusChanged(
+            thermalStatus < 0 ? 0U : static_cast<uint32_t>(thermalStatus),
+            hdr10PlusSupported == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeOnTrimMemory(JNIEnv*, jobject, jlong handle,
+                                                                 jint trimLevel) {
+    auto* session = reinterpret_cast<voxel::android_jni::AndroidEngineSession*>(handle);
+    if (session != nullptr) {
+        session->onTrimMemory(trimLevel < 0 ? 0U : static_cast<uint32_t>(trimLevel));
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_voxelrealms_engine_VoxelNativeBridge_nativeSubmitTroopCommand(
+    JNIEnv*, jobject, jlong handle, jint cohortIndex, jfloat targetX, jfloat targetZ,
+    jint formationOrdinal) {
+    auto* session = reinterpret_cast<voxel::android_jni::AndroidEngineSession*>(handle);
+    if (session == nullptr || cohortIndex < 0) {
+        return JNI_FALSE;
+    }
+    const auto fmt = static_cast<voxel::engine::FormationType>(
+        static_cast<uint8_t>(formationOrdinal & 0x03));
+    return session->submitTroopCommand(static_cast<std::size_t>(cohortIndex), targetX, targetZ, fmt)
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+} // extern "C"
+#endif

@@ -255,6 +255,55 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidLeaderboardEntry(data, commanderId) {
+      return data.keys().hasAll([
+          'commanderId',
+          'commanderName',
+          'clanTag',
+          'castleLevel',
+          'powerWire',
+          'monstersSlain',
+          'rankTier',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'commanderId',
+          'commanderName',
+          'clanTag',
+          'castleLevel',
+          'powerWire',
+          'monstersSlain',
+          'rankTier',
+          'updatedAt'
+        ]) &&
+        data.commanderId is string &&
+        isValidId(data.commanderId) &&
+        data.commanderId == commanderId &&
+        data.commanderName is string &&
+        data.commanderName.size() >= 1 &&
+        data.commanderName.size() <= 48 &&
+        data.clanTag is string &&
+        data.clanTag.size() >= 2 &&
+        data.clanTag.size() <= 8 &&
+        data.clanTag.matches('^[A-Za-z0-9_\\-]{2,8}$') &&
+        data.castleLevel is int &&
+        data.castleLevel >= 0 &&
+        data.castleLevel <= 100 &&
+        data.powerWire is string &&
+        data.powerWire.size() >= 1 &&
+        data.powerWire.size() <= 30 &&
+        data.powerWire.matches('^[0-9]{1,30}$') &&
+        data.monstersSlain is int &&
+        data.monstersSlain >= 0 &&
+        data.monstersSlain <= 10000000 &&
+        data.rankTier is string &&
+        data.rankTier.size() >= 6 &&
+        data.rankTier.size() <= 20 &&
+        data.rankTier in ['Sovereign', 'Grand Marshal', 'Warlord', 'Commander', 'Vanguard'] &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
     // =========================================================================
     // 4. COLLECTION MATCH BLOCKS (1:1 WITH firebase-blueprint.json)
     // =========================================================================
@@ -382,6 +431,30 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
       allow create, update, delete: if false;
+    }
+
+    match /leaderboards/{commanderId} {
+      allow get: if isEmailVerified() && isValidId(commanderId);
+      allow list: if isEmailVerified() && request.query.limit <= 100;
+      allow create: if isValidLeaderboardEntry(incoming(), commanderId) && (
+        isOwner(commanderId) || isAdmin()
+      );
+      allow update: if isValidLeaderboardEntry(incoming(), commanderId) && (
+        isAdmin() || (
+          isOwner(commanderId) &&
+          incoming().commanderId == existing().commanderId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'commanderName',
+            'clanTag',
+            'castleLevel',
+            'powerWire',
+            'monstersSlain',
+            'rankTier',
+            'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isAdmin() && isValidId(commanderId);
     }
   }
 }

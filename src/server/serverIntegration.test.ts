@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createVoxelServerRuntime } from './createApp';
+import { applyAuthoritativeEconomyTransaction } from '../game/economyLedger';
 import { decryptJsonEnvelope, resolveEnvelopeKeyRingFromEnv } from '../game/cryptoEnvelope';
 import type {
   EconomyAccountRow,
@@ -557,6 +558,141 @@ test('VIP authoritative routes, signed raw-body webhook, and encrypted AES-256-G
     });
     assert.equal(decrypted.payload.account.commanderId, commanderId);
     assert.equal(decrypted.payload.vipSubscription.lifecycleStatus, 'PAST_DUE');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('progression APIs enforce authoritative hero summon, ascension, node harvest, and global leaderboard sync', async () => {
+  const { baseUrl, runtime, cleanup } = await startEphemeralRuntime();
+  try {
+    const loginRes = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commanderId: 'prog-cmdr-01',
+        commanderName: 'Marshal Kael',
+        email: 'kael@voxelrealms.example',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = extractSessionCookie(loginRes);
+    const loginJson = (await loginRes.json()) as {
+      session?: { commanderId?: string };
+      commanderId?: string;
+    };
+    const activeCommanderId =
+      loginJson.session?.commanderId ?? loginJson.commanderId ?? 'prog-cmdr-01';
+
+    // Credit diamonds through the hash-chained ledger so integrity remains valid
+    await runtime.ctx.economyService.mutateAccount({
+      commanderId: activeCommanderId,
+      mutate: (currentAccount) => {
+        const res = applyAuthoritativeEconomyTransaction(currentAccount, {
+          idempotencyKey: 'int-seed-diamonds-01',
+          resource: 'diamonds',
+          direction: 'credit',
+          amountWire: '25000',
+          reason: 'QUEST_REWARD',
+          serverAuthorizedCredit: true,
+        });
+        return {
+          ok: res.ok,
+          replayed: res.ok ? res.replayed : false,
+          account: res.ok ? res.account : undefined,
+          newEntries: res.ok ? res.account.ledger.slice(-1) : [],
+          result: res,
+        };
+      },
+    });
+
+    // 1. Summon 1x hero
+    const summonRes = await fetch(`${baseUrl}/api/online/progression/hero-summon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ count: 1, idempotencyKey: 'int-hero-summon-01' }),
+    });
+    assert.equal(summonRes.status, 200);
+    const summonJson = (await summonRes.json()) as {
+      ok: boolean;
+      summoned: Array<{ id: string; star: number }>;
+      pity: { totalPulls: number };
+    };
+    assert.equal(summonJson.ok, true);
+    assert.equal(summonJson.summoned.length, 1);
+    assert.equal(summonJson.pity.totalPulls, 1);
+
+    // 2. Ascend the summoned hero from 1* -> 2*
+    const heroId = summonJson.summoned[0].id;
+    const ascendRes = await fetch(`${baseUrl}/api/online/progression/hero-ascend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ heroId, idempotencyKey: 'int-hero-ascend-01' }),
+    });
+    assert.equal(ascendRes.status, 200);
+    const ascendJson = (await ascendRes.json()) as { ok: boolean; newStar: number };
+    assert.equal(ascendJson.ok, true);
+    assert.equal(ascendJson.newStar, 2);
+
+    // 3. Claim resource node harvest
+    const gatherRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        nodeId: 'res_steel_8',
+        resourceType: 'steel',
+        nodeLevel: 8,
+        durationSec: 15,
+        weatherYieldMultiplier: 1.25,
+        idempotencyKey: 'int-gather-claim-01',
+      }),
+    });
+    assert.equal(gatherRes.status, 200);
+    const gatherJson = (await gatherRes.json()) as { ok: boolean; harvestedAmountWire: string };
+    assert.equal(gatherJson.ok, true);
+    assert.ok(BigInt(gatherJson.harvestedAmountWire) > 0n);
+
+    // 4. Sync global leaderboard standing and reject forged castleLevel > 100
+    const forgedRes = await fetch(`${baseUrl}/api/online/leaderboard/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        commanderName: 'Marshal Kael',
+        clanTag: 'VALOR',
+        castleLevel: 150,
+        powerWire: '999999999',
+        monstersSlain: 42,
+      }),
+    });
+    assert.equal(forgedRes.status, 400);
+
+    const syncRes = await fetch(`${baseUrl}/api/online/leaderboard/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        commanderName: 'Marshal Kael',
+        clanTag: 'VALOR',
+        castleLevel: 88,
+        powerWire: '250000000000000',
+        monstersSlain: 1240,
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncJson = (await syncRes.json()) as { ok: boolean; rank: number };
+    assert.equal(syncJson.ok, true);
+    assert.ok(syncJson.rank >= 1);
+
+    // 5. Query public global leaderboard
+    const boardRes = await fetch(`${baseUrl}/api/online/leaderboard?sortBy=power`);
+    assert.equal(boardRes.status, 200);
+    const boardJson = (await boardRes.json()) as {
+      ok: boolean;
+      players: Array<{ commanderId: string; rank: number }>;
+      clans: Array<{ clanTag: string }>;
+    };
+    assert.equal(boardJson.ok, true);
+    assert.ok(boardJson.players.some((p) => p.commanderId === activeCommanderId));
+    assert.ok(boardJson.clans.length > 0);
   } finally {
     await cleanup();
   }

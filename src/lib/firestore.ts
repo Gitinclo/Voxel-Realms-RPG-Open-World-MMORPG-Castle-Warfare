@@ -6,14 +6,23 @@
 import { User } from 'firebase/auth';
 import {
   Unsubscribe,
+  collection,
   doc,
   getDoc,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import {
+  getLeaderboardRankTier,
+  parseBigIntWireSafe,
+  type ServerLeaderboardEntry,
+} from '../game/progressionSystem';
 
 export enum OperationType {
   CREATE = 'create',
@@ -331,4 +340,95 @@ export async function createSupportTicketDocument(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, ticketPath);
   }
+}
+
+export async function publishGlobalLeaderboardEntry(
+  user: User,
+  input: {
+    commanderName: string;
+    clanTag: string;
+    castleLevel: number;
+    powerWire: string;
+    monstersSlain: number;
+  }
+): Promise<void> {
+  if (!ID_PATTERN.test(user.uid) || user.uid.length > 128 || !user.emailVerified) {
+    return;
+  }
+
+  const commanderName = sanitizeCommanderName(input.commanderName);
+  const clanTag = sanitizeAllianceTag(input.clanTag);
+  const castleLevel = Math.max(0, Math.min(100, Math.trunc(input.castleLevel)));
+  const powerWire = /^\d{1,30}$/.test(input.powerWire) ? input.powerWire : '0';
+  const monstersSlain = Math.max(0, Math.min(10_000_000, Math.trunc(input.monstersSlain)));
+  const rankTier = getLeaderboardRankTier(castleLevel, parseBigIntWireSafe(powerWire));
+
+  const path = `leaderboards/${user.uid}`;
+  const ref = doc(db, 'leaderboards', user.uid);
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        commanderId: user.uid,
+        commanderName,
+        clanTag,
+        castleLevel,
+        powerWire,
+        monstersSlain,
+        rankTier,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        commanderName,
+        clanTag,
+        castleLevel,
+        powerWire,
+        monstersSlain,
+        rankTier,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToGlobalLeaderboard(
+  onEntries: (entries: ServerLeaderboardEntry[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'leaderboards';
+  const q = query(collection(db, 'leaderboards'), orderBy('castleLevel', 'desc'), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const entries: ServerLeaderboardEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const castleLevel = typeof data.castleLevel === 'number' ? data.castleLevel : 0;
+        const powerWire = typeof data.powerWire === 'string' ? data.powerWire : '0';
+        entries.push({
+          commanderId: String(data.commanderId ?? docSnap.id),
+          commanderName: String(data.commanderName ?? 'Commander'),
+          clanTag: String(data.clanTag ?? 'SOL'),
+          castleLevel,
+          powerWire,
+          monstersSlain: typeof data.monstersSlain === 'number' ? data.monstersSlain : 0,
+          rankTier: getLeaderboardRankTier(castleLevel, parseBigIntWireSafe(powerWire)),
+          updatedAtIso: new Date().toISOString(),
+        });
+      });
+      onEntries(entries);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
 }

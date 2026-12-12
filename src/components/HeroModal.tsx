@@ -40,14 +40,27 @@ import {
   type SpawnedShadowEntity,
 } from '../game/avatarCloneShadow';
 import { formatBigInt } from '../game/math';
+import {
+  HERO_DIVINE_PITY_THRESHOLD,
+  HERO_LEGENDARY_PITY_THRESHOLD,
+  HERO_MAX_STAR_RANK,
+  HERO_SUMMON_SINGLE_DIAMOND_COST,
+  HERO_SUMMON_TEN_DIAMOND_COST,
+  getHeroAscensionDiamondCost,
+  type HeroPityState,
+} from '../game/progressionSystem';
 import { sound } from '../game/audio';
 
 interface HeroModalProps {
   heroes: Hero[];
   playerExp: bigint;
   diamonds: bigint;
+  heroPity?: HeroPityState;
+  summonFeedback?: string | null;
   onLevelUpHero: (heroId: string) => void;
   onRecruitHero: () => void;
+  onSummonHeroes?: (count: 1 | 10) => Promise<void> | void;
+  onAscendHero?: (heroId: string) => Promise<void> | void;
   onSelectHeroSkin?: (heroId: string, skinId: HeroSkinId) => void;
   onClose: () => void;
 }
@@ -55,9 +68,13 @@ interface HeroModalProps {
 export const HeroModal: React.FC<HeroModalProps> = ({
   heroes,
   playerExp,
-  diamonds: _diamonds,
+  diamonds,
+  heroPity = { totalPulls: 0, pullsSinceLegendary: 0, pullsSinceDivine: 0 },
+  summonFeedback = null,
   onLevelUpHero,
   onRecruitHero,
+  onSummonHeroes,
+  onAscendHero,
   onSelectHeroSkin,
   onClose,
 }) => {
@@ -117,11 +134,31 @@ export const HeroModal: React.FC<HeroModalProps> = ({
 
   const levelCost = BigInt(hero ? hero.level * 2500 : 1000);
   const canLevelUp = playerExp >= levelCost;
+  const ascendCost = hero ? getHeroAscensionDiamondCost(hero) : 0n;
+  const isMaxStar = hero ? hero.star >= HERO_MAX_STAR_RANK : true;
+  const canAscend = Boolean(hero && !isMaxStar && diamonds >= ascendCost);
+  const canSummonOne = diamonds >= HERO_SUMMON_SINGLE_DIAMOND_COST;
+  const canSummonTen = diamonds >= HERO_SUMMON_TEN_DIAMOND_COST;
+  const legendaryPityPct = Math.min(
+    100,
+    Math.round((heroPity.pullsSinceLegendary / HERO_LEGENDARY_PITY_THRESHOLD) * 100)
+  );
+  const divinePityPct = Math.min(
+    100,
+    Math.round((heroPity.pullsSinceDivine / HERO_DIVINE_PITY_THRESHOLD) * 100)
+  );
 
   const handleLevelUp = () => {
     if (hero && canLevelUp) {
       sound.playLevelUp();
       onLevelUpHero(hero.id);
+    }
+  };
+
+  const handleAscend = () => {
+    if (hero && canAscend && onAscendHero) {
+      sound.playUpgradeFanfare();
+      void onAscendHero(hero.id);
     }
   };
 
@@ -132,7 +169,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
       <div className="relative w-full max-w-4xl bg-slate-900 border-2 border-indigo-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="relative px-6 py-5 bg-gradient-to-r from-indigo-950/80 via-slate-900 to-indigo-950/80 border-b border-indigo-500/30 flex items-center justify-between">
@@ -141,15 +178,15 @@ export const HeroModal: React.FC<HeroModalProps> = ({
               <Award className="w-7 h-7" />
             </div>
             <div>
-              <h2 className="text-xl font-bold font-cinzel text-indigo-100 flex items-center gap-2">
-                Hall of Champions
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 font-mono">
-                  Hero Ranks: Rare to Divine
+              <h2 className="text-xl font-bold font-cinzel text-indigo-100 flex items-center gap-2 flex-wrap">
+                <span>Hall of Champions</span>
+                <span className="text-xs text-indigo-300 font-mono">
+                  · Common → Divine Tiers · 💎 {formatBigInt(diamonds)}
                 </span>
               </h2>
               <p className="text-xs text-indigo-200/70">
-                Commanders who lead your T1-T20 legions, custom aesthetic skins, Clones &amp; Shadow
-                Echoes
+                Commanders who lead your T1-T20 legions, Summoning Altar, Star Ascension &amp;
+                Aesthetic Skins
               </p>
             </div>
           </div>
@@ -192,22 +229,107 @@ export const HeroModal: React.FC<HeroModalProps> = ({
         {/* Content Body */}
         {activeTab === 'commanders' ? (
           <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-12 gap-6 text-slate-200">
-            {/* Hero Roster List Column */}
+            {/* Hero Roster List & Summoning Altar Column */}
             <div className="md:col-span-5 space-y-3">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Your Commanders ({heroes.length})</span>
-                <button
-                  onClick={() => {
-                    sound.playUpgradeFanfare();
-                    onRecruitHero();
-                  }}
-                  className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-bold cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> Summon Hero (500💎)
-                </button>
+              {/* Hero Summoning Altar with 30/80 Pity Gauges */}
+              <div className="p-3 rounded-xl bg-slate-950/80 border border-amber-500/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-amber-200 uppercase tracking-wider flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    Hero Summoning Altar
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    Pulls: {heroPity.totalPulls}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="hero-summon-1x-btn"
+                    disabled={onSummonHeroes ? !canSummonOne : false}
+                    onClick={() => {
+                      sound.playUpgradeFanfare();
+                      if (onSummonHeroes) {
+                        void onSummonHeroes(1);
+                      } else {
+                        onRecruitHero();
+                      }
+                    }}
+                    className={`py-2 px-2.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      !onSummonHeroes || canSummonOne
+                        ? 'bg-indigo-600/30 hover:bg-indigo-600/50 border-indigo-400/50 text-indigo-100'
+                        : 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    Summon 1x ({formatBigInt(HERO_SUMMON_SINGLE_DIAMOND_COST)}💎)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="hero-summon-10x-btn"
+                    disabled={onSummonHeroes ? !canSummonTen : false}
+                    onClick={() => {
+                      sound.playUpgradeFanfare();
+                      if (onSummonHeroes) {
+                        void onSummonHeroes(10);
+                      } else {
+                        onRecruitHero();
+                      }
+                    }}
+                    className={`py-2 px-2.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      !onSummonHeroes || canSummonTen
+                        ? 'bg-amber-500 hover:bg-amber-400 border-amber-300 text-slate-950'
+                        : 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    Summon 10x ({formatBigInt(HERO_SUMMON_TEN_DIAMOND_COST)}💎)
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-[10px] font-mono tabular-nums">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-0.5">
+                      <span>Legendary+ Pity</span>
+                      <span className="text-orange-300">
+                        {heroPity.pullsSinceLegendary} / {HERO_LEGENDARY_PITY_THRESHOLD}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-orange-400 transition-all"
+                        style={{ width: `${legendaryPityPct}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-0.5">
+                      <span>Divine Guarantee</span>
+                      <span className="text-amber-300">
+                        {heroPity.pullsSinceDivine} / {HERO_DIVINE_PITY_THRESHOLD}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400 transition-all"
+                        style={{ width: `${divinePityPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="text-[10px] font-mono text-slate-400 leading-snug">
+                  Rates: Common 45% · Rare 30% · Epic 15% · Legendary 7% · Mythic 2.5% · Divine 0.5%
+                </div>
+                {summonFeedback && (
+                  <div className="text-[11px] font-mono text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 rounded-lg px-2.5 py-1.5">
+                    {summonFeedback}
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
+                <span>Your Commanders ({heroes.length})</span>
+                <span className="font-mono text-[11px] text-indigo-300">Select to Manage</span>
+              </div>
+
+              <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
                 {heroes.map((h) => {
                   const isSelected = h.id === selectedHeroId;
                   const hSkin = resolveHeroActiveSkin(h);
@@ -477,29 +599,61 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                   </div>
                 </div>
 
-                {/* Level Up Button */}
-                <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-slate-400">Upgrade Cost</div>
-                    <div className="text-sm font-mono font-bold text-white">
-                      {formatBigInt(levelCost)} Realm EXP{' '}
-                      <span className="text-xs text-slate-400 font-normal">
-                        (You have: {formatBigInt(playerExp)})
-                      </span>
+                {/* Level Up & Star Ascension Actions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs text-slate-400">Level Up Cost</div>
+                      <div className="text-sm font-mono tabular-nums font-bold text-white">
+                        {formatBigInt(levelCost)} EXP
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        Owned: {formatBigInt(playerExp)}
+                      </div>
                     </div>
+                    <button
+                      onClick={handleLevelUp}
+                      disabled={!canLevelUp}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
+                        canLevelUp
+                          ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-600/30 active:scale-95 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <Swords className="w-3.5 h-3.5" />
+                      Lv.{hero.level + 1}
+                    </button>
                   </div>
-                  <button
-                    onClick={handleLevelUp}
-                    disabled={!canLevelUp}
-                    className={`px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all ${
-                      canLevelUp
-                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-600/30 active:scale-95 cursor-pointer'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    <Swords className="w-4 h-4" />
-                    Level Up to {hero.level + 1}
-                  </button>
+
+                  {onAscendHero && (
+                    <div className="p-3.5 rounded-xl bg-slate-800/60 border border-amber-500/30 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs text-amber-300">Star Ascension (1★→5★)</div>
+                        <div className="text-sm font-mono tabular-nums font-bold text-white">
+                          {isMaxStar
+                            ? 'Max 5★ Reached'
+                            : `${formatBigInt(ascendCost)}💎 (+35% Might)`}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                          Current: {hero.star}★ / {HERO_MAX_STAR_RANK}★
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="hero-ascend-star-btn"
+                        onClick={handleAscend}
+                        disabled={!canAscend}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
+                          canAscend
+                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/25 active:scale-95 cursor-pointer'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <Star className="w-3.5 h-3.5" />
+                        {isMaxStar ? 'Max ★' : `Ascend ${hero.star + 1}★`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

@@ -85,10 +85,10 @@ export const CastleModal: React.FC<CastleModalProps> = ({
               <CastleIcon className="w-7 h-7" />
             </div>
             <div>
-              <h2 className="text-xl font-bold font-cinzel text-amber-100 flex items-center gap-2">
-                Imperial Castle
-                <span className="text-sm px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-mono">
-                  Level {castleLevel} / {MAX_CASTLE_LEVEL}
+              <h2 className="text-xl font-bold font-cinzel text-amber-100 flex items-center gap-2 flex-wrap">
+                <span>Imperial Castle</span>
+                <span className="text-xs text-amber-300 font-mono tabular-nums font-semibold">
+                  · Level {castleLevel} / {MAX_CASTLE_LEVEL} · Era {currentEra.eraIndex}/10
                 </span>
               </h2>
               <p className="text-xs text-amber-200/70">
@@ -137,35 +137,72 @@ export const CastleModal: React.FC<CastleModalProps> = ({
                     1,000 Trillion (1.00Q) Total Troops
                   </span>{' '}
                   and{' '}
-                  <span className="font-bold text-cyan-300">1 Trillion (1.00T) Rally Limit</span>!
+                  <span className="font-bold text-cyan-300">1 Trillion (1.00T) Rally Limit</span>.
                 </div>
               </div>
             </div>
             <div className="text-right">
               <div className="text-xs text-slate-400">Progress to Cap</div>
-              <div className="text-lg font-bold font-mono text-cyan-300">{castleLevel}%</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-cyan-300">
+                {castleLevel}%
+              </div>
             </div>
           </div>
 
-          {/* Castle Era Card from Kingdom Systems Design */}
-          <div className="p-4 rounded-xl bg-slate-800/80 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
-                  Era {currentEra.eraIndex} / 10
-                </span>
-                <span className="text-sm font-bold text-white font-cinzel">{currentEra.name}</span>
+          {/* Castle Era Card + 10-Era Milestone Ladder (Lv 0 -> 100) */}
+          <div className="p-4 rounded-xl bg-slate-800/80 border border-amber-500/30 space-y-3">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-white font-cinzel flex items-center gap-2 flex-wrap">
+                  <span>{currentEra.name}</span>
+                  <span className="text-xs font-mono text-amber-300">
+                    · Era {currentEra.eraIndex} / 10 · {currentEra.buildingTheme}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  Era Perk:{' '}
+                  <span className="text-emerald-300 font-semibold">
+                    {currentEra.perkDescription}
+                  </span>
+                </p>
               </div>
-              <p className="text-xs text-slate-300">
-                Architecture: <span className="text-amber-200">{currentEra.buildingTheme}</span> ·
-                Perk:{' '}
-                <span className="text-emerald-300 font-semibold">{currentEra.perkDescription}</span>
-              </p>
+              <div className="sm:text-right shrink-0">
+                <div className="text-[11px] text-slate-400">Era Power Multiplier</div>
+                <div className="text-base font-mono tabular-nums font-bold text-amber-400">
+                  {currentEra.castleMultiplier}x Multiplier
+                </div>
+              </div>
             </div>
-            <div className="sm:text-right shrink-0">
-              <div className="text-[11px] text-slate-400">Era Power Multiplier</div>
-              <div className="text-base font-mono font-bold text-amber-400">
-                {currentEra.castleMultiplier}x Multiplier
+
+            <div className="pt-3 border-t border-slate-700/70">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-2">
+                <span>Castle Progression Ladder (Lv 0 → 100)</span>
+                <span className="text-amber-300 tabular-nums">
+                  Current Max Troop Tier: T{Math.min(20, Math.floor(castleLevel / 5) + 1)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-1.5">
+                {[0, 10, 25, 50, 75, 90, 100].map((lv) => {
+                  const reached = castleLevel >= lv;
+                  const cap = calculateCastleTroopCapacity(lv);
+                  const tierUnlock = Math.min(20, Math.floor(lv / 5) + 1);
+                  return (
+                    <div
+                      key={lv}
+                      className={`px-2 py-1.5 rounded-lg border font-mono text-[11px] tabular-nums ${
+                        reached
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-500'
+                      }`}
+                    >
+                      <div className="font-bold flex items-center justify-between">
+                        <span>Lv.{lv}</span>
+                        <span>T{tierUnlock}</span>
+                      </div>
+                      <div className="text-[10px] truncate">{formatBigInt(cap)}</div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

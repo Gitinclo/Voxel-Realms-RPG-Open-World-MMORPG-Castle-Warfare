@@ -132,6 +132,17 @@ const NextGenColorGradeShader = {
   `,
 };
 
+export type Hdr10DisplayPreset = 'sdr' | 'hdr10_1000' | 'hdr10_plus_4000';
+
+export interface LiveMarchingCohortVisual {
+  id: string;
+  x: number;
+  z: number;
+  troopType: 'shieldbearer' | 'shooter' | 'bomber';
+  tier: number;
+  faction: 'player' | 'ally' | 'enemy';
+}
+
 interface GameCanvasProps {
   castleLevel: number;
   playerAppearance: CharacterAppearance;
@@ -146,6 +157,8 @@ interface GameCanvasProps {
   graphicsQuality?: GraphicsQualityPreset;
   targetPlatform?: TargetPlatform;
   hdPackMounted?: boolean;
+  hdr10Preset?: Hdr10DisplayPreset;
+  liveMarchingCohorts?: readonly LiveMarchingCohortVisual[];
   onSelectMonster: (monster: MonsterTarget) => void;
   onSelectResourceNode: (node: ResourceNode) => void;
   onSelectCastle: () => void;
@@ -192,6 +205,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   graphicsQuality = 'ultra',
   targetPlatform = 'pc_console',
   hdPackMounted = false,
+  hdr10Preset = 'hdr10_1000',
+  liveMarchingCohorts = [],
   onSelectMonster,
   onSelectResourceNode,
   onSelectCastle,
@@ -235,6 +250,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     graphicsQuality,
     targetPlatform,
     hdPackMounted,
+    hdr10Preset,
+    liveMarchingCohorts,
     onSelectMonster,
     onSelectResourceNode,
     onSelectCastle,
@@ -277,6 +294,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       graphicsQuality,
       targetPlatform,
       hdPackMounted,
+      hdr10Preset,
+      liveMarchingCohorts,
       onSelectMonster,
       onSelectResourceNode,
       onSelectCastle,
@@ -317,6 +336,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     graphicsQuality,
     targetPlatform,
     hdPackMounted,
+    hdr10Preset,
+    liveMarchingCohorts,
     onSelectMonster,
     onSelectResourceNode,
     onSelectCastle,
@@ -785,6 +806,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     domainAuraGroup.visible = false;
     scene.add(domainAuraGroup);
 
+    // GPU-Instanced Live /ws/siege Marching Troop Cohorts (supports up to 128 visible battalions in 1 draw call)
+    const MAX_LIVE_COHORT_INSTANCES = 128;
+    const cohortBannerGeo = new THREE.ConeGeometry(0.42, 1.85, 4);
+    const cohortBannerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.45,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.35,
+    });
+    const cohortInstancedMesh = new THREE.InstancedMesh(
+      cohortBannerGeo,
+      cohortBannerMat,
+      MAX_LIVE_COHORT_INSTANCES
+    );
+    cohortInstancedMesh.name = 'LiveSiegeMarchingCohorts';
+    cohortInstancedMesh.count = 0;
+    cohortInstancedMesh.frustumCulled = false;
+    scene.add(cohortInstancedMesh);
+    const cohortDummy = new THREE.Object3D();
+    const cohortColor = new THREE.Color();
+
     // Player position and movement physics
     const playerPos = new THREE.Vector3(0, initialY, 18);
     const keysPressed: Record<string, boolean> = {};
@@ -1139,7 +1182,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       skyUniforms['sunPosition'].value.copy(skySunVec);
       sky.visible = sunY >= -6;
 
-      renderer.toneMappingExposure = skyParams.exposure;
+      const activeHdrPreset = propsRef.current.hdr10Preset ?? 'hdr10_1000';
+      const hdrExposureMult =
+        activeHdrPreset === 'hdr10_plus_4000'
+          ? 1.24
+          : activeHdrPreset === 'hdr10_1000'
+            ? 1.12
+            : 1.0;
+      const hdrVibranceAdd =
+        activeHdrPreset === 'hdr10_plus_4000' ? 0.22 : activeHdrPreset === 'hdr10_1000' ? 0.1 : 0.0;
+      const hdrBloomAdd =
+        activeHdrPreset === 'hdr10_plus_4000'
+          ? 0.22
+          : activeHdrPreset === 'hdr10_1000'
+            ? 0.08
+            : 0.0;
+
+      renderer.toneMappingExposure = skyParams.exposure * hdrExposureMult;
       sunLight.intensity = skyParams.sunLightIntensity;
       sunLight.color.setHex(skyParams.sunLightHex);
       hemiLight.color.setHex(skyParams.hemiSkyHex);
@@ -1168,17 +1227,50 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Sync Post-Processing Bloom & Next-Gen Color Grading Uniforms
       if (bloomPass) {
-        bloomPass.strength = postProfile.bloomStrength;
+        bloomPass.strength = postProfile.bloomStrength + hdrBloomAdd;
         bloomPass.radius = postProfile.bloomRadius;
-        bloomPass.threshold = postProfile.bloomThreshold;
+        bloomPass.threshold = Math.max(0.55, postProfile.bloomThreshold - hdrBloomAdd * 0.35);
       }
       if (colorGradePass) {
-        colorGradePass.uniforms['uSaturation'].value = postProfile.saturationBoost;
+        colorGradePass.uniforms['uSaturation'].value =
+          postProfile.saturationBoost + hdrVibranceAdd * 0.6;
         colorGradePass.uniforms['uContrast'].value = postProfile.contrastBoost;
-        colorGradePass.uniforms['uVibrance'].value = postProfile.vibranceBoost;
+        colorGradePass.uniforms['uVibrance'].value = postProfile.vibranceBoost + hdrVibranceAdd;
         colorGradePass.uniforms['uSharpen'].value = postProfile.sharpenStrength;
         colorGradePass.uniforms['uVignette'].value = postProfile.vignetteDarkness;
         colorGradePass.uniforms['uGodRayIntensity'].value = skyParams.godRayIntensity;
+      }
+
+      // Sync Live /ws/siege Instanced Marching Troop Cohorts (1 GPU draw call)
+      const liveCohorts = propsRef.current.liveMarchingCohorts ?? [];
+      const visibleCohorts = Math.min(MAX_LIVE_COHORT_INSTANCES, liveCohorts.length);
+      cohortInstancedMesh.count = visibleCohorts;
+      if (visibleCohorts > 0) {
+        for (let ci = 0; ci < visibleCohorts; ci += 1) {
+          const c = liveCohorts[ci];
+          const cy = 1.05 + Math.sin(now * 0.005 + ci) * 0.14;
+          const tierScale = 0.85 + Math.min(20, Math.max(1, c.tier)) * 0.035;
+          cohortDummy.position.set(c.x, cy, c.z);
+          cohortDummy.rotation.set(0, now * 0.0012 + ci * 0.7, 0);
+          cohortDummy.scale.set(tierScale, tierScale, tierScale);
+          cohortDummy.updateMatrix();
+          cohortInstancedMesh.setMatrixAt(ci, cohortDummy.matrix);
+
+          if (c.faction === 'enemy') {
+            cohortColor.setHex(0xf43f5e);
+          } else if (c.troopType === 'bomber') {
+            cohortColor.setHex(0xf59e0b);
+          } else if (c.troopType === 'shooter') {
+            cohortColor.setHex(0x38bdf8);
+          } else {
+            cohortColor.setHex(0x34d399);
+          }
+          cohortInstancedMesh.setColorAt(ci, cohortColor);
+        }
+        cohortInstancedMesh.instanceMatrix.needsUpdate = true;
+        if (cohortInstancedMesh.instanceColor) {
+          cohortInstancedMesh.instanceColor.needsUpdate = true;
+        }
       }
 
       // Animate Drifting Volumetric Clouds & Ambient Spirit Fireflies
@@ -1734,6 +1826,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       domainDiscMat.dispose();
       domainTorusGeo.dispose();
       domainTorusMat.dispose();
+      cohortBannerGeo.dispose();
+      cohortBannerMat.dispose();
       if (composer) {
         composer.dispose();
       }

@@ -132,12 +132,18 @@ test('C++20 engine telemetry and initial world data remain consistent and non-em
   const stats = getSimulatedEngineStats();
   assert.equal(stats.tickRateHz, 60.0);
   assert.equal(stats.peakLuminanceNits, 4000);
-  assert.equal(CPP_CODE_MODULES.length, 5);
+  assert.equal(CPP_CODE_MODULES.length, 9);
   assert.ok(
     CPP_CODE_MODULES.some(
       (m) => m.id === 'cpp20_guardrail_stack' && m.code.includes('BasedOnStyle: LLVM')
     ),
     'Includes C++20 Guardrail Stack module (.clang-format, .clang-tidy, vcpkg.json, RAII smart pointers)'
+  );
+  assert.ok(
+    CPP_CODE_MODULES.some((m) => m.id === 'android_hdr10_vulkan') &&
+      CPP_CODE_MODULES.some((m) => m.id === 'core_ecs_aoi') &&
+      CPP_CODE_MODULES.some((m) => m.id === 'progression_128bit_kernel'),
+    'Includes Android Vulkan HDR10+, SoA ECS/AOI, and 128-bit Progression Kernel modules'
   );
   assert.ok(CPP_ENGINE_SPEC.features.length >= 7);
 

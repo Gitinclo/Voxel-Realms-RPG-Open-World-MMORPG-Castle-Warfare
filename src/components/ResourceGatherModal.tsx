@@ -15,6 +15,7 @@ interface ResourceGatherModalProps {
   weather?: WeatherType;
   maxGatherMarches?: number;
   vipBadgeLabel?: string;
+  nodeRespawnIsoById?: Record<string, string | null>;
   onOpenVipSubscription?: () => void;
   onDispatchGather: (nodeId: string, troopsAmount: bigint) => void;
   onHarvestCollect: (nodeId: string) => void;
@@ -27,6 +28,7 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
   weather = 'clear',
   maxGatherMarches = 1,
   vipBadgeLabel = 'VIP 0',
+  nodeRespawnIsoById = {},
   onOpenVipSubscription,
   onDispatchGather,
   onHarvestCollect,
@@ -36,6 +38,7 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
   const weatherConfig = WEATHER_CONFIGS[weather] || WEATHER_CONFIGS.clear;
   const activeGatheringCount = nodes.filter((n) => n.assignedTroops > 0n).length;
   const isMarchQueueFull = activeGatheringCount >= maxGatherMarches;
+  const nowMs = Date.now();
 
   const getResourceIcon = (type: ResourceType) => {
     switch (type) {
@@ -67,12 +70,10 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
             </div>
             <div>
               <h2 className="text-xl font-bold font-cinzel text-emerald-100 flex items-center gap-2 flex-wrap">
-                Open World Resource Points
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono">
-                  Level 1 - 10 Nodes
-                </span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-mono">
-                  Active Marches: {activeGatheringCount} / {maxGatherMarches} ({vipBadgeLabel})
+                <span>Open World Resource Points</span>
+                <span className="text-xs text-emerald-300 font-mono tabular-nums">
+                  · Level 1–10 Nodes · Marches {activeGatheringCount}/{maxGatherMarches} (
+                  {vipBadgeLabel})
                 </span>
               </h2>
               <p className="text-xs text-emerald-200/70">
@@ -148,6 +149,15 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
                   )
                 : 0n;
               const nodeYieldMult = weatherConfig.gatherYieldMultipliers[node.type] ?? 1.0;
+              const remainingPct = Math.min(
+                100,
+                Math.max(0, Number((node.remainingCapacity * 100n) / (node.totalCapacity || 1n)))
+              );
+              const respawnIso = nodeRespawnIsoById[node.id] ?? null;
+              const respawnRemainingSec = respawnIso
+                ? Math.max(0, Math.ceil((Date.parse(respawnIso) - nowMs) / 1000))
+                : 0;
+              const isDepleted = node.remainingCapacity === 0n || respawnRemainingSec > 0;
 
               return (
                 <div
@@ -160,24 +170,20 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
                         {getResourceIcon(node.type)}
                       </span>
                       <div>
-                        <div className="text-base font-bold text-white capitalize flex items-center gap-2">
-                          {node.type} Deposit
-                          <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono">
-                            Level {node.level} / 10
+                        <div className="text-base font-bold text-white capitalize flex items-center gap-2 flex-wrap">
+                          <span>{node.type} Deposit</span>
+                          <span className="text-xs text-emerald-300 font-mono tabular-nums">
+                            · Lv.{node.level}/10
+                            {nodeYieldMult > 1.0
+                              ? ` · +${Math.round((nodeYieldMult - 1) * 100)}% Surge`
+                              : nodeYieldMult < 1.0
+                                ? ` · -${Math.round((1 - nodeYieldMult) * 100)}%`
+                                : ''}
                           </span>
-                          {nodeYieldMult > 1.0 ? (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono font-bold">
-                              +{Math.round((nodeYieldMult - 1) * 100)}% Surge
-                            </span>
-                          ) : nodeYieldMult < 1.0 ? (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-rose-300 font-mono font-bold">
-                              -{Math.round((1 - nodeYieldMult) * 100)}%
-                            </span>
-                          ) : null}
                         </div>
-                        <div className="text-xs text-slate-400 flex items-center gap-1 font-mono mt-0.5">
+                        <div className="text-xs text-slate-400 flex items-center gap-1 font-mono tabular-nums mt-0.5">
                           <MapPin className="w-3 h-3 text-cyan-400" />
-                          Coords: [{node.x}, {node.z}]
+                          Coords [{node.x}, {node.z}] · {remainingPct}% Reserve
                         </div>
                       </div>
                     </div>
@@ -187,7 +193,7 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
                         onFocusNode(node.x, node.z);
                         onClose();
                       }}
-                      className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold"
+                      className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold cursor-pointer"
                     >
                       Locate <ArrowRight className="w-3 h-3" />
                     </button>
@@ -195,42 +201,54 @@ export const ResourceGatherModal: React.FC<ResourceGatherModalProps> = ({
 
                   {/* Capacity Progress */}
                   <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs font-mono">
-                      <span className="text-slate-400">Yield Capacity</span>
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-slate-400">
+                        {isDepleted ? 'Depleted · Regenerating Vein' : 'Yield Capacity'}
+                      </span>
                       <span className="text-white font-bold">
                         {formatBigInt(node.remainingCapacity)} / {formatBigInt(node.totalCapacity)}
                       </span>
                     </div>
                     <div className="w-full bg-slate-700 h-2 rounded-full overflow-hidden">
                       <div
-                        className="bg-emerald-400 h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Number((node.remainingCapacity * 100n) / (node.totalCapacity || 1n))
-                          )}%`,
-                        }}
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isDepleted ? 'bg-amber-500/70' : 'bg-emerald-400'
+                        }`}
+                        style={{ width: `${remainingPct}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-[11px] text-slate-400">
-                      <span>Speed: {formatBigInt(node.gatherRatePerSec)}/sec</span>
-                      {isGathering && (
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-slate-400">
+                      <span>Rate: {formatBigInt(node.gatherRatePerSec)}/sec</span>
+                      {isDepleted ? (
+                        <span className="text-amber-300 font-bold">
+                          Respawns in {respawnRemainingSec > 0 ? `${respawnRemainingSec}s` : 'soon'}
+                        </span>
+                      ) : isGathering ? (
                         <span className="text-amber-400 font-bold">
                           ⛏️ {formatBigInt(node.assignedTroops)} Troops Mining
                         </span>
-                      )}
+                      ) : null}
                     </div>
                   </div>
 
                   {/* Actions */}
                   <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between gap-3">
-                    {isGathering ? (
+                    {isDepleted ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full py-2 px-3 rounded-lg bg-slate-900 border border-slate-700 text-slate-500 text-xs font-mono font-bold cursor-not-allowed"
+                      >
+                        Deposit Respawning (
+                        {respawnRemainingSec > 0 ? `${respawnRemainingSec}s` : 'Replenishing'})
+                      </button>
+                    ) : isGathering ? (
                       <button
                         onClick={() => {
                           sound.playGather();
                           onHarvestCollect(node.id);
                         }}
-                        className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/25 active:scale-95 transition-all"
+                        className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/25 active:scale-95 transition-all cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         Collect Harvest (+{formatBigInt(harvestAvailable)})

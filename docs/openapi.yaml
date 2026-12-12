@@ -856,3 +856,89 @@ paths:
         '409':
           summary: Out-of-order timestamp or illegal state transition
           description: Lifecycle transition rejected by state machine
+  /api/online/progression/hero-summon:
+    post:
+      operationId: summonAuthoritativeHeroes
+      summary: Summon 1x or 10x heroes with deterministic 30-pull Legendary and 80-pull Divine pity
+      tags: [economy-progression]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Heroes summoned and diamonds debited
+          description: Returns summoned heroes, updated pity state, and ledger balances
+        '400':
+          summary: Invalid summon batch count
+          description: Count must be 1 or 10
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+        '409':
+          summary: Insufficient diamond balance
+          description: Diamond balance too low for summon cost
+  /api/online/progression/hero-ascend:
+    post:
+      operationId: ascendAuthoritativeHero
+      summary: Ascend a hero star rank (1 to 5 stars) with authoritative diamond debit
+      tags: [economy-progression]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Hero ascended to next star rank
+          description: Returns new star level, updated hero stats, and ledger balances
+        '400':
+          summary: Invalid heroId or already max star
+          description: Validation error or hero already at 5 stars
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+        '409':
+          summary: Insufficient diamond balance
+          description: Diamond balance too low for star ascension
+  /api/online/progression/gather-claim:
+    post:
+      operationId: claimResourceNodeGather
+      summary: Claim authoritative resource harvest from a Lv 1-10 node with depletion and respawn tracking
+      tags: [economy-progression]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Resource yield credited to economy ledger
+          description: Returns harvested amount, remaining node capacity, and optional respawn timestamp
+        '400':
+          summary: Invalid node parameters
+          description: Missing or out-of-range nodeId, resourceType, or nodeLevel
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
+        '409':
+          summary: Node depleted and regenerating
+          description: Resource node is waiting for respawn
+  /api/online/leaderboard:
+    get:
+      operationId: getGlobalLeaderboard
+      summary: Retrieve ranked global commanders and clan standings sorted by power, castle level, or monsters slain
+      tags: [realm]
+      responses:
+        '200':
+          summary: Ranked global player and clan leaderboard
+          description: Lossless BigInt-sorted rankings for players and clans
+  /api/online/leaderboard/sync:
+    post:
+      operationId: syncCommanderLeaderboardRank
+      summary: Publish authenticated commander power, castle level (0-100), and monster kills to global rankings
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          summary: Leaderboard standing updated
+          description: Returns caller rank, persisted record, and updated top standings
+        '400':
+          summary: Invalid leaderboard metrics
+          description: Out-of-bounds castleLevel, powerWire, or monstersSlain
+        '401':
+          summary: Authentication required
+          description: Missing or revoked server session
