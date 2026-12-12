@@ -75,6 +75,8 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
   app.put('/api/db/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
+      const safeCommanderId = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'firebase-user';
+      if (!ctx.requireChargeSafeUnlocked(req, res, safeCommanderId)) return;
       const email = req.user!.email || `${uid}@voxelrealms.local`;
       const displayName =
         typeof req.user!.name === 'string' && req.user!.name.trim()
@@ -162,6 +164,8 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
   app.put('/api/db/save', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
+      const safeCommanderId = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'firebase-user';
+      if (!ctx.requireChargeSafeUnlocked(req, res, safeCommanderId)) return;
       const email = req.user!.email || `${uid}@voxelrealms.local`;
       const displayName =
         typeof req.user!.name === 'string' && req.user!.name.trim()

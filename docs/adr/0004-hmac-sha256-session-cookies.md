@@ -15,7 +15,7 @@ Browser MMORPG clients need XSS-resistant session transport that works seamlessl
 
 ## Decision
 
-Sign `voxel_session` cookies using fail-closed HMAC-SHA256 secrets (`VOXEL_SESSION_SECRET`) with `HttpOnly`, `SameSite`, and server-side revocation backed by `InMemory` or `REDIS_REST_URL`.
+Sign `vr_session` cookies using fail-closed HMAC-SHA256 secrets (`VOXEL_SESSION_SECRET`) with `HttpOnly`, `SameSite`, and server-side revocation backed by `InMemory` or `REDIS_REST_URL`.
 
 ---
 

@@ -33,3 +33,8 @@ export function encodeWsCloseFrame(code: number, reason: string = ''): Buffer {
   reasonBuf.copy(payload, 2);
   return Buffer.concat([Buffer.from([0x88, payload.length]), payload]);
 }
+
+export function encodeWsPingFrame(payloadText: string = 'hb'): Buffer {
+  const payload = Buffer.from(payloadText.slice(0, 64), 'utf8');
+  return Buffer.concat([Buffer.from([0x89, payload.length]), payload]);
+}

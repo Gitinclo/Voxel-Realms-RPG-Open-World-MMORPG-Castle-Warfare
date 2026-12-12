@@ -88,6 +88,69 @@ export function createDeterministicEventId(prefix: string, entropy?: string): st
   return `${cleanPrefix}-${suffix}`;
 }
 
+const DEFAULT_API_TIMEOUT_MS = 15_000;
+const RETRYABLE_GET_STATUSES = new Set([502, 503, 504]);
+
+function createRequestTimeoutSignal(
+  timeoutMs: number = DEFAULT_API_TIMEOUT_MS
+): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  return undefined;
+}
+
+export async function getAuthoritativeJson<TRes>(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+  maxRetries: number = 2
+): Promise<AuthoritativeCommandResult<TRes>> {
+  let attempt = 0;
+  while (true) {
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        credentials: 'include',
+        signal: createRequestTimeoutSignal(),
+      });
+      if (RETRYABLE_GET_STATUSES.has(response.status) && attempt < maxRetries) {
+        attempt += 1;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+        continue;
+      }
+      const parsed = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+      };
+      if (!response.ok || parsed.ok === false) {
+        return {
+          ok: false,
+          status: response.status,
+          code: parsed.code,
+          error: parsed.error || `Authoritative query failed with HTTP ${response.status}.`,
+        };
+      }
+      return {
+        ok: true,
+        status: response.status,
+        data: parsed as TRes,
+      };
+    } catch (err) {
+      if (attempt < maxRetries) {
+        attempt += 1;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+        continue;
+      }
+      return {
+        ok: false,
+        status: 0,
+        error: err instanceof Error ? err.message : 'Network error executing authoritative query.',
+      };
+    }
+  }
+}
+
 async function postAuthoritativeJson<TReq, TRes>(
   url: string,
   payload: TReq,
@@ -101,6 +164,7 @@ async function postAuthoritativeJson<TReq, TRes>(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: createRequestTimeoutSignal(),
     });
     const parsed = (await response.json().catch(() => ({}))) as {
       ok?: boolean;

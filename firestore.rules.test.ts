@@ -333,14 +333,48 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   const ticketOwnedByOther = { ownerId: user1.uid };
   assert.equal(ticketOwnedByOther.ownerId === user2.uid || isAdmin(user2, adminUids), false);
 
-  // 13. Client-side VIP rank self-elevation blocked in firestore.rules
+  // 13. Client-side VIP rank self-elevation blocked in firestore.rules & client sync respects contract
   const rulesText = fs.readFileSync(RULES_PATH, 'utf8');
   assert.match(rulesText, /incoming\(\)\.vipRank == 0/);
   assert.match(rulesText, /incoming\(\)\.vipRank == existing\(\)\.vipRank/);
   assert.match(rulesText, /match \/users\/\{userId\}\/entitlements\/vip/);
+  assert.match(rulesText, /ids\[ids\.size\(\) - 1\] is string/);
 
-  // 14. Leaderboard bounds & cross-owner overwrite protection enforced in firestore.rules
-  assert.match(rulesText, /isValidLeaderboardEntry\(incoming\(\), commanderId\)/);
+  const clientFirestoreSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname ?? process.cwd(), 'src/lib/firestore.ts'),
+    'utf8'
+  );
+  const publicUpdateMatch = clientFirestoreSrc.match(/updateDoc\(publicRef,\s*\{([\s\S]*?)\}\);/);
+  assert.ok(publicUpdateMatch, 'src/lib/firestore.ts must update publicRef');
+  assert.equal(
+    publicUpdateMatch[1].includes('vipRank'),
+    false,
+    'Client updateDoc on users/{uid}/public/profile must omit vipRank to avoid PERMISSION_DENIED'
+  );
+  assert.match(
+    clientFirestoreSrc,
+    /setDoc\(publicRef,\s*\{[\s\S]*?vipRank:\s*0,/,
+    'Client setDoc on users/{uid}/public/profile must initialize vipRank to 0'
+  );
+
+  // 14. Leaderboard direct client writes blocked (admin/server only) and list queries bounded
+  const leaderboardBlockMatch = rulesText.match(
+    /match \/leaderboards\/\{commanderId\}\s*\{([\s\S]*?)\n    \}/
+  );
+  assert.ok(leaderboardBlockMatch, 'leaderboards match block must exist');
+  assert.match(
+    leaderboardBlockMatch[1],
+    /allow create:\s*if isAdmin\(\) && isValidLeaderboardEntry\(incoming\(\), commanderId\);/
+  );
+  assert.match(
+    leaderboardBlockMatch[1],
+    /allow update:\s*if isAdmin\(\) &&\s*isValidLeaderboardEntry\(incoming\(\), commanderId\)/
+  );
+  assert.equal(
+    leaderboardBlockMatch[1].includes('isOwner(commanderId)'),
+    false,
+    'Non-admin clients must not write arbitrary scores directly to Firestore leaderboards'
+  );
   assert.match(rulesText, /data\.castleLevel <= 100/);
   assert.match(rulesText, /request\.query\.limit != null/);
   assert.match(rulesText, /request\.query\.limit >= 1/);

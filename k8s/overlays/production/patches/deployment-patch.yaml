@@ -4,7 +4,8 @@ metadata:
   name: voxel-realms-server
   namespace: voxel-realms
 spec:
-  replicas: 3
+  # Single-replica RWO PVC safety boundary until remaining JSON store collections migrate to Cloud SQL
+  replicas: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -12,7 +13,7 @@ metadata:
   name: voxel-realms-pdb
   namespace: voxel-realms
 spec:
-  minAvailable: 2
+  minAvailable: 0
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -20,5 +21,5 @@ metadata:
   name: voxel-realms-hpa
   namespace: voxel-realms
 spec:
-  minReplicas: 3
-  maxReplicas: 20
+  minReplicas: 1
+  maxReplicas: 1

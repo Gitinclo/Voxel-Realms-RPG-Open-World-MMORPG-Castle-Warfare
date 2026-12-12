@@ -45,6 +45,20 @@ test('PostgreSQL Drizzle schema defines all 7 authoritative tables with required
   );
   assert.equal(idemIndex.config.unique, true);
 
+  const seqIndex = ledgerCfg.indexes.find(
+    (idx) => idx.config.name === 'economy_ledger_cmdr_seq_idx'
+  );
+  assert.ok(
+    seqIndex,
+    'economy_ledger_entries must define composite (commander_id, seq) index for bounded tail reads'
+  );
+
+  const ticketsCfg = getTableConfig(supportTickets);
+  const ticketUserIdx = ticketsCfg.indexes.find(
+    (idx) => idx.config.name === 'support_tickets_user_id_idx'
+  );
+  assert.ok(ticketUserIdx, 'support_tickets must index user_id for fast per-user lookups');
+
   const accountsCfg = getTableConfig(economyAccounts);
   const versionCol = accountsCfg.columns.find((c) => c.name === 'version');
   assert.ok(versionCol, 'economy_accounts must include optimistic concurrency version column');

@@ -4,7 +4,7 @@ metadata:
   name: voxel-realms-config
   namespace: voxel-realms
 data:
-  # Update to dedicated production HA Cloud SQL PostgreSQL connection string prior to 30/03/2030 launch
-  CLOUD_SQL_INSTANCE_CONNECTION_NAME: 'dev-ivy-6v0ns:asia-southeast1:voxel-realms-prod-pg'
+  # Replace placeholder with dedicated production HA Cloud SQL PostgreSQL connection string prior to launch
+  CLOUD_SQL_INSTANCE_CONNECTION_NAME: 'REPLACE_WITH_PRODUCTION_GCP_PROJECT_ID:asia-southeast1:voxel-realms-prod-pg'
   APP_URL: 'https://play.voxelrealms.gg'
   VOXEL_API_WRITE_LIMIT_PER_MIN: '120'

@@ -1,0 +1,16 @@
+# Voxel Realms RPG — Durable ReadWriteOnce Volume for Authoritative Realm State (/app/data)
+# Prevents data loss on pod restarts while non-ledger state resides in atomic SHA-256 disk persistence.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: voxel-realms-data-pvc
+  namespace: voxel-realms
+  labels:
+    app.kubernetes.io/name: voxel-realms-rpg
+    app.kubernetes.io/component: authoritative-server
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

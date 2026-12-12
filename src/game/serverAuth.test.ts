@@ -365,6 +365,14 @@ test('bindSiegeCommandToSession, extractSessionTokenFromHeaders & redactCommande
     'abc.def'
   );
   assert.equal(
+    extractSessionTokenFromHeaders({
+      authorizationHeader: 'Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1aWQifQ.sigpart',
+      cookieHeader: 'vr_session=cookie.tok',
+    }),
+    'cookie.tok',
+    '3-part Firebase JWT Bearer header must fall back to 2-part HMAC vr_session cookie'
+  );
+  assert.equal(
     extractSessionTokenFromHeaders({ cookieHeader: 'foo=1; vr_session=cookie.tok' }),
     'cookie.tok'
   );

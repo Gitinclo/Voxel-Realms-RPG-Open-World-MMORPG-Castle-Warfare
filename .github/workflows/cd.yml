@@ -24,7 +24,13 @@ jobs:
       - name: Render & lint Kustomize staging and production overlays
         run: |
           set -euo pipefail
-          curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          KUSTOMIZE_VERSION="5.6.0"
+          KUSTOMIZE_TAR="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${KUSTOMIZE_TAR}"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/checksums.txt"
+          grep " ${KUSTOMIZE_TAR}$" checksums.txt | sha256sum -c -
+          tar -xzf "${KUSTOMIZE_TAR}" kustomize
+          chmod +x ./kustomize
           ./kustomize build k8s/overlays/staging > /tmp/staging.yaml
           ./kustomize build k8s/overlays/production > /tmp/production.yaml
           for f in /tmp/staging.yaml /tmp/production.yaml; do

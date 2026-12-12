@@ -13,7 +13,7 @@ info:
     (zero-copy binary wire spec), and `schemas/proto/voxel_realm_internal.proto` (planned multi-shard gRPC).
     Security constraints enforced on upgrade: same-origin check, `?token=` query param rejected (HTTP 400),
     max 250 concurrent peers / 20 per IP, max 32 KiB frames, 30 msg/s rate limit, and authenticated
-    `voxel_session` cookie or Bearer token required for all C2S mutating commands.
+    `vr_session` cookie or Bearer token required for all C2S mutating commands.
   tags:
     - name: siege-realtime
       description: 20Hz authoritative troop movement, 1T war rallies, and delta-compressed state sync.
@@ -96,7 +96,7 @@ components:
     sessionCookie:
       type: httpApiKey
       in: cookie
-      name: voxel_session
+      name: vr_session
       description: HMAC-SHA256 signed HttpOnly session cookie issued by /api/auth/* (required for C2S mutations).
   messages:
     C2STroopPositionCmd:

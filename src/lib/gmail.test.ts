@@ -70,13 +70,27 @@ test('3. stripHtmlTags & extractPlainTextFromPayload strip scripts/styles and pr
   assert.equal(nestedHtmlOnly, 'Nested HTML');
 });
 
-test('4. Dual-Tier OAuth scopes separate basic identity login from restricted Gmail scopes for creatergame31@gmail.com', () => {
+test('4. Dual-Tier OAuth scopes enforce least-privilege Gmail access isolated from basic identity login', () => {
   assert.equal(PRIMARY_ADMIN_EMAIL, 'creatergame31@gmail.com');
   assert.deepEqual([...BASIC_IDENTITY_SCOPES], ['openid', 'email', 'profile']);
-  assert.equal(GMAIL_SCOPES.length, 14);
-  assert.ok(GMAIL_SCOPES.includes('https://mail.google.com/'));
-  assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.send'));
+  assert.equal(GMAIL_SCOPES.length, 5);
+  assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.compose'));
+  assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.labels'));
+  assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.modify'));
   assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.readonly'));
+  assert.ok(GMAIL_SCOPES.includes('https://www.googleapis.com/auth/gmail.send'));
+  assert.equal(
+    (GMAIL_SCOPES as readonly string[]).includes('https://mail.google.com/'),
+    false,
+    'Over-privileged full mailbox scope must not be requested'
+  );
+  assert.equal(
+    (GMAIL_SCOPES as readonly string[]).includes(
+      'https://www.googleapis.com/auth/gmail.settings.sharing'
+    ),
+    false,
+    'Unused Gmail sharing settings scope must not be requested'
+  );
   for (const basicScope of BASIC_IDENTITY_SCOPES) {
     assert.equal(
       (GMAIL_SCOPES as readonly string[]).includes(basicScope),

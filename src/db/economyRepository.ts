@@ -185,7 +185,8 @@ export async function executeEconomyMutationWithPgLock<TResult>(params: {
                 amount_wire, balance_after_wire, reason, prev_hash, entry_hash, created_at_iso
            FROM economy_ledger_entries
           WHERE commander_id = $1
-          ORDER BY seq ASC`,
+          ORDER BY seq DESC
+          LIMIT 200`,
         [params.commanderId]
       );
 

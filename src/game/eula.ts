@@ -352,7 +352,7 @@ export const LEGAL_DOCUMENT_STACK: readonly LegalStackDocument[] = [
       'Specific disclosure of active cookies, localStorage keys, tracking technologies & opt-out controls',
     typicalContext: 'Web platforms, authenticated single-page applications (SPAs)',
     voxelRealmsImplementation: [
-      'Documents the strictly necessary HMAC-SHA256 HttpOnly session cookie (voxel_session) and deterministic localStorage keys (voxel_realms_eula_acceptance_v1, voxel_realms_daily_login_v1, voxel_realms_vip_subscription_v1, voxel_realms_lore_codex_state_v1).',
+      'Documents the strictly necessary HMAC-SHA256 HttpOnly session cookie (vr_session) and deterministic localStorage keys (voxel_realms_eula_acceptance_v1, voxel_realms_daily_login_v1, voxel_realms_vip_subscription_v1, voxel_realms_lore_codex_state_v1).',
       'Confirms Google Workspace Gmail OAuth tokens are held strictly in volatile React memory and never stored in cookies or localStorage.',
     ],
   },

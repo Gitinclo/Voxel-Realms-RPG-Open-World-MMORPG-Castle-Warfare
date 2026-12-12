@@ -12,6 +12,20 @@ import { deleteUserDataForUid } from '../../db/users.ts';
 import { isHttpsRequest } from '../securityHeaders';
 import type { ServerContext } from '../types';
 
+function ticketBelongsToSession(
+  ticket: { commanderId?: string; senderEmail: string },
+  session: { commanderId: string; email: string }
+): boolean {
+  if (ticket.commanderId) {
+    return ticket.commanderId === session.commanderId;
+  }
+  const normalizedSessionEmail = session.email.trim().toLowerCase();
+  if (!normalizedSessionEmail || normalizedSessionEmail === 'guest@voxelrealms.example') {
+    return false;
+  }
+  return ticket.senderEmail.trim().toLowerCase() === normalizedSessionEmail;
+}
+
 export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
   app.get('/api/online/account/export', (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
@@ -27,9 +41,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       ctx.store.resourceNodeStateByCommander?.[session.commanderId] ?? null;
     const leaderboardEntry = ctx.store.leaderboardEntries?.[session.commanderId] ?? null;
     const chargeSafeState = ctx.store.chargeSafeLocks?.[session.commanderId] ?? null;
-    const tickets = ctx.store.supportTickets.filter(
-      (t) => t.senderEmail.toLowerCase() === session.email.toLowerCase()
-    );
+    const tickets = ctx.store.supportTickets.filter((t) => ticketBelongsToSession(t, session));
 
     const exportBundle = {
       exportedAtIso: new Date().toISOString(),
@@ -117,7 +129,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       delete ctx.store.chargeSafeLocks[session.commanderId];
     }
     ctx.store.supportTickets = ctx.store.supportTickets.filter(
-      (t) => t.senderEmail.toLowerCase() !== session.email.toLowerCase()
+      (t) => !ticketBelongsToSession(t, session)
     );
     const removedSupportTickets = previousTicketsCount - ctx.store.supportTickets.length;
 

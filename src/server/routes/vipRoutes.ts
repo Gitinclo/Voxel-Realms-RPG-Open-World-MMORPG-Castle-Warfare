@@ -171,10 +171,17 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
     const tierId = typeof body.tierId === 'string' ? (body.tierId as VipTierId) : null;
     const billingCycle =
       typeof body.billingCycle === 'string' ? (body.billingCycle as BillingCycle) : 'monthly';
-    const idempotencyKey =
-      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 3
-        ? body.idempotencyKey.trim().slice(0, 128)
-        : `vip-act-${session.commanderId}-${Date.now()}`;
+    const rawIdempotencyKey =
+      typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+
+    if (rawIdempotencyKey.length < 8 || rawIdempotencyKey.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: 'A deterministic idempotencyKey (8..128 characters) is required for VIP activation.',
+      });
+      return;
+    }
+    const idempotencyKey = rawIdempotencyKey;
 
     if (!tierId || !VALID_VIP_TIERS.has(tierId)) {
       res.status(400).json({ ok: false, error: 'Invalid VIP tierId.' });
@@ -201,6 +208,24 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
         idempotentReplay: true,
         commanderId: session.commanderId,
         ...serializeVipResponse(prevState, dateKey),
+      });
+      return;
+    }
+
+    // Validate VIP lifecycle transition BEFORE debiting diamonds to guarantee zero currency loss on 409
+    const transition = applyVipLifecycleEvent(prevState, {
+      eventId: idempotencyKey,
+      eventTimestampMs: Math.max(nowMs, (prevState.lastEventTimestampMs ?? 0) + 1),
+      eventType: tierId === 'free' ? 'SUBSCRIPTION_CANCELED' : 'SUBSCRIPTION_ACTIVATED',
+      targetTier: tierId,
+      billingCycle,
+      dateKey,
+    });
+
+    if (!transition.applied && !transition.idempotentReplay) {
+      res.status(409).json({
+        ok: false,
+        error: transition.rejectedReason || 'VIP lifecycle transition rejected.',
       });
       return;
     }
@@ -236,23 +261,6 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
         });
         return;
       }
-    }
-
-    const transition = applyVipLifecycleEvent(prevState, {
-      eventId: idempotencyKey,
-      eventTimestampMs: Math.max(nowMs, (prevState.lastEventTimestampMs ?? 0) + 1),
-      eventType: tierId === 'free' ? 'SUBSCRIPTION_CANCELED' : 'SUBSCRIPTION_ACTIVATED',
-      targetTier: tierId,
-      billingCycle,
-      dateKey,
-    });
-
-    if (!transition.applied && !transition.idempotentReplay) {
-      res.status(409).json({
-        ok: false,
-        error: transition.rejectedReason || 'VIP lifecycle transition rejected.',
-      });
-      return;
     }
 
     ctx.store.vipSubscriptions![session.commanderId] = transition.nextState;

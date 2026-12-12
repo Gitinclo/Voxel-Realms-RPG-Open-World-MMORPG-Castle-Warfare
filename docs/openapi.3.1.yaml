@@ -44,7 +44,7 @@ components:
     SessionCookie:
       type: apiKey
       in: cookie
-      name: voxel_session
+      name: vr_session
       description: HMAC-SHA256 signed HttpOnly session cookie issued by /api/auth/*
     FirebaseBearer:
       type: http

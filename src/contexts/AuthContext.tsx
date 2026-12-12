@@ -59,6 +59,39 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const AUTH_FETCH_TIMEOUT_MS = 15_000;
+
+function withTimeoutSignal(signal?: AbortSignal | null): AbortSignal | undefined {
+  if (signal) return signal;
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS);
+  }
+  return undefined;
+}
+
+function shouldAttachFirebaseBearerHeader(input: RequestInfo | URL): boolean {
+  const rawUrl =
+    typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+  let pathname = rawUrl;
+  try {
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      pathname = new URL(rawUrl).pathname;
+    }
+  } catch {
+    pathname = rawUrl;
+  }
+  // /api/online/*, /api/admin/*, and /api/auth/logout authenticate via the HttpOnly vr_session cookie.
+  if (
+    pathname.startsWith('/api/online/') ||
+    pathname.startsWith('/api/admin/') ||
+    pathname === '/api/auth/logout' ||
+    pathname === '/api/auth/session'
+  ) {
+    return false;
+  }
+  return true;
+}
+
 async function exchangeIdTokenForServerSession(idToken: string): Promise<SessionExchangeResult> {
   let lastError: string | null = null;
   let lastStatus: number | null = null;
@@ -72,6 +105,7 @@ async function exchangeIdTokenForServerSession(idToken: string): Promise<Session
           Authorization: `Bearer ${idToken}`,
         },
         credentials: 'same-origin',
+        signal: withTimeoutSignal(),
       });
       lastStatus = res.status;
 
@@ -366,19 +400,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const authorizedFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+      const attachBearer = shouldAttachFirebaseBearerHeader(input);
       const buildInitWithToken = (token: string | null): RequestInit => {
         const headers = new Headers(init.headers);
-        if (token) {
+        if (attachBearer && token && !headers.has('Authorization')) {
           headers.set('Authorization', `Bearer ${token}`);
         }
         return {
           ...init,
           headers,
           credentials: init.credentials ?? 'same-origin',
+          signal: withTimeoutSignal(init.signal),
         };
       };
 
-      const initialToken = await getFreshIdToken(false);
+      const initialToken = attachBearer ? await getFreshIdToken(false) : null;
       const firstResponse = await fetch(input, buildInitWithToken(initialToken));
       if (firstResponse.status !== 401 || !auth.currentUser) {
         return firstResponse;

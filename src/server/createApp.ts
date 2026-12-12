@@ -66,13 +66,14 @@ import { registerVipRoutes, type RawBodyRequest } from './routes/vipRoutes';
 import { registerProgressionRoutes } from './routes/progressionRoutes';
 import { registerUsbGuardRoutes } from './routes/usbGuardRoutes';
 import { attachSiegeWebSocketGateway, startSiegeTickLoop } from './wsGateway';
+import { logStructured } from './logger';
 
 export interface CreateVoxelServerOptions {
   port: number;
   dataDir: string;
   securityConfig: ServerRuntimeSecurityConfig;
   env?: NodeJS.ProcessEnv;
-  pgPool?: PgTransactionalPool | null;
+  pgPool?: (PgTransactionalPool & { end?: () => Promise<void> }) | null;
   coordinationStore?: ServerCoordinationStore;
   enableTickLoop?: boolean;
 }
@@ -116,7 +117,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     if (targetStore.supportTickets.length > OPERATIONAL_LIMITS.MAX_SUPPORT_TICKETS) {
       targetStore.supportTickets.length = OPERATIONAL_LIMITS.MAX_SUPPORT_TICKETS;
     }
-    persistence.saveAtomic(targetStore, targetStore.lastDiskFlushIso);
+    persistence.scheduleAsyncSave(targetStore, targetStore.lastDiskFlushIso);
   };
 
   if (persistence.getHealthMetrics().recoveredFromBackup) {
@@ -341,12 +342,37 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   };
 
   const vipWebhookSecret = env.VOXEL_VIP_WEBHOOK_SECRET?.trim() || null;
+  const metricsToken = env.VOXEL_METRICS_TOKEN?.trim() || null;
+
+  const checkPostgresHealth = async (): Promise<{ configured: boolean; healthy: boolean }> => {
+    const pool = options.pgPool;
+    if (!pool) {
+      return { configured: false, healthy: true };
+    }
+    try {
+      const client = await Promise.race([
+        pool.connect(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Postgres health timeout')), 500)
+        ),
+      ]);
+      try {
+        await client.query('SELECT 1');
+        return { configured: true, healthy: true };
+      } finally {
+        client.release?.();
+      }
+    } catch {
+      return { configured: true, healthy: false };
+    }
+  };
 
   const ctx: ServerContext = {
     port: options.port,
     trustProxy,
     securityConfig: options.securityConfig,
     vipWebhookSecret,
+    metricsToken,
     encryptionKeyRing,
     store,
     persistence,
@@ -359,6 +385,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     economyService,
     opsCounters,
     isShuttingDown: () => shuttingDown,
+    checkPostgresHealth,
     persistStoreToDisk,
     appendAuditEntry,
     resolveRequestSession,
@@ -391,6 +418,13 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
 
   app.use((req, res, next) => {
     opsCounters.httpRequestsTotal += 1;
+    const incomingReqId =
+      typeof req.headers['x-request-id'] === 'string' &&
+      /^[a-zA-Z0-9._-]{4,64}$/.test(req.headers['x-request-id'].trim())
+        ? req.headers['x-request-id'].trim()
+        : `req_${crypto.randomUUID().slice(0, 12)}`;
+    res.setHeader('X-Request-Id', incomingReqId);
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', USB_HARDWARE_PERMISSIONS_POLICY);
@@ -459,6 +493,29 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
       }
     }
 
+    // Hydrate remote Redis revocation state before synchronous route handlers check sessions.
+    if (coordinationStore.backendKind === 'redis_rest' && req.path.startsWith('/api/')) {
+      const token = extractSessionTokenFromHeaders({
+        cookieHeader: req.headers.cookie,
+        authorizationHeader: req.headers.authorization,
+      });
+      if (token) {
+        const resolved = resolveAuthenticatedSession({
+          token,
+          secret: options.securityConfig.sessionSecret,
+          roster: store.moderatedPlayers,
+          allowGodMode: options.securityConfig.allowProductionGodMode,
+        });
+        if (resolved.authenticated) {
+          void coordinationStore
+            .isSessionRevokedAsync(resolved.session.sessionId)
+            .then(() => next())
+            .catch(() => next());
+          return;
+        }
+      }
+    }
+
     next();
   });
 
@@ -502,7 +559,9 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
       peers.delete(peerId);
     }
 
-    persistStoreToDisk(store);
+    await persistence.flushPendingAsyncSaves();
+    store.lastDiskFlushIso = new Date().toISOString();
+    persistence.saveAtomic(store, store.lastDiskFlushIso);
 
     await new Promise<void>((resolve) => {
       if (!httpServer.listening) {
@@ -520,6 +579,17 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
       });
       httpServer.closeIdleConnections?.();
     });
+
+    if (options.pgPool && typeof options.pgPool.end === 'function') {
+      try {
+        await options.pgPool.end();
+      } catch (err) {
+        logStructured('warn', {
+          event: 'pg_pool_shutdown_warning',
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   };
 
   return { app, httpServer, ctx, shutdown };

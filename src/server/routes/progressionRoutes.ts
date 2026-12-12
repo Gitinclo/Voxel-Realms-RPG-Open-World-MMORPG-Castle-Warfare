@@ -24,11 +24,17 @@ import {
   rankLeaderboardEntries,
   sanitizeLeaderboardSyncInput,
 } from '../../game/progressionSystem';
-import { INITIAL_HEROES } from '../../game/initialData';
+import { INITIAL_HEROES, INITIAL_RESOURCE_NODES } from '../../game/initialData';
 import { createAuditEntry } from '../../game/serverAuth';
-import type { Hero, ResourceType } from '../../types/game';
+import type { Hero, ResourceNode, ResourceType } from '../../types/game';
 import { extractNewLedgerEntries } from '../economyService';
 import type { PersistedHeroRecord, ServerContext } from '../types';
+
+const AUTHORITATIVE_WORLD_NODES = new Map<string, ResourceNode>(
+  INITIAL_RESOURCE_NODES.map((node) => [node.id, node])
+);
+const GATHER_CLAIM_COOLDOWN_MS = 3_000;
+const MAX_TRACKED_NODES_PER_COMMANDER = Math.max(16, INITIAL_RESOURCE_NODES.length);
 
 const RESOURCE_TYPE_TO_LEDGER: Record<ResourceType, LedgerResourceKey> = {
   wood: 'wood',
@@ -88,10 +94,13 @@ function getDefaultNodeGatherRate(type: ResourceType, level: number): bigint {
 }
 
 export function registerProgressionRoutes(app: Express, ctx: ServerContext): void {
+  const lastGatherClaimAtByCommander = new Map<string, number>();
+
   // 1. Authoritative Hero Summoning Altar (1x / 10x with 30 Legendary / 80 Divine pity)
   app.post('/api/online/progression/hero-summon', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as { count?: unknown; idempotencyKey?: unknown };
     const count = body.count === 10 ? 10 : body.count === 1 ? 1 : null;
@@ -192,6 +201,7 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
   app.post('/api/online/progression/hero-ascend', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as {
       heroId?: unknown;
@@ -308,6 +318,7 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
   app.post('/api/online/progression/gather-claim', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as {
       nodeId?: unknown;
@@ -319,11 +330,11 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
     };
 
     const nodeId = typeof body.nodeId === 'string' ? body.nodeId.trim() : '';
-    const resourceType =
+    const requestedResourceType =
       typeof body.resourceType === 'string' && body.resourceType in RESOURCE_TYPE_TO_LEDGER
         ? (body.resourceType as ResourceType)
         : null;
-    const nodeLevel =
+    const requestedNodeLevel =
       typeof body.nodeLevel === 'number' && Number.isInteger(body.nodeLevel) ? body.nodeLevel : -1;
     const durationSec =
       typeof body.durationSec === 'number' && Number.isFinite(body.durationSec)
@@ -339,9 +350,9 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       nodeId.length < 2 ||
       nodeId.length > 64 ||
       !/^[a-zA-Z0-9_-]+$/.test(nodeId) ||
-      !resourceType ||
-      nodeLevel < 1 ||
-      nodeLevel > 10
+      !requestedResourceType ||
+      requestedNodeLevel < 1 ||
+      requestedNodeLevel > 10
     ) {
       res.status(400).json({
         ok: false,
@@ -351,16 +362,81 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       return;
     }
 
+    // Validate against authoritative world-map node catalog (never trust client-invented nodeId/type/level)
+    const catalogNode = AUTHORITATIVE_WORLD_NODES.get(nodeId);
+    if (!catalogNode) {
+      ctx.opsCounters.antiCheatRejections += 1;
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'ANTI_CHEAT_TRIGGERED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'denied',
+          detail: `Rejected unknown gather-claim nodeId '${nodeId}' from ${session.commanderId}`,
+        })
+      );
+      res.status(404).json({
+        ok: false,
+        code: 'NODE_NOT_FOUND',
+        error: 'Unknown resource nodeId; only authoritative world-map nodes can be harvested.',
+      });
+      return;
+    }
+
+    if (requestedResourceType !== catalogNode.type) {
+      ctx.opsCounters.antiCheatRejections += 1;
+      res.status(400).json({
+        ok: false,
+        code: 'NODE_TYPE_MISMATCH',
+        error: `Requested resourceType '${requestedResourceType}' does not match authoritative node '${nodeId}' (${catalogNode.type}).`,
+      });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const lastClaimAt = lastGatherClaimAtByCommander.get(session.commanderId) ?? 0;
+    if (
+      !session.permissions.canUseGodmodeAndCheats &&
+      lastClaimAt > 0 &&
+      nowMs - lastClaimAt < GATHER_CLAIM_COOLDOWN_MS
+    ) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((GATHER_CLAIM_COOLDOWN_MS - (nowMs - lastClaimAt)) / 1_000)
+      );
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        ok: false,
+        code: 'GATHER_COOLDOWN_ACTIVE',
+        error: `Gather cooldown active. Retry after ${retryAfterSec}s.`,
+      });
+      return;
+    }
+
+    const resourceType = catalogNode.type;
+    const nodeLevel = catalogNode.level;
+    const totalCapacity =
+      catalogNode.totalCapacity ?? getDefaultNodeTotalCapacity(resourceType, nodeLevel);
+    const gatherRatePerSec =
+      catalogNode.gatherRatePerSec ?? getDefaultNodeGatherRate(resourceType, nodeLevel);
+
     if (!ctx.store.resourceNodeStateByCommander) ctx.store.resourceNodeStateByCommander = {};
     if (!ctx.store.resourceNodeStateByCommander[session.commanderId]) {
       ctx.store.resourceNodeStateByCommander[session.commanderId] = {};
     }
 
-    const totalCapacity = getDefaultNodeTotalCapacity(resourceType, nodeLevel);
-    const gatherRatePerSec = getDefaultNodeGatherRate(resourceType, nodeLevel);
-    const existingNodeState = ctx.store.resourceNodeStateByCommander[session.commanderId][nodeId];
+    const commanderNodes = ctx.store.resourceNodeStateByCommander[session.commanderId];
+    const trackedKeys = Object.keys(commanderNodes);
+    if (trackedKeys.length > MAX_TRACKED_NODES_PER_COMMANDER) {
+      for (const staleKey of trackedKeys) {
+        if (!AUTHORITATIVE_WORLD_NODES.has(staleKey)) {
+          delete commanderNodes[staleKey];
+        }
+      }
+    }
 
-    const nowMs = Date.now();
+    const existingNodeState = commanderNodes[nodeId];
+
     let remainingCapacity = totalCapacity;
     if (existingNodeState) {
       if (existingNodeState.respawnAtIso && Date.parse(existingNodeState.respawnAtIso) <= nowMs) {
@@ -447,7 +523,8 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       }
 
       if (!tx.result.replayed) {
-        ctx.store.resourceNodeStateByCommander[session.commanderId][nodeId] = {
+        lastGatherClaimAtByCommander.set(session.commanderId, nowMs);
+        commanderNodes[nodeId] = {
           remainingCapacityWire: harvest.remainingCapacity.toString(),
           respawnAtIso: harvest.respawnAtIso,
         };
@@ -528,6 +605,7 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
   app.post('/api/online/leaderboard/sync', (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const validated = sanitizeLeaderboardSyncInput((req.body || {}) as Record<string, unknown>);
     if (!validated.ok) {
@@ -544,11 +622,9 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
     if (!session.permissions.canUseGodmodeAndCheats) {
       const serverEconomyCastle = ctx.store.economyAccounts?.[session.commanderId]?.castleLevel;
       const serverCommanderCastle = ctx.store.commanders[session.commanderId]?.castleLevel;
-      const authoritativeCap =
-        serverEconomyCastle !== undefined || serverCommanderCastle !== undefined
-          ? Math.max(serverEconomyCastle ?? 1, serverCommanderCastle ?? 1)
-          : null;
-      if (authoritativeCap !== null && authoritativeCastleLevel > authoritativeCap) {
+      // Default to 1 for fresh accounts without prior authoritative castle progression.
+      const authoritativeCap = Math.max(serverEconomyCastle ?? 1, serverCommanderCastle ?? 1);
+      if (authoritativeCastleLevel > authoritativeCap) {
         authoritativeCastleLevel = authoritativeCap;
         sanitizedFields.push('castleLevel');
       }

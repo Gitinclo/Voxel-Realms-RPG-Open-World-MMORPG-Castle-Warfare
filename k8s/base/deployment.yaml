@@ -11,13 +11,12 @@ metadata:
     app.kubernetes.io/component: authoritative-server
     app.kubernetes.io/version: '1.5.0'
 spec:
-  replicas: 2
+  # Single-replica RWO PVC topology prevents split-brain & data loss while non-ledger
+  # state uses atomic disk persistence; raise replicas only after full Postgres + Redis pub/sub migration.
+  replicas: 1
   revisionHistoryLimit: 5
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: voxel-realms-rpg
@@ -90,7 +89,7 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
           volumeMounts:
-            - name: tmp-data
+            - name: realm-data
               mountPath: /app/data
             - name: tmp-dir
               mountPath: /tmp
@@ -123,9 +122,9 @@ spec:
               cpu: '500m'
               memory: '256Mi'
       volumes:
-        - name: tmp-data
-          emptyDir:
-            sizeLimit: 256Mi
+        - name: realm-data
+          persistentVolumeClaim:
+            claimName: voxel-realms-data-pvc
         - name: tmp-dir
           emptyDir:
             sizeLimit: 128Mi
@@ -154,7 +153,7 @@ metadata:
   name: voxel-realms-pdb
   namespace: voxel-realms
 spec:
-  minAvailable: 1
+  minAvailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: voxel-realms-rpg
@@ -169,8 +168,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: voxel-realms-server
-  minReplicas: 2
-  maxReplicas: 10
+  minReplicas: 1
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:

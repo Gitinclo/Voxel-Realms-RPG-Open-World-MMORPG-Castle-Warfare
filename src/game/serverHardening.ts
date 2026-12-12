@@ -497,6 +497,7 @@ export class TickLatencyTracker {
     totalTicks: number;
     budgetMs: number;
     overrunCount: number;
+    recentOverrunCount: number;
     p50Ms: number;
     p95Ms: number;
     maxMs: number;
@@ -506,6 +507,7 @@ export class TickLatencyTracker {
         totalTicks: this.totalTicks,
         budgetMs: this.budgetMs,
         overrunCount: this.overrunCount,
+        recentOverrunCount: 0,
         p50Ms: 0,
         p95Ms: 0,
         maxMs: Math.round(this.maxObservedMs * 100) / 100,
@@ -513,12 +515,14 @@ export class TickLatencyTracker {
     }
 
     const sorted = [...this.samplesMs].sort((a, b) => a - b);
+    const recentOverrunCount = this.samplesMs.filter((ms) => ms > this.budgetMs).length;
     const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? 0;
     const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
     return {
       totalTicks: this.totalTicks,
       budgetMs: this.budgetMs,
       overrunCount: this.overrunCount,
+      recentOverrunCount,
       p50Ms: Math.round(p50 * 100) / 100,
       p95Ms: Math.round(p95 * 100) / 100,
       maxMs: Math.round(this.maxObservedMs * 100) / 100,
@@ -686,7 +690,7 @@ export function redactSensitiveText(input: string): string {
   if (!input) return input;
   return input
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED_TOKEN]')
-    .replace(/(voxel_session=)[^;\s]+/gi, '$1[REDACTED_COOKIE]')
+    .replace(/((?:vr_session|voxel_session)=)[^;\s]+/gi, '$1[REDACTED_COOKIE]')
     .replace(/([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, '$1***@$2')
     .replace(
       /\b(sk-[A-Za-z0-9]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,})\b/g,

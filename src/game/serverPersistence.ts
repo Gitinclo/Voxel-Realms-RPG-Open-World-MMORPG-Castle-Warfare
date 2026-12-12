@@ -195,6 +195,9 @@ export class AtomicRealmPersistence<T> {
   private readonly validateState: (state: unknown) => state is T;
   private readonly encryptionKeyRing: EnvelopeKeyRing | null;
   private writeCounter = 0;
+  private primaryKnownValid = false;
+  private pendingAsyncPayload: { serialized: string; nowIso: string } | null = null;
+  private activeAsyncFlush: Promise<void> | null = null;
 
   private metrics: PersistenceHealthMetrics;
 
@@ -246,6 +249,7 @@ export class AtomicRealmPersistence<T> {
       this.encryptionKeyRing
     );
     if (primaryAttempt.ok) {
+      this.primaryKnownValid = true;
       if (primaryAttempt.legacyUnverified || primaryAttempt.needsReEncrypt) {
         // Upgrade legacy v1/v2 snapshot or rotated keyId into active envelope + backup immediately
         this.saveAtomic(primaryAttempt.state);
@@ -283,6 +287,132 @@ export class AtomicRealmPersistence<T> {
     return fresh;
   }
 
+  private serializeEnvelope(state: T, nowIso: string): string {
+    if (this.encryptionKeyRing) {
+      const aadContext = `${this.fileName}:v3`;
+      const envelope: EncryptedSaveEnvelope = {
+        schemaVersion: 3,
+        savedAtIso: nowIso,
+        algorithm: 'AES-256-GCM-HKDF-SHA256',
+        aadContext,
+        envelope: encryptJsonEnvelope({
+          payload: state,
+          keyRing: this.encryptionKeyRing,
+          purpose: 'realm-save',
+          aadContext,
+        }),
+      };
+      return JSON.stringify(envelope);
+    }
+
+    const envelope: SignedSaveEnvelope<T> = {
+      schemaVersion: 2,
+      savedAtIso: nowIso,
+      checksumSha256: computeCanonicalJsonSha256(state),
+      state,
+    };
+    return JSON.stringify(envelope);
+  }
+
+  /**
+   * Non-blocking coalescing atomic persistence for hot HTTP/WS request paths.
+   * Captures an atomic JSON snapshot in memory immediately, then writes/fsyncs/renames
+   * off the main tick thread so 20Hz simulation ticks never stall on synchronous fsync.
+   */
+  public scheduleAsyncSave(state: T, nowIso: string = new Date().toISOString()): void {
+    try {
+      const serialized = this.serializeEnvelope(state, nowIso);
+      this.pendingAsyncPayload = { serialized, nowIso };
+      if (!this.activeAsyncFlush) {
+        this.activeAsyncFlush = this.drainAsyncQueue().finally(() => {
+          this.activeAsyncFlush = null;
+          if (this.pendingAsyncPayload) {
+            this.activeAsyncFlush = this.drainAsyncQueue().finally(() => {
+              this.activeAsyncFlush = null;
+            });
+          }
+        });
+      }
+    } catch (err) {
+      this.metrics.failedWrites += 1;
+      this.metrics.lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  public async flushPendingAsyncSaves(): Promise<void> {
+    while (this.activeAsyncFlush) {
+      await this.activeAsyncFlush;
+    }
+  }
+
+  private async drainAsyncQueue(): Promise<void> {
+    // Yield a microtask so burst mutations in the same tick coalesce into one write
+    await Promise.resolve();
+    while (this.pendingAsyncPayload) {
+      const payload = this.pendingAsyncPayload;
+      this.pendingAsyncPayload = null;
+      await this.writeSerializedAsync(payload.serialized, payload.nowIso);
+    }
+  }
+
+  private async writeSerializedAsync(serialized: string, nowIso: string): Promise<boolean> {
+    const startNs = process.hrtime.bigint();
+    this.writeCounter += 1;
+    const tempPath = `${this.primaryPath}.tmp-${process.pid}-${this.writeCounter}`;
+
+    try {
+      await fs.promises.mkdir(this.dataDir, { recursive: true });
+
+      const handle = await fs.promises.open(tempPath, 'w', 0o600);
+      try {
+        await handle.writeFile(serialized, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+
+      if (this.primaryKnownValid) {
+        try {
+          await fs.promises.copyFile(this.primaryPath, this.backupPath);
+        } catch {
+          // Primary may have been externally removed; ignore backup copy failure
+        }
+      } else if (fs.existsSync(this.primaryPath)) {
+        const currentCheck = readAndVerifyFile(
+          this.primaryPath,
+          this.validateState,
+          this.encryptionKeyRing
+        );
+        if (currentCheck.ok) {
+          await fs.promises.copyFile(this.primaryPath, this.backupPath);
+        }
+      }
+
+      await fs.promises.rename(tempPath, this.primaryPath);
+
+      this.primaryKnownValid = true;
+      this.metrics.totalWrites += 1;
+      this.metrics.writable = true;
+      this.metrics.lastError = null;
+      this.metrics.lastFlushAtIso = nowIso;
+      this.metrics.lastWriteDurationMs =
+        Math.round(Number(process.hrtime.bigint() - startNs) / 10_000) / 100;
+      return true;
+    } catch (err) {
+      this.metrics.failedWrites += 1;
+      this.metrics.writable = false;
+      this.metrics.lastError = err instanceof Error ? err.message : String(err);
+      this.metrics.lastWriteDurationMs =
+        Math.round(Number(process.hrtime.bigint() - startNs) / 10_000) / 100;
+      try {
+        await fs.promises.unlink(tempPath);
+      } catch {
+        // Ignore temp cleanup failure
+      }
+      return false;
+    }
+  }
+
   public saveAtomic(state: T, nowIso: string = new Date().toISOString()): boolean {
     const startNs = process.hrtime.bigint();
     this.writeCounter += 1;
@@ -293,31 +423,7 @@ export class AtomicRealmPersistence<T> {
         fs.mkdirSync(this.dataDir, { recursive: true });
       }
 
-      let serialized: string;
-      if (this.encryptionKeyRing) {
-        const aadContext = `${this.fileName}:v3`;
-        const envelope: EncryptedSaveEnvelope = {
-          schemaVersion: 3,
-          savedAtIso: nowIso,
-          algorithm: 'AES-256-GCM-HKDF-SHA256',
-          aadContext,
-          envelope: encryptJsonEnvelope({
-            payload: state,
-            keyRing: this.encryptionKeyRing,
-            purpose: 'realm-save',
-            aadContext,
-          }),
-        };
-        serialized = JSON.stringify(envelope);
-      } else {
-        const envelope: SignedSaveEnvelope<T> = {
-          schemaVersion: 2,
-          savedAtIso: nowIso,
-          checksumSha256: computeCanonicalJsonSha256(state),
-          state,
-        };
-        serialized = JSON.stringify(envelope);
-      }
+      const serialized = this.serializeEnvelope(state, nowIso);
 
       // 1. Write full payload to isolated temp file and fsync descriptor before rename
       const fd = fs.openSync(tempPath, 'w', 0o600);
@@ -330,19 +436,24 @@ export class AtomicRealmPersistence<T> {
 
       // 2. Promote current primary to .bak ONLY if primary is currently valid
       if (fs.existsSync(this.primaryPath)) {
-        const currentCheck = readAndVerifyFile(
-          this.primaryPath,
-          this.validateState,
-          this.encryptionKeyRing
-        );
-        if (currentCheck.ok) {
+        if (this.primaryKnownValid) {
           fs.copyFileSync(this.primaryPath, this.backupPath);
+        } else {
+          const currentCheck = readAndVerifyFile(
+            this.primaryPath,
+            this.validateState,
+            this.encryptionKeyRing
+          );
+          if (currentCheck.ok) {
+            fs.copyFileSync(this.primaryPath, this.backupPath);
+          }
         }
       }
 
       // 3. Atomic POSIX rename over primary target
       fs.renameSync(tempPath, this.primaryPath);
 
+      this.primaryKnownValid = true;
       this.metrics.totalWrites += 1;
       this.metrics.writable = true;
       this.metrics.lastError = null;

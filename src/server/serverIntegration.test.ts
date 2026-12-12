@@ -87,6 +87,12 @@ test('Vertical Slice Integration: session -> character sync -> authoritative eco
       body: JSON.stringify({ commanderId: 'slice-hero-1', displayName: 'Slice Hero' }),
     });
     assert.equal(loginRes.status, 200);
+    const loginJson = (await loginRes.json()) as {
+      ok: boolean;
+      session: { commanderId: string };
+    };
+    const issuedCommanderId = loginJson.session.commanderId;
+    assert.ok(issuedCommanderId.startsWith('guest-'));
     const cookie = extractSessionCookie(loginRes);
     assert.ok(cookie.startsWith('vr_session='));
 
@@ -170,7 +176,7 @@ test('Vertical Slice Integration: session -> character sync -> authoritative eco
       commanderSnapshot: { commanderId: string };
       economyAccount: { castleLevel: number };
     };
-    assert.equal(exportJson.commanderSnapshot.commanderId, 'guest-slice-hero-1');
+    assert.equal(exportJson.commanderSnapshot.commanderId, issuedCommanderId);
     assert.equal(exportJson.economyAccount.castleLevel, 2);
 
     const deleteRes = await fetch(`${baseUrl}/api/online/account`, {
@@ -634,14 +640,14 @@ test('progression APIs enforce authoritative hero summon, ascension, node harves
     assert.equal(ascendJson.ok, true);
     assert.equal(ascendJson.newStar, 2);
 
-    // 3. Claim resource node harvest
+    // 3. Claim resource node harvest on authoritative world node rn_steel_6
     const gatherRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        nodeId: 'res_steel_8',
+        nodeId: 'rn_steel_6',
         resourceType: 'steel',
-        nodeLevel: 8,
+        nodeLevel: 6,
         durationSec: 15,
         weatherYieldMultiplier: 1.25,
         idempotencyKey: 'int-gather-claim-01',
@@ -651,6 +657,46 @@ test('progression APIs enforce authoritative hero summon, ascension, node harves
     const gatherJson = (await gatherRes.json()) as { ok: boolean; harvestedAmountWire: string };
     assert.equal(gatherJson.ok, true);
     assert.ok(BigInt(gatherJson.harvestedAmountWire) > 0n);
+
+    // 3b. Reject unknown nodeId (404), forged diamond resourceType on steel node (400), and rapid cooldown burst (429)
+    const unknownNodeRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        nodeId: 'forged_diamond_node_999',
+        resourceType: 'diamond',
+        nodeLevel: 10,
+        durationSec: 60,
+        idempotencyKey: 'int-gather-forged-node',
+      }),
+    });
+    assert.equal(unknownNodeRes.status, 404);
+
+    const forgedTypeRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        nodeId: 'rn_steel_6',
+        resourceType: 'diamond',
+        nodeLevel: 10,
+        durationSec: 60,
+        idempotencyKey: 'int-gather-forged-type',
+      }),
+    });
+    assert.equal(forgedTypeRes.status, 400);
+
+    const cooldownBurstRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        nodeId: 'rn_wood_4',
+        resourceType: 'wood',
+        nodeLevel: 4,
+        durationSec: 10,
+        idempotencyKey: 'int-gather-cooldown-burst',
+      }),
+    });
+    assert.equal(cooldownBurstRes.status, 429);
 
     // 4. Sync global leaderboard standing and reject forged castleLevel > 100
     const forgedRes = await fetch(`${baseUrl}/api/online/leaderboard/sync`, {
@@ -925,6 +971,131 @@ test('USB Guard enforces hardware isolation headers, Charge-Safe HTTP 423 lockdo
       headers: { Cookie: cookie },
     });
     assert.equal(replayedGuard.status, 401);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('Audit remediations: guest takeover blocked, ticket PII isolated across guests, VIP requires idempotencyKey, Charge-Safe gates progression, and metrics token enforced', async () => {
+  const { baseUrl, cleanup } = await startEphemeralRuntime({
+    extraEnv: { VOXEL_METRICS_TOKEN: 'metrics-secret-token-0123456789abcdef' },
+  });
+  try {
+    // 1. Metrics & ops readiness require valid VOXEL_METRICS_TOKEN when configured
+    const unauthMetrics = await fetch(`${baseUrl}/metrics`);
+    assert.equal(unauthMetrics.status, 401);
+    const authMetrics = await fetch(`${baseUrl}/metrics`, {
+      headers: { Authorization: 'Bearer metrics-secret-token-0123456789abcdef' },
+    });
+    assert.equal(authMetrics.status, 200);
+
+    // 2. Guest session takeover prevention
+    const g1Res = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Guest Alpha' }),
+    });
+    assert.equal(g1Res.status, 200);
+    const g1Cookie = extractSessionCookie(g1Res);
+    const g1Json = (await g1Res.json()) as { session: { commanderId: string } };
+    const g1Id = g1Json.session.commanderId;
+
+    const hijackRes = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commanderId: g1Id, displayName: 'Attacker' }),
+    });
+    assert.equal(hijackRes.status, 403);
+
+    const g2Res = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Guest Beta' }),
+    });
+    assert.equal(g2Res.status, 200);
+    const g2Cookie = extractSessionCookie(g2Res);
+    const g2Json = (await g2Res.json()) as { session: { commanderId: string } };
+    assert.notEqual(g2Json.session.commanderId, g1Id);
+
+    // 3. Support ticket PII isolation across non-staff & guests
+    const t1Res = await fetch(`${baseUrl}/api/admin/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({
+        category: 'administration',
+        subject: 'Alpha Private Issue',
+        message: 'Confidential alpha detail',
+      }),
+    });
+    assert.equal(t1Res.status, 200);
+    const t1Json = (await t1Res.json()) as {
+      ok: boolean;
+      ticket: { id: string };
+      tickets?: unknown;
+    };
+    assert.equal(t1Json.ok, true);
+    assert.equal(t1Json.tickets, undefined, 'Non-staff ticket submit must not return all tickets');
+
+    const g2ExportRes = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: g2Cookie },
+    });
+    assert.equal(g2ExportRes.status, 200);
+    const g2Export = (await g2ExportRes.json()) as { supportTickets: Array<{ id: string }> };
+    assert.equal(
+      g2Export.supportTickets.some((t) => t.id === t1Json.ticket.id),
+      false,
+      'Guest Beta DSR export must never include Guest Alpha support ticket'
+    );
+
+    // Deleting Guest Beta must NOT delete Guest Alpha's ticket
+    const g2DelRes = await fetch(`${baseUrl}/api/online/account`, {
+      method: 'DELETE',
+      headers: { Cookie: g2Cookie },
+    });
+    assert.equal(g2DelRes.status, 200);
+
+    const g1ExportRes = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: g1Cookie },
+    });
+    const g1Export = (await g1ExportRes.json()) as { supportTickets: Array<{ id: string }> };
+    assert.equal(
+      g1Export.supportTickets.some((t) => t.id === t1Json.ticket.id),
+      true,
+      'Guest Alpha ticket must survive Guest Beta account deletion'
+    );
+
+    // 4. VIP activation requires explicit caller idempotencyKey (>= 8 chars)
+    const missingIdemVip = await fetch(`${baseUrl}/api/online/vip/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({ targetTier: 'silver_vanguard', billingCycle: 'monthly' }),
+    });
+    assert.equal(missingIdemVip.status, 400);
+
+    // 5. Charge-Safe lockdown gates progression endpoints (hero-summon, gather-claim, leaderboard/sync)
+    await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({ action: 'lock', threatKind: 'manual_charge_safe' }),
+    });
+    const lockedSummon = await fetch(`${baseUrl}/api/online/progression/hero-summon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({ count: 1, idempotencyKey: 'locked-summon-1' }),
+    });
+    assert.equal(lockedSummon.status, 423);
+    const lockedGather = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({
+        nodeId: 'rn_wood_4',
+        resourceType: 'wood',
+        nodeLevel: 4,
+        durationSec: 10,
+        idempotencyKey: 'locked-gather-1',
+      }),
+    });
+    assert.equal(lockedGather.status, 423);
   } finally {
     await cleanup();
   }

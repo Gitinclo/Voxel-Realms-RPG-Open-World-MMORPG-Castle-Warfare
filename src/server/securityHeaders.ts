@@ -130,7 +130,12 @@ export function isTrustProxyEnabled(setting: boolean | number | string | string[
 }
 
 export function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const trustProxyVal = typeof req.app?.get === 'function' ? req.app.get('trust proxy') : undefined;
+  if (trustProxyVal === false || trustProxyVal === 0) {
+    return false;
+  }
   const forwardedProto = req.headers['x-forwarded-proto'];
   const protoStr = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
-  return Boolean(req.secure || protoStr?.split(',')[0]?.trim().toLowerCase() === 'https');
+  return protoStr?.split(',')[0]?.trim().toLowerCase() === 'https';
 }

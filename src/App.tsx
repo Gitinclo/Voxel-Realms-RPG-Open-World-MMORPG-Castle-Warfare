@@ -675,6 +675,8 @@ export default function App() {
     resources,
     monsters,
     immuneToAllThings: godImmunity.immuneToAllThings,
+    hasServerSession: Boolean(serverSession),
+    authorizedFetch,
     setResources,
     setCultivation,
     setSelectedMonster,

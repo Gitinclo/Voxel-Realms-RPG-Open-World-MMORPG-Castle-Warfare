@@ -3,9 +3,28 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { Express } from 'express';
+import crypto from 'node:crypto';
+import type { Express, Request } from 'express';
 import { OPERATIONAL_LIMITS } from '../../game/serverHardening';
 import type { ServerContext } from '../types';
+
+function hasValidMetricsBearer(req: Request, expectedToken: string | null): boolean {
+  if (!expectedToken) return false;
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const supplied = authHeader.slice(7).trim();
+  const a = Buffer.from(supplied, 'utf8');
+  const b = Buffer.from(expectedToken, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isAuthorizedOpsViewer(req: Request, ctx: ServerContext): boolean {
+  const session = ctx.resolveRequestSession(req);
+  if (session?.permissions.canAccessGmConsole) return true;
+  if (hasValidMetricsBearer(req, ctx.metricsToken)) return true;
+  if (ctx.metricsToken) return false;
+  return process.env.NODE_ENV !== 'production';
+}
 
 export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
   app.get(['/healthz', '/api/health'], (_req, res) => {
@@ -20,14 +39,18 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
     });
   });
 
-  app.get('/readyz', (_req, res) => {
+  app.get('/readyz', async (_req, res) => {
     const persistHealth = ctx.persistence.getHealthMetrics();
     const tickStats = ctx.tickLatencyTracker.getSummary();
     const shuttingDown = ctx.isShuttingDown();
+    const pgHealth = await ctx.checkPostgresHealth();
+    const postgresHealthy = !pgHealth.configured || pgHealth.healthy;
+    const tickBudgetHealthy = tickStats.recentOverrunCount < 50;
     const ready =
       !shuttingDown &&
       persistHealth.writable &&
-      tickStats.overrunCount < 50 &&
+      tickBudgetHealthy &&
+      postgresHealthy &&
       ctx.peers.size < OPERATIONAL_LIMITS.MAX_WS_PEERS;
 
     res.status(ready ? 200 : 503).json({
@@ -37,14 +60,23 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
         notShuttingDown: !shuttingDown,
         storageWritable: persistHealth.writable,
         recoveredFromBackup: persistHealth.recoveredFromBackup,
-        tickBudgetHealthy: tickStats.overrunCount < 50,
+        tickBudgetHealthy,
+        postgresHealthy,
         wsCapacityAvailable: ctx.peers.size < OPERATIONAL_LIMITS.MAX_WS_PEERS,
       },
       uptimeSec: Math.round(process.uptime()),
     });
   });
 
-  app.get('/metrics', (_req, res) => {
+  app.get('/metrics', (req, res) => {
+    if (!isAuthorizedOpsViewer(req, ctx)) {
+      res.status(401).json({
+        ok: false,
+        error: 'Operator session or VOXEL_METRICS_TOKEN Bearer credential required.',
+      });
+      return;
+    }
+
     const persistHealth = ctx.persistence.getHealthMetrics();
     const tickStats = ctx.tickLatencyTracker.getSummary();
     const mem = process.memoryUsage();
@@ -72,6 +104,9 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
       '# HELP voxel_tick_overruns_total Total number of 20Hz ticks exceeding the 50ms frame budget.',
       '# TYPE voxel_tick_overruns_total counter',
       `voxel_tick_overruns_total ${tickStats.overrunCount}`,
+      '# HELP voxel_tick_recent_overruns Number of 20Hz ticks exceeding 50ms in the rolling readiness window.',
+      '# TYPE voxel_tick_recent_overruns gauge',
+      `voxel_tick_recent_overruns ${tickStats.recentOverrunCount}`,
       '# HELP voxel_memory_rss_bytes Resident set size in bytes.',
       '# TYPE voxel_memory_rss_bytes gauge',
       `voxel_memory_rss_bytes ${mem.rss}`,
@@ -111,6 +146,14 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
   });
 
   app.get('/api/ops/readiness', (req, res) => {
+    if (!isAuthorizedOpsViewer(req, ctx)) {
+      res.status(401).json({
+        ok: false,
+        error: 'Operator session or VOXEL_METRICS_TOKEN Bearer credential required.',
+      });
+      return;
+    }
+
     const session = ctx.resolveRequestSession(req);
     const isPrivileged = Boolean(session?.permissions.canAccessGmConsole);
     const persistHealth = ctx.persistence.getHealthMetrics();
@@ -174,7 +217,7 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
         antiCheatStrikeLockouts: ctx.opsCounters.antiCheatStrikeLockouts,
       },
       deploymentTopologyBoundary:
-        'Single-instance Node.js authoritative server with atomic SHA-256 disk persistence (.bak failover). Horizontal multi-pod scaling requires an external database (Cloud SQL/Spanner) and Redis pub/sub adapter.',
+        'Single-replica Node.js authoritative server backed by a PersistentVolumeClaim (RWO) with async SHA-256 atomic persistence (.bak failover) and optional PostgreSQL ACID economy ledger. Horizontal multi-pod scaling requires migrating remaining non-ledger state to PostgreSQL and adding a Redis pub/sub adapter.',
     });
   });
 }

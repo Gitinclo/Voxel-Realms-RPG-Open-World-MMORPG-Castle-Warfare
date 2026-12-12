@@ -565,19 +565,33 @@ export function parseCookieHeader(cookieHeader: string | undefined): Record<stri
   return cookies;
 }
 
+function isTwoPartHmacTokenFormat(token: string): boolean {
+  const firstDot = token.indexOf('.');
+  if (firstDot <= 0 || firstDot === token.length - 1) return false;
+  return token.indexOf('.', firstDot + 1) === -1;
+}
+
 export function extractSessionTokenFromHeaders(params: {
   cookieHeader?: string;
   authorizationHeader?: string;
   queryToken?: string | null;
 }): string | null {
+  const cookies = parseCookieHeader(params.cookieHeader);
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+
   if (params.authorizationHeader && params.authorizationHeader.startsWith('Bearer ')) {
     const bearer = params.authorizationHeader.slice(7).trim();
-    if (bearer) return bearer;
+    if (bearer) {
+      if (isTwoPartHmacTokenFormat(bearer) || !cookieToken) {
+        return bearer;
+      }
+      // Bearer is a 3-part JWT (e.g. Firebase ID token); fall back to the 2-part HMAC cookie.
+      return cookieToken;
+    }
   }
 
-  const cookies = parseCookieHeader(params.cookieHeader);
-  if (cookies[SESSION_COOKIE_NAME]) {
-    return cookies[SESSION_COOKIE_NAME];
+  if (cookieToken) {
+    return cookieToken;
   }
 
   if (params.queryToken && params.queryToken.trim()) {

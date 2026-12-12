@@ -148,7 +148,6 @@ export async function syncUserAccountDocuments(
     0,
     Math.min(22, Math.trunc(payload.cultivationRealmIndex))
   );
-  const vipRank = Math.max(0, Math.min(3, Math.trunc(payload.vipRank)));
   const karmaValue = Math.max(-100000, Math.min(100000, Math.trunc(payload.karmaValue)));
   const garrisonTroopsWire = sanitizeTroopsWire(payload.garrisonTroopsWire);
   const discoveredCodexIds = sanitizeCodexIds(payload.discoveredCodexIds);
@@ -178,28 +177,28 @@ export async function syncUserAccountDocuments(
   const publicPath = `users/${user.uid}/public/profile`;
   const publicRef = doc(db, 'users', user.uid, 'public', 'profile');
   try {
-    const publicData = {
-      uid: user.uid,
-      commanderName,
-      allianceTag,
-      castleLevel,
-      cultivationRealmIndex,
-      vipRank,
-      karmaValue,
-      garrisonTroopsWire,
-      discoveredCodexCount: discoveredCodexIds.length,
-      updatedAt: serverTimestamp(),
-    };
     const existingPublic = await getDoc(publicRef);
     if (!existingPublic.exists()) {
-      await setDoc(publicRef, publicData);
+      // Server/admin entitlement pipeline owns vipRank elevation; client create initializes at 0.
+      await setDoc(publicRef, {
+        uid: user.uid,
+        commanderName,
+        allianceTag,
+        castleLevel,
+        cultivationRealmIndex,
+        vipRank: 0,
+        karmaValue,
+        garrisonTroopsWire,
+        discoveredCodexCount: discoveredCodexIds.length,
+        updatedAt: serverTimestamp(),
+      });
     } else {
+      // Omit vipRank on update so client profile sync never touches the immutable entitlement field.
       await updateDoc(publicRef, {
         commanderName,
         allianceTag,
         castleLevel,
         cultivationRealmIndex,
-        vipRank,
         karmaValue,
         garrisonTroopsWire,
         discoveredCodexCount: discoveredCodexIds.length,
@@ -390,6 +389,15 @@ export async function publishGlobalLeaderboardEntry(
       });
     }
   } catch (error) {
+    // Non-admin clients sync leaderboards authoritatively via /api/online/leaderboard/sync;
+    // Firestore leaderboards/{commanderId} direct writes are restricted to admin/server writers.
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      message.includes('permission-denied') ||
+      message.includes('Missing or insufficient permissions')
+    ) {
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

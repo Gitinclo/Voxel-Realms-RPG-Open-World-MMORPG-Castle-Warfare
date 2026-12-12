@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SESSION_COOKIE_NAME } from '../game/serverAuth';
 import { createVoxelServerRuntime } from './createApp';
 import { validateOpenApiContract } from './openapiContract';
 
@@ -148,7 +149,7 @@ test('validateOpenApiContract catches AGENTS.md Section 1 & Section 6 anti-patte
   assert.ok(result.errors.some((e) => e.includes('unknown parent tag "missing-parent"')));
 });
 
-test('AGENTS.md preserves OpenAPI 3.2 hard rules and Voxel Realms RPG stack bindings', () => {
+test('AGENTS.md and OpenAPI/AsyncAPI specs preserve OpenAPI 3.2 hard rules and SESSION_COOKIE_NAME parity', () => {
   const agentsText = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
   assert.match(agentsText, /openapi:\s*3\.2\.0/);
   assert.match(agentsText, /Draft 2020-12/);
@@ -156,4 +157,9 @@ test('AGENTS.md preserves OpenAPI 3.2 hard rules and Voxel Realms RPG stack bind
   assert.match(agentsText, /docs\/openapi\.3\.1\.yaml/);
   assert.match(agentsText, /Express `5\.3\.0`/);
   assert.match(agentsText, /\/ws\/siege/);
+
+  const cookieLine = new RegExp(`name:\\s*${SESSION_COOKIE_NAME}\\b`);
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.yaml'), 'utf8'), cookieLine);
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.3.1.yaml'), 'utf8'), cookieLine);
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs/asyncapi.yaml'), 'utf8'), cookieLine);
 });

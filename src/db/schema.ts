@@ -4,7 +4,16 @@
  */
 
 import { relations } from 'drizzle-orm';
-import { integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -19,7 +28,7 @@ export const users = pgTable('users', {
 export const commanderProfiles = pgTable('commander_profiles', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
-    .references(() => users.id)
+    .references(() => users.id, { onDelete: 'cascade' })
     .notNull()
     .unique(),
   commanderName: text('commander_name').notNull().default('Sovereign Vanguard'),
@@ -38,7 +47,7 @@ export const commanderProfiles = pgTable('commander_profiles', {
 export const realmSaves = pgTable('realm_saves', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
-    .references(() => users.id)
+    .references(() => users.id, { onDelete: 'cascade' })
     .notNull()
     .unique(),
   snapshotJson: text('snapshot_json').notNull(),
@@ -46,17 +55,21 @@ export const realmSaves = pgTable('realm_saves', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
-export const supportTickets = pgTable('support_tickets', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id)
-    .notNull(),
-  category: text('category').notNull(),
-  subject: text('subject').notNull(),
-  message: text('message').notNull(),
-  status: text('status').notNull().default('open'),
-  createdAt: timestamp('created_at').defaultNow(),
-});
+export const supportTickets = pgTable(
+  'support_tickets',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    category: text('category').notNull(),
+    subject: text('subject').notNull(),
+    message: text('message').notNull(),
+    status: text('status').notNull().default('open'),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [index('support_tickets_user_id_idx').on(table.userId)]
+);
 
 /**
  * Authoritative commander economy state stored in PostgreSQL with optimistic concurrency `version`
@@ -76,14 +89,15 @@ export const economyAccounts = pgTable('economy_accounts', {
 
 /**
  * Append-only SHA-256 hash-chained ledger entries with a database-enforced
- * UNIQUE (commander_id, idempotency_key) constraint preventing duplicate mint/spend races.
+ * UNIQUE (commander_id, idempotency_key) constraint preventing duplicate mint/spend races,
+ * plus composite (commander_id, seq) index for O(1) bounded tail reads under FOR UPDATE.
  */
 export const economyLedgerEntries = pgTable(
   'economy_ledger_entries',
   {
     id: serial('id').primaryKey(),
     commanderId: text('commander_id')
-      .references(() => economyAccounts.commanderId)
+      .references(() => economyAccounts.commanderId, { onDelete: 'cascade' })
       .notNull(),
     seq: integer('seq').notNull(),
     txId: text('tx_id').notNull().unique(),
@@ -100,6 +114,7 @@ export const economyLedgerEntries = pgTable(
   },
   (table) => [
     uniqueIndex('economy_ledger_cmdr_idem_uidx').on(table.commanderId, table.idempotencyKey),
+    index('economy_ledger_cmdr_seq_idx').on(table.commanderId, table.seq),
   ]
 );
 

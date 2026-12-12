@@ -196,7 +196,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     isSigningIn: isGoogleSigningIn,
     signInWithGoogle,
     logout: signOutGoogle,
-    getFreshIdToken,
+    authorizedFetch,
     refreshServerSession,
   } = useAuth();
 
@@ -290,7 +290,6 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
 
   useEffect(() => {
     void refreshServerSessionAndAdminState();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -301,7 +300,6 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         void refreshServerSessionAndAdminState();
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextServerSession]);
 
   useEffect(() => {
@@ -566,21 +564,17 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
           subject: ticketSubject,
           message: ticketMessage,
         });
-        const idToken = await getFreshIdToken();
-        if (idToken) {
-          await fetch('/api/db/tickets', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({
-              category: ticketCategory,
-              subject: ticketSubject,
-              message: ticketMessage,
-            }),
-          }).catch(() => {});
-        }
+        await authorizedFetch('/api/db/tickets', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            category: ticketCategory,
+            subject: ticketSubject,
+            message: ticketMessage,
+          }),
+        }).catch(() => {});
       }
 
       const res = await fetch('/api/admin/tickets', {

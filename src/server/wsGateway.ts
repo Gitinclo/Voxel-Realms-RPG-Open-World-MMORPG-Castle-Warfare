@@ -29,9 +29,60 @@ import {
   verifyWebSocketOrigin,
 } from '../game/serverHardening';
 import { validateRallyCommandAuthority, validateTroopCommandAuthority } from '../game/antiCheat';
+import { normalizeAccountEmail } from '../game/adminModeration';
 import { isTrustProxyEnabled } from './securityHeaders';
-import { WS_GUID, encodeWsCloseFrame, encodeWsTextFrame } from './wsFrames';
+import { WS_GUID, encodeWsCloseFrame, encodeWsPingFrame, encodeWsTextFrame } from './wsFrames';
 import type { ConnectedSiegePeer, ServerContext } from './types';
+
+const MAX_UNAUTH_WS_PEERS_PER_IP = 4;
+const WS_HEARTBEAT_INTERVAL_TICKS = 600; // 30s at 20Hz
+const WS_SESSION_RECHECK_INTERVAL_TICKS = 100; // 5s at 20Hz
+const WS_IDLE_TIMEOUT_MS = 65_000;
+
+function checkActiveWsPeerSession(
+  peer: ConnectedSiegePeer,
+  ctx: ServerContext,
+  nowMs: number = Date.now()
+): { valid: true } | { valid: false; code: number; reason: string } {
+  const session = peer.session;
+  if (!session) return { valid: true };
+
+  const expiresAtMs = Date.parse(session.expiresAtIso);
+  if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
+    return { valid: false, code: 4401, reason: 'Session expired' };
+  }
+  if (ctx.coordinationStore.isSessionRevoked(session.sessionId)) {
+    return { valid: false, code: 4401, reason: 'Session revoked' };
+  }
+  if (!session.isRootOwner && session.email !== 'guest@voxelrealms.example') {
+    const normalized = normalizeAccountEmail(session.email);
+    const record = ctx.store.moderatedPlayers.find(
+      (r) => normalizeAccountEmail(r.email) === normalized
+    );
+    if (record && (record.status === 'temp_banned' || record.status === 'perm_banned')) {
+      return { valid: false, code: 4403, reason: 'Account suspended' };
+    }
+  }
+  return { valid: true };
+}
+
+function disconnectWsPeer(
+  ctx: ServerContext,
+  peer: ConnectedSiegePeer,
+  code: number,
+  reason: string
+): void {
+  const sector = peer.subscribedSector;
+  ctx.peers.delete(peer.id);
+  try {
+    if (!peer.socket.destroyed) {
+      peer.socket.end(encodeWsCloseFrame(code, reason));
+    }
+  } catch {
+    peer.socket.destroy();
+  }
+  ctx.broadcastSectorPresence(sector);
+}
 
 export function startSiegeTickLoop(ctx: ServerContext): ReturnType<typeof setInterval> {
   let tickCounter = 0;
@@ -62,6 +113,33 @@ export function startSiegeTickLoop(ctx: ServerContext): ReturnType<typeof setInt
             stateHash: nextState.stateHash,
             payload: { sectorState: nextState },
           });
+        }
+      }
+    }
+
+    if (tickCounter % WS_SESSION_RECHECK_INTERVAL_TICKS === 0 && ctx.peers.size > 0) {
+      const nowMs = Date.now();
+      for (const peer of Array.from(ctx.peers.values())) {
+        const sessionStatus = checkActiveWsPeerSession(peer, ctx, nowMs);
+        if (!sessionStatus.valid) {
+          disconnectWsPeer(ctx, peer, sessionStatus.code, sessionStatus.reason);
+        }
+      }
+    }
+
+    if (tickCounter % WS_HEARTBEAT_INTERVAL_TICKS === 0 && ctx.peers.size > 0) {
+      const nowMs = Date.now();
+      const pingFrame = encodeWsPingFrame('hb');
+      for (const peer of Array.from(ctx.peers.values())) {
+        if (peer.awaitingPong && nowMs - peer.lastActivityAtMs >= WS_IDLE_TIMEOUT_MS) {
+          disconnectWsPeer(ctx, peer, 1001, 'WebSocket idle heartbeat timeout');
+          continue;
+        }
+        try {
+          peer.awaitingPong = true;
+          peer.socket.write(pingFrame);
+        } catch {
+          disconnectWsPeer(ctx, peer, 1001, 'WebSocket ping write failed');
         }
       }
     }
@@ -137,6 +215,35 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
       return;
     }
 
+    const wsToken = extractSessionTokenFromHeaders({
+      cookieHeader: req.headers.cookie,
+      authorizationHeader: req.headers.authorization,
+    });
+    const resolvedWsSession = resolveAuthenticatedSession({
+      token: wsToken,
+      secret: ctx.securityConfig.sessionSecret,
+      roster: ctx.store.moderatedPlayers,
+      allowGodMode: ctx.securityConfig.allowProductionGodMode,
+    });
+    const activeWsSession =
+      resolvedWsSession.authenticated &&
+      !ctx.coordinationStore.isSessionRevoked(resolvedWsSession.session.sessionId)
+        ? resolvedWsSession.session
+        : null;
+
+    if (!activeWsSession) {
+      let unauthIpCount = 0;
+      for (const p of ctx.peers.values()) {
+        if (p.ip === peerIp && !p.session) unauthIpCount += 1;
+      }
+      if (unauthIpCount >= MAX_UNAUTH_WS_PEERS_PER_IP) {
+        ctx.opsCounters.wsConnectionsRejected += 1;
+        socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+
     const wsKey = req.headers['sec-websocket-key'];
     if (!wsKey || typeof wsKey !== 'string') {
       socket.destroy();
@@ -166,29 +273,14 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
       ? sectorParam
       : ctx.store.activeSector;
 
-    const wsToken = extractSessionTokenFromHeaders({
-      cookieHeader: req.headers.cookie,
-      authorizationHeader: req.headers.authorization,
-    });
-    const resolvedWsSession = resolveAuthenticatedSession({
-      token: wsToken,
-      secret: ctx.securityConfig.sessionSecret,
-      roster: ctx.store.moderatedPlayers,
-      allowGodMode: ctx.securityConfig.allowProductionGodMode,
-    });
-    const activeWsSession =
-      resolvedWsSession.authenticated &&
-      !ctx.coordinationStore.isSessionRevoked(resolvedWsSession.session.sessionId)
-        ? resolvedWsSession.session
-        : null;
-
+    const nowMs = Date.now();
     const peerId = `peer-${crypto.randomUUID().slice(0, 8)}`;
     const peer: ConnectedSiegePeer = {
       id: peerId,
       ip: peerIp,
       socket,
       subscribedSector: validSector,
-      connectedAtIso: new Date().toISOString(),
+      connectedAtIso: new Date(nowMs).toISOString(),
       session: activeWsSession,
       rxBuffer: Buffer.alloc(0),
       msgLimiter: new SlidingWindowRateLimiter({
@@ -198,9 +290,22 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
       }),
       rateViolations: 0,
       lastClientSeq: -1,
+      lastActivityAtMs: nowMs,
+      awaitingPong: false,
     };
     ctx.peers.set(peerId, peer);
     ctx.opsCounters.wsConnectionsAccepted += 1;
+
+    if (activeWsSession && ctx.coordinationStore.backendKind === 'redis_rest') {
+      void ctx.coordinationStore
+        .isSessionRevokedAsync(activeWsSession.sessionId)
+        .then((revoked) => {
+          if (revoked && ctx.peers.has(peerId)) {
+            disconnectWsPeer(ctx, peer, 4401, 'Session revoked');
+          }
+        })
+        .catch(() => {});
+    }
 
     const initialState = ctx.store.sectors[validSector];
     const snapshotEnvelope: SiegeNetEnvelope<{ sectorState: AuthoritativeSiegeSectorState }> = {
@@ -215,6 +320,8 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
     ctx.broadcastSectorPresence(validSector);
 
     socket.on('data', (chunk: Buffer) => {
+      peer.lastActivityAtMs = Date.now();
+      peer.awaitingPong = false;
       if (peer.rxBuffer.length + chunk.length > OPERATIONAL_LIMITS.MAX_WS_RX_BUFFER_BYTES) {
         peer.rxBuffer = Buffer.alloc(0);
         ctx.opsCounters.wsFramesRejected += 1;
@@ -332,6 +439,21 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
           let sectorState = ctx.store.sectors[targetSector];
 
           if (isMutatingCommand && peer.session) {
+            const liveSessionCheck = checkActiveWsPeerSession(peer, ctx);
+            if (!liveSessionCheck.valid) {
+              socket.write(
+                encodeWsTextFrame(
+                  JSON.stringify({
+                    opcode: 'S2C_AUTH_ERROR',
+                    code: liveSessionCheck.code === 4403 ? 403 : 401,
+                    error: `WebSocket session invalidated: ${liveSessionCheck.reason}.`,
+                  })
+                )
+              );
+              disconnectWsPeer(ctx, peer, liveSessionCheck.code, liveSessionCheck.reason);
+              return;
+            }
+
             const quarantine = ctx.antiCheatGuard.isQuarantined(
               peer.session.commanderId,
               Date.now(),

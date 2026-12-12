@@ -124,7 +124,14 @@ service cloud.firestore {
     function isValidCodexIdList(ids) {
       return ids is list &&
         ids.size() <= 64 &&
-        (ids.size() == 0 || (ids[0] is string && ids[0].size() >= 1 && ids[0].size() <= 64));
+        (ids.size() == 0 || (
+          ids[0] is string &&
+          ids[0].size() >= 1 &&
+          ids[0].size() <= 64 &&
+          ids[ids.size() - 1] is string &&
+          ids[ids.size() - 1].size() >= 1 &&
+          ids[ids.size() - 1].size() <= 64
+        ));
     }
 
     function isValidCommanderRealmSave(data, userId, saveId) {
@@ -439,24 +446,10 @@ service cloud.firestore {
         request.query.limit != null &&
         request.query.limit >= 1 &&
         request.query.limit <= 100;
-      allow create: if isValidLeaderboardEntry(incoming(), commanderId) && (
-        isOwner(commanderId) || isAdmin()
-      );
-      allow update: if isValidLeaderboardEntry(incoming(), commanderId) && (
-        isAdmin() || (
-          isOwner(commanderId) &&
-          incoming().commanderId == existing().commanderId &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'commanderName',
-            'clanTag',
-            'castleLevel',
-            'powerWire',
-            'monstersSlain',
-            'rankTier',
-            'updatedAt'
-          ])
-        )
-      );
+      allow create: if isAdmin() && isValidLeaderboardEntry(incoming(), commanderId);
+      allow update: if isAdmin() &&
+        isValidLeaderboardEntry(incoming(), commanderId) &&
+        incoming().commanderId == existing().commanderId;
       allow delete: if isAdmin() && isValidId(commanderId);
     }
   }

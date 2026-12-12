@@ -15,6 +15,7 @@ const TEST_PORT = 3199;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const TEST_SESSION_SECRET = 'verify-readiness-production-hmac-secret-2026-0123456789';
 const TEST_ADMIN_PASSKEY = 'verify-readiness-operator-passkey-2026';
+const TEST_METRICS_TOKEN = 'verify-readiness-metrics-scrape-token-2026';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -187,6 +188,7 @@ async function startLiveServer(
       VOXEL_ECONOMY_BACKEND: 'disk',
       VOXEL_SESSION_SECRET: TEST_SESSION_SECRET,
       VOXEL_ADMIN_PASSKEY: TEST_ADMIN_PASSKEY,
+      VOXEL_METRICS_TOKEN: TEST_METRICS_TOKEN,
       VOXEL_API_WRITE_LIMIT_PER_MIN: '50',
       ...extraEnv,
     },
@@ -258,8 +260,12 @@ async function runVerification() {
     assert.equal(readyBody.ok, true);
     assert.equal(readyBody.status, 'ready');
 
-    // Verify Prometheus /metrics scrape endpoint
-    const metricsRes = await fetch(`${BASE_URL}/metrics`);
+    // Verify Prometheus /metrics scrape endpoint fails closed without token in production and succeeds with VOXEL_METRICS_TOKEN
+    const unauthMetricsRes = await fetch(`${BASE_URL}/metrics`);
+    assert.equal(unauthMetricsRes.status, 401);
+    const metricsRes = await fetch(`${BASE_URL}/metrics`, {
+      headers: { Authorization: `Bearer ${TEST_METRICS_TOKEN}` },
+    });
     assert.equal(metricsRes.status, 200);
     assert.ok(metricsRes.headers.get('content-type')?.includes('text/plain'));
     const metricsText = await metricsRes.text();
@@ -750,6 +756,12 @@ async function runVerification() {
       body: JSON.stringify({ commanderId: 'pii-erasure-tester', displayName: 'ErasureTester' }),
     });
     assert.equal(piiSessRes.status, 200);
+    const piiSessBody = (await piiSessRes.json()) as {
+      ok: boolean;
+      session: { commanderId: string };
+    };
+    assert.ok(piiSessBody.session.commanderId.startsWith('guest-'));
+    assert.notEqual(piiSessBody.session.commanderId, 'guest-pii-erasure-tester');
     const piiCookie = piiSessRes.headers.get('set-cookie')?.split(';')[0] || '';
     const exportRes = await fetch(`${BASE_URL}/api/online/account/export`, {
       headers: { Cookie: piiCookie },
@@ -760,7 +772,7 @@ async function runVerification() {
       account: { commanderId: string };
     };
     assert.equal(exportBody.ok, true);
-    assert.equal(exportBody.account.commanderId, 'guest-pii-erasure-tester');
+    assert.equal(exportBody.account.commanderId, piiSessBody.session.commanderId);
 
     const deleteRes = await fetch(`${BASE_URL}/api/online/account`, {
       method: 'DELETE',
@@ -958,7 +970,13 @@ async function runVerification() {
                   ? '/metrics'
                   : '/api/online/status';
           const t0 = process.hrtime.bigint();
-          const res = await fetch(`${BASE_URL}${endpoint}`);
+          const needsMetricsAuth = endpoint === '/metrics' || endpoint === '/api/ops/readiness';
+          const res = await fetch(
+            `${BASE_URL}${endpoint}`,
+            needsMetricsAuth
+              ? { headers: { Authorization: `Bearer ${TEST_METRICS_TOKEN}` } }
+              : undefined
+          );
           const dt = Number(process.hrtime.bigint() - t0) / 1_000_000;
           latenciesMs.push(dt);
           if (!res.ok) httpErrors += 1;
@@ -1013,7 +1031,11 @@ async function runVerification() {
     assert.ok(opsData.exploitDefenseCounters.antiCheatRejections >= 3);
     assert.ok(opsData.exploitDefenseCounters.antiCheatStrikeLockouts >= 1);
 
-    const metricsAfterLoad = await (await fetch(`${BASE_URL}/metrics`)).text();
+    const metricsAfterLoad = await (
+      await fetch(`${BASE_URL}/metrics`, {
+        headers: { Authorization: `Bearer ${TEST_METRICS_TOKEN}` },
+      })
+    ).text();
     assert.ok(metricsAfterLoad.includes('voxel_security_csrf_blocks_total '));
     assert.ok(metricsAfterLoad.includes('voxel_anticheat_rejections_total '));
 

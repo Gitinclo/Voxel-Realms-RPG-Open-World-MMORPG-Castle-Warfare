@@ -4,7 +4,7 @@ metadata:
   name: voxel-realms-server
   namespace: voxel-realms
 spec:
-  replicas: 2
+  replicas: 1
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -12,5 +12,5 @@ metadata:
   name: voxel-realms-hpa
   namespace: voxel-realms
 spec:
-  minReplicas: 2
-  maxReplicas: 6
+  minReplicas: 1
+  maxReplicas: 1

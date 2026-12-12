@@ -100,6 +100,8 @@ export interface ConnectedSiegePeer {
   msgLimiter: SlidingWindowRateLimiter;
   rateViolations: number;
   lastClientSeq: number;
+  lastActivityAtMs: number;
+  awaitingPong: boolean;
 }
 
 export interface OpsCounters {
@@ -124,6 +126,7 @@ export interface ServerContext {
   trustProxy: boolean | number | string | string[];
   securityConfig: ServerRuntimeSecurityConfig;
   vipWebhookSecret: string | null;
+  metricsToken: string | null;
   encryptionKeyRing: EnvelopeKeyRing | null;
   store: PersistedMultiRegionStore;
   persistence: AtomicRealmPersistence<PersistedMultiRegionStore>;
@@ -136,6 +139,7 @@ export interface ServerContext {
   economyService: AuthoritativeEconomyService;
   opsCounters: OpsCounters;
   isShuttingDown: () => boolean;
+  checkPostgresHealth: () => Promise<{ configured: boolean; healthy: boolean }>;
   persistStoreToDisk: (targetStore: PersistedMultiRegionStore) => void;
   appendAuditEntry: (entry: SecurityAuditEntry) => void;
   resolveRequestSession: (req: Request) => ServerSessionInfo | null;

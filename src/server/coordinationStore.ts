@@ -107,6 +107,7 @@ export class RedisRestCoordinationStore implements ServerCoordinationStore {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify([['SET', `voxel:revoked:${sessionId}`, '1', 'EX', String(ttlSec)]]),
+        signal: AbortSignal.timeout(1_500),
       });
     } catch (err) {
       console.warn('[CoordinationStore] Non-fatal Redis REST revocation write warning:', err);
@@ -124,6 +125,7 @@ export class RedisRestCoordinationStore implements ServerCoordinationStore {
         `${this.restUrl}/get/${encodeURIComponent(`voxel:revoked:${sessionId}`)}`,
         {
           headers: { Authorization: `Bearer ${this.restToken}` },
+          signal: AbortSignal.timeout(1_500),
         }
       );
       if (!response.ok) return false;

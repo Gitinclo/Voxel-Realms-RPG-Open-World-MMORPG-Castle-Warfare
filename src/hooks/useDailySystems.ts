@@ -56,6 +56,8 @@ export interface UseDailySystemsParams {
   resources: GameResources;
   monsters: MonsterTarget[];
   immuneToAllThings: boolean;
+  hasServerSession?: boolean;
+  authorizedFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   setResources: Dispatch<SetStateAction<GameResources>>;
   setCultivation: Dispatch<SetStateAction<PlayerCultivationState>>;
   setSelectedMonster: Dispatch<SetStateAction<MonsterTarget>>;
@@ -71,6 +73,8 @@ export function useDailySystems({
   resources,
   monsters,
   immuneToAllThings,
+  hasServerSession = false,
+  authorizedFetch,
   setResources,
   setCultivation,
   setSelectedMonster,
@@ -186,6 +190,29 @@ export function useDailySystems({
       }
     }
   }, [vipState]);
+
+  // Hydrate authoritative VIP entitlement from the server whenever a verified server session is active
+  useEffect(() => {
+    if (!hasServerSession || !authorizedFetch) return;
+    let cancelled = false;
+    void authorizedFetch('/api/online/vip/status')
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          vipState?: PersistedVipSubscriptionState;
+        };
+        if (data.ok && data.vipState && !cancelled) {
+          setVipState((prev) => ({ ...prev, ...data.vipState }));
+        }
+      })
+      .catch(() => {
+        // Keep cached client VIP state if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasServerSession, authorizedFetch]);
 
   useEffect(() => {
     if (dailyLoginEvaluation.shouldAutoTriggerOnLoad) {
@@ -425,6 +452,42 @@ export function useDailySystems({
       return;
     }
 
+    if (hasServerSession && authorizedFetch) {
+      const idempotencyKey = `vip_act_${tierId}_${billingCycle}_${vipEffectiveDateKey}_${Date.now()}`;
+      void authorizedFetch('/api/online/vip/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tierId, billingCycle, idempotencyKey }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            error?: string;
+            vipState?: PersistedVipSubscriptionState;
+            instantBonusDiamondsWire?: string;
+            pointsAdded?: number;
+          } | null;
+          if (!res.ok || !data?.ok || !data.vipState) {
+            setToastMessage(data?.error || '⚠️ Server rejected VIP activation.');
+            return;
+          }
+          const bonusDiamonds = BigInt(data.instantBonusDiamondsWire || '0');
+          setVipState(data.vipState);
+          setResources((prev) => ({
+            ...prev,
+            diamond: prev.diamond - (!immuneToAllThings ? diamondCost : 0n) + bonusDiamonds,
+          }));
+          confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
+          setToastMessage(
+            `👑 Unlocked ${targetConfig.name} (${billingCycle === 'annual' ? 'Annual' : 'Monthly'}) via authoritative server ledger! +${formatBigInt(bonusDiamonds)} 💎 rebate & +${data.pointsAdded ?? 0} VIP Loyalty Pts!`
+          );
+        })
+        .catch(() => {
+          setToastMessage('⚠️ Network error reaching VIP server. Please retry.');
+        });
+      return;
+    }
+
     const activation = activateVipSubscription(vipState, tierId, billingCycle, vipEffectiveDateKey);
     setVipState(activation.nextState);
 
@@ -441,6 +504,52 @@ export function useDailySystems({
   };
 
   const handleClaimVipStipend = () => {
+    if (hasServerSession && authorizedFetch) {
+      void authorizedFetch('/api/online/vip/stipend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            error?: string;
+            vipState?: PersistedVipSubscriptionState;
+            stipendDiamondsWire?: string;
+            pointsEarned?: number;
+          } | null;
+          if (!res.ok || !data?.ok || !data.vipState) {
+            setToastMessage(data?.error || '⚠️ Daily VIP stipend already claimed.');
+            return;
+          }
+          const localPreview = claimVipDailyStipend(vipState, vipEffectiveDateKey);
+          setVipState(data.vipState);
+          const stipend = localPreview.stipend;
+          setResources((prev) => ({
+            wood: prev.wood + stipend.resources.wood,
+            steel: prev.steel + stipend.resources.steel,
+            copper: prev.copper + stipend.resources.copper,
+            grain: prev.grain + stipend.resources.grain,
+            oil: prev.oil + stipend.resources.oil,
+            diamond: prev.diamond + BigInt(data.stipendDiamondsWire || stipend.diamonds.toString()),
+          }));
+          setCultivation((prev) => ({
+            ...prev,
+            spiritStones: (prev.spiritStones ?? 0n) + stipend.spiritStones,
+            veteranScrolls: (prev.veteranScrolls ?? 0) + stipend.veteranScrolls,
+            secludedYears: prev.secludedYears + stipend.secludedYears,
+            scriptureFragments: prev.scriptureFragments + stipend.scriptureFragments,
+          }));
+          confetti({ particleCount: 70, spread: 75, origin: { y: 0.6 } });
+          setToastMessage(
+            `👑 Claimed ${vipEvaluation.tierConfig.name} Daily Stipend (+${data.pointsEarned ?? 0} VIP pts) via server ledger!`
+          );
+        })
+        .catch(() => {
+          setToastMessage('⚠️ Network error claiming VIP stipend. Please retry.');
+        });
+      return;
+    }
+
     const result = claimVipDailyStipend(vipState, vipEffectiveDateKey);
     if (!result.claimed) return;
 
@@ -505,6 +614,17 @@ export function useDailySystems({
   };
 
   const handleCancelVipSubscription = () => {
+    if (hasServerSession && authorizedFetch) {
+      void authorizedFetch('/api/online/vip/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tierId: 'free',
+          billingCycle: vipState.billingCycle,
+          idempotencyKey: `vip_cancel_${vipEffectiveDateKey}_${Date.now()}`,
+        }),
+      }).catch(() => {});
+    }
     setVipState((prev) => ({
       ...prev,
       activeTier: 'free',

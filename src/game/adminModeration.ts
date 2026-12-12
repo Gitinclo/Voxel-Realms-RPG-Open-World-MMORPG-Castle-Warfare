@@ -117,6 +117,7 @@ export interface ContactChannelInfo {
 
 export interface SupportTicket {
   id: string;
+  commanderId?: string;
   category: ContactCategory;
   senderName: string;
   senderEmail: string;
@@ -593,6 +594,7 @@ export function applyModerationAction(params: {
 
 export function createContactTicket(params: {
   tickets: SupportTicket[];
+  commanderId?: string;
   category: ContactCategory;
   senderName: string;
   senderEmail: string;
@@ -608,6 +610,7 @@ export function createContactTicket(params: {
 } {
   const {
     tickets,
+    commanderId,
     category,
     senderName,
     senderEmail,
@@ -632,6 +635,7 @@ export function createContactTicket(params: {
 
   const newTicket: SupportTicket = {
     id: `tkt_${now}_${Math.floor(now % 1000)}`,
+    ...(commanderId ? { commanderId } : {}),
     category,
     senderName: senderName.trim() || 'Realm Lord',
     senderEmail: trimmedEmail,

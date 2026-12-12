@@ -43,7 +43,7 @@ export const requireAuth = async (
 ): Promise<void> => {
   const verified = await verifyFirebaseBearerToken(req.headers.authorization);
   if (!verified.ok) {
-    res.status(401).json({ error: verified.error });
+    res.status(401).json({ ok: false, error: verified.error });
     return;
   }
   req.user = verified.decoded;

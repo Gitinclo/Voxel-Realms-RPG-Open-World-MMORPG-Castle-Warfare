@@ -111,6 +111,7 @@ export function registerAdminRoutes(app: Express, ctx: ServerContext): void {
 
     const result = createContactTicket({
       tickets: ctx.store.supportTickets,
+      commanderId: session.commanderId,
       category: body.category || 'administration',
       senderName: session.displayName,
       senderEmail: session.email,
@@ -139,7 +140,7 @@ export function registerAdminRoutes(app: Express, ctx: ServerContext): void {
     res.json({
       ok: true,
       ticket: result.ticket,
-      tickets: ctx.store.supportTickets,
+      ...(session.permissions.canHandleSupportTickets ? { tickets: ctx.store.supportTickets } : {}),
     });
   });
 

@@ -107,17 +107,59 @@ export function registerAuthRoutes(app: Express, ctx: ServerContext): void {
     });
   });
 
+  const issuedGuestIds = new Set<string>();
+
+  const guestIdAlreadyExists = (candidateId: string): boolean =>
+    issuedGuestIds.has(candidateId) ||
+    Boolean(ctx.store.commanders[candidateId]) ||
+    Boolean(ctx.store.economyAccounts?.[candidateId]) ||
+    Boolean(ctx.store.vipSubscriptions?.[candidateId]) ||
+    Boolean(ctx.store.heroesByCommander?.[candidateId]) ||
+    Boolean(ctx.store.leaderboardEntries?.[candidateId]) ||
+    Boolean(ctx.store.chargeSafeLocks?.[candidateId]);
+
   app.post('/api/auth/player-session', (req, res) => {
     const body = (req.body || {}) as {
       commanderId?: string;
       displayName?: string;
     };
 
+    const existingSession = ctx.resolveRequestSession(req);
+    let targetCommanderId: string;
+
+    if (existingSession && existingSession.commanderId.startsWith('guest-')) {
+      targetCommanderId = existingSession.commanderId;
+    } else {
+      if (typeof body.commanderId === 'string' && body.commanderId.trim().length > 0) {
+        const cleaned = body.commanderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+        const normalizedCandidate = cleaned.startsWith('guest-') ? cleaned : `guest-${cleaned}`;
+        if (cleaned && guestIdAlreadyExists(normalizedCandidate)) {
+          ctx.appendAuditEntry(
+            createAuditEntry({
+              eventType: 'AUTHZ_DENIED',
+              actorEmail: 'anonymous',
+              actorRole: 'anonymous',
+              outcome: 'denied',
+              detail: `Blocked unauthenticated guest takeover attempt for ${normalizedCandidate}`,
+            })
+          );
+          res.status(403).json({
+            ok: false,
+            error: 'Cannot claim an existing guest commanderId without its signed session cookie.',
+          });
+          return;
+        }
+      }
+      // Always generate a fresh cryptographically random guest commanderId for unauthenticated callers.
+      targetCommanderId = `guest-${crypto.randomUUID().slice(0, 12)}`;
+    }
+
     const issued = issueSessionTokenForPlayer({
-      commanderId: body.commanderId || `guest-${crypto.randomUUID().slice(0, 8)}`,
+      commanderId: targetCommanderId,
       displayName: body.displayName || 'Guest Vanguard',
       secret: ctx.securityConfig.sessionSecret,
     });
+    issuedGuestIds.add(issued.session.commanderId);
 
     res.setHeader('Set-Cookie', buildSessionSetCookieHeader(issued.token, isHttpsRequest(req)));
 

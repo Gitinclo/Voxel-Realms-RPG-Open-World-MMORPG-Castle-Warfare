@@ -33,6 +33,7 @@ test('Kustomize base and staging/production overlays enforce Workload Identity, 
   assert.equal(readText('k8s/pod-monitor.yaml'), basePodMonitor);
 
   // Kustomize base wiring
+  assert.match(baseKustomization, /pvc\.yaml/);
   assert.match(baseKustomization, /external-secret\.yaml/);
   assert.match(baseKustomization, /networkpolicy\.yaml/);
   assert.match(baseKustomization, /service-monitor\.yaml/);
@@ -54,8 +55,16 @@ test('Kustomize base and staging/production overlays enforce Workload Identity, 
   assert.match(baseExternalSecret, /REDIS_REST_URL/);
   assert.match(baseExternalSecret, /VOXEL_ENCRYPTION_KEY_RING/);
   assert.match(baseExternalSecret, /VOXEL_VIP_WEBHOOK_SECRET/);
+  assert.match(baseExternalSecret, /VOXEL_METRICS_TOKEN/);
 
-  // Deployment security, probes, parameterized Cloud SQL connection name, PDB & HPA
+  // Deployment security, probes, PVC persistence (no emptyDir for /app/data), parameterized Cloud SQL connection name, PDB & HPA
+  assert.match(baseDeployment, /type:\s*Recreate/);
+  assert.match(baseDeployment, /claimName:\s*voxel-realms-data-pvc/);
+  assert.equal(
+    /name:\s*realm-data\s*\n\s*emptyDir:/.test(baseDeployment),
+    false,
+    'realm-data (/app/data) must mount a durable PVC, never ephemeral emptyDir'
+  );
   assert.match(baseDeployment, /runAsNonRoot:\s*true/);
   assert.match(baseDeployment, /readOnlyRootFilesystem:\s*true/);
   assert.match(baseDeployment, /allowPrivilegeEscalation:\s*false/);
@@ -104,8 +113,15 @@ test('Kustomize base and staging/production overlays enforce Workload Identity, 
   assert.equal(/example\.com/.test(stagingConfig), false);
   assert.equal(/example\.com/.test(stagingIngress), false);
   assert.equal(/example\.com/.test(prodConfig), false);
-  assert.match(prodDeployment, /minReplicas:\s*3/);
-  assert.match(prodDeployment, /minAvailable:\s*2/);
+  assert.equal(
+    /dev-ivy-6v0ns/.test(prodConfig),
+    false,
+    'Production config patch must not hardcode sandbox project dev-ivy-6v0ns'
+  );
+  assert.match(prodDeployment, /replicas:\s*1/);
+  assert.match(prodDeployment, /minReplicas:\s*1/);
+  assert.match(prodDeployment, /maxReplicas:\s*1/);
+  assert.match(prodDeployment, /minAvailable:\s*0/);
   assert.match(prodRedisDelete, /\$patch:\s*delete/);
 });
 
@@ -195,6 +211,8 @@ test('CI/CD rollout, 4h soak, release-gate, and signed-release workflows enforce
   assert.match(pagesWebgl, /VITE_BASE_PATH:/);
 
   assert.match(cdYml, /kustomize build k8s\/overlays\/staging/);
+  assert.match(cdYml, /sha256sum -c/);
+  assert.equal(/curl\b[^\n]*\|\s*bash\b/.test(cdYml), false, 'cd.yml must not pipe curl to bash');
 
   // Every `docker build --target <stage>` across .github/workflows/*.yml must exist in Dockerfile
   const dockerfile = readText('Dockerfile');
