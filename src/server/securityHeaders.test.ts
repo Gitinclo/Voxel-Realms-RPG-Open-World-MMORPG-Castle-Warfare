@@ -5,6 +5,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import {
   buildContentSecurityPolicy,
@@ -52,4 +54,22 @@ test('resolveTrustProxySetting defaults to loopback and parses explicit CIDR/hop
   assert.doesNotThrow(() => {
     app.set('trust proxy', garbageSetting);
   });
+});
+
+test('nginx.conf production CSP removes unsafe-inline and unsafe-eval from script-src', () => {
+  const nginxConf = fs.readFileSync(path.join(process.cwd(), 'nginx.conf'), 'utf8');
+  const scriptSrcMatches = Array.from(nginxConf.matchAll(/script-src\s+([^;"]+)/g), (m) => m[1]);
+  assert.ok(scriptSrcMatches.length >= 3, 'Expected script-src directives in nginx.conf');
+  for (const directive of scriptSrcMatches) {
+    assert.equal(
+      directive.includes("'unsafe-eval'"),
+      false,
+      'nginx.conf must not allow unsafe-eval'
+    );
+    assert.equal(
+      directive.includes("'unsafe-inline'"),
+      false,
+      'nginx.conf must not allow unsafe-inline in script-src'
+    );
+  }
 });

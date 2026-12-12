@@ -435,7 +435,10 @@ service cloud.firestore {
 
     match /leaderboards/{commanderId} {
       allow get: if isEmailVerified() && isValidId(commanderId);
-      allow list: if isEmailVerified() && request.query.limit <= 100;
+      allow list: if isEmailVerified() &&
+        request.query.limit != null &&
+        request.query.limit >= 1 &&
+        request.query.limit <= 100;
       allow create: if isValidLeaderboardEntry(incoming(), commanderId) && (
         isOwner(commanderId) || isAdmin()
       );

@@ -20,6 +20,11 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     const commander = ctx.store.commanders[session.commanderId] ?? null;
     const economy = ctx.store.economyAccounts?.[session.commanderId] ?? null;
     const vipSubscription = ctx.store.vipSubscriptions?.[session.commanderId] ?? null;
+    const heroes = ctx.store.heroesByCommander?.[session.commanderId] ?? [];
+    const heroPity = ctx.store.heroPityByCommander?.[session.commanderId] ?? null;
+    const resourceNodeStates =
+      ctx.store.resourceNodeStateByCommander?.[session.commanderId] ?? null;
+    const leaderboardEntry = ctx.store.leaderboardEntries?.[session.commanderId] ?? null;
     const tickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() === session.email.toLowerCase()
     );
@@ -35,6 +40,10 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       commanderSnapshot: commander,
       economyAccount: economy,
       vipSubscription,
+      heroes,
+      heroPity,
+      resourceNodeStates,
+      leaderboardEntry,
       supportTickets: tickets,
       backingStores: {
         memoryAndDiskStore: 'included',
@@ -76,6 +85,9 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     const dsrReceiptId = `dsr_${crypto.randomUUID().slice(0, 12)}`;
     const existedCommander = Boolean(ctx.store.commanders[session.commanderId]);
     const existedEconomy = Boolean(ctx.store.economyAccounts?.[session.commanderId]);
+    const existedVip = Boolean(ctx.store.vipSubscriptions?.[session.commanderId]);
+    const existedHeroes = Boolean(ctx.store.heroesByCommander?.[session.commanderId]?.length);
+    const existedLeaderboard = Boolean(ctx.store.leaderboardEntries?.[session.commanderId]);
     const previousTicketsCount = ctx.store.supportTickets.length;
 
     delete ctx.store.commanders[session.commanderId];
@@ -84,6 +96,18 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
     }
     if (ctx.store.vipSubscriptions) {
       delete ctx.store.vipSubscriptions[session.commanderId];
+    }
+    if (ctx.store.heroesByCommander) {
+      delete ctx.store.heroesByCommander[session.commanderId];
+    }
+    if (ctx.store.heroPityByCommander) {
+      delete ctx.store.heroPityByCommander[session.commanderId];
+    }
+    if (ctx.store.resourceNodeStateByCommander) {
+      delete ctx.store.resourceNodeStateByCommander[session.commanderId];
+    }
+    if (ctx.store.leaderboardEntries) {
+      delete ctx.store.leaderboardEntries[session.commanderId];
     }
     ctx.store.supportTickets = ctx.store.supportTickets.filter(
       (t) => t.senderEmail.toLowerCase() !== session.email.toLowerCase()
@@ -118,7 +142,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
         actorEmail: '[erased-subject]',
         actorRole: session.role,
         outcome: 'allowed',
-        detail: `DSR erasure receipt ${dsrReceiptId} executed for subject ${session.commanderId} (commander=${existedCommander}, economy=${existedEconomy}, tickets=${removedSupportTickets}, sql=${sqlStatus})`,
+        detail: `DSR erasure receipt ${dsrReceiptId} executed for subject ${session.commanderId} (commander=${existedCommander}, economy=${existedEconomy}, vip=${existedVip}, heroes=${existedHeroes}, leaderboard=${existedLeaderboard}, tickets=${removedSupportTickets}, sql=${sqlStatus})`,
       })
     );
     ctx.persistStoreToDisk(ctx.store);
@@ -133,6 +157,9 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       erasedRecords: {
         commanderProfile: existedCommander,
         economyLedger: existedEconomy,
+        vipSubscription: existedVip,
+        heroProgression: existedHeroes,
+        leaderboardEntry: existedLeaderboard,
         supportTicketsRemoved: removedSupportTickets,
         postgresUser: sqlDeleted,
       },

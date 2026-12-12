@@ -1,9 +1,9 @@
 # 🏰 Voxel Realms RPG: Open World MMORPG & Castle Warfare
 
-**Last Updated:** `20/11/2026`  
+**Last Updated:** `12/12/2026`  
 **Target Game Launch Date:** `30/03/2030` (`2030-03-30`)  
 **Canonical Maturity Status:** `Pre-Production Prototype` (`v1.5.0`)  
-**Verified Core Stack:** Node.js `v22.23.5` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.9` · Bun `1.4.4` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.3.8` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
+**Verified Core Stack:** Node.js `v22.23.5` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.9` · Bun `1.4.5` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.3.8` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
 
 [![Maturity: Pre-Production / Prototype](https://img.shields.io/badge/Maturity-Pre--Production_%2F_Prototype-f59e0b?style=flat-square)](./docs/README.md)
 [![Launch Date: 30/03/2030](https://img.shields.io/badge/Launch_Date-30%2F03%2F2030-0ea5e9?style=flat-square)](./ROADMAP.md)
@@ -12,14 +12,14 @@
 [![Build & Docker](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/build.yml/badge.svg)](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/build.yml)
 [![Security Audit](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/security_audit.yml/badge.svg)](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/security_audit.yml)
 [![CodeQL](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/codeql.yml/badge.svg)](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/actions/workflows/codeql.yml)
-[![Unit & Security Tests](<https://img.shields.io/badge/Automated_Tests-279_Passing_(52_Files)-38bdf8?style=flat-square&logo=node.js&logoColor=white>)](#running-unit-security--integration-tests)
+[![Unit & Security Tests](<https://img.shields.io/badge/Automated_Tests-299_Passing_(56_Files)-38bdf8?style=flat-square&logo=node.js&logoColor=white>)](#running-unit-security--integration-tests)
 [![GitHub Release](https://img.shields.io/github/v/release/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare?style=flat-square&color=f59e0b)](https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare/releases)
 [![Observability: Prometheus /metrics](https://img.shields.io/badge/Observability-Prometheus_%2Fmetrics-e6522c?style=flat-square&logo=prometheus&logoColor=white)](./src/server/routes/healthRoutes.ts)
 [![Docker Multi-Stage](https://img.shields.io/badge/Docker-Node_26_Alpine_%2B_Nginx_1.31-2496ed?style=flat-square&logo=docker&logoColor=white)](./DEPLOYMENT.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-8b5cf6?style=flat-square)](./LICENSE.md)
 [![Built With AI-Assisted Tooling](https://img.shields.io/badge/Built_with_%F0%9F%A4%96-AI--Assisted_Engineering_%26_Procedural_WebGL-ec4899?style=flat-square)](#steam--platform-content-disclosure)
 
-> **Maturity & Release Status Notice (Pre-Production / Prototype with Managed Cloud SQL):** Target public game launch date is **`30/03/2030`**. Version `1.5.0` (`package.json`, published as GitHub Release `v1.5.0`) runs on a modular Node.js server (`server.ts` + `src/server/*`) backed by a provisioned **Cloud SQL PostgreSQL** database (`ai-studio-416287a7`, `asia-southeast1`) with all 7 Drizzle ORM tables migrated & verified live, plus Cloud Firestore sync, Kustomize staging/production manifests (`k8s/`), 4-hour `k6`/`Artillery` soak suites (`loadtest/`), operational runbooks (`runbooks/`), and 15 CI/CD rollout/soak/CodeQL/release-gate/GitHub Pages WebGL workflows (`.github/workflows/`). See [`AGENTS.md`](./AGENTS.md), [`docs/README.md`](./docs/README.md), [`docs/openapi.yaml`](./docs/openapi.yaml) (`3.2.0` + [`docs/openapi.3.1.yaml`](./docs/openapi.3.1.yaml)), [`docs/asyncapi.yaml`](./docs/asyncapi.yaml) (`3.0.0`), [`schemas/`](./schemas/), [`docs/PRE_LAUNCH_CHECKLIST_2030.md`](./docs/PRE_LAUNCH_CHECKLIST_2030.md), and [`docs/release-evidence-template.md`](./docs/release-evidence-template.md) for the strict **Implemented vs. Simulated vs. Planned** status and 24-gate sign-off criteria (`279` automated tests across `52` files, `npm run verify:ops`, `npm run verify:e2e`, `npm run release:package`).
+> **Maturity & Release Status Notice (Pre-Production / Prototype with Managed Cloud SQL):** Target public game launch date is **`30/03/2030`**. Version `1.5.0` (`package.json`, published as GitHub Release `v1.5.0`) runs on a modular Node.js server (`server.ts` + `src/server/*`, 9 route modules / 43 HTTP operations) backed by a provisioned **Cloud SQL PostgreSQL** database (`ai-studio-416287a7`, `asia-southeast1`) with all 7 Drizzle ORM tables migrated & verified live, plus Cloud Firestore sync, native C++20 Android NDK engine headers (`cpp/`), Kustomize staging/production manifests (`k8s/`), 4-hour `k6`/`Artillery` soak suites (`loadtest/`), operational runbooks (`runbooks/`), and 15 CI/CD rollout/soak/CodeQL/release-gate/GitHub Pages WebGL workflows (`.github/workflows/`). See [`AUDIT_REPORT.md`](./AUDIT_REPORT.md), [`AGENTS.md`](./AGENTS.md), [`docs/README.md`](./docs/README.md), [`docs/openapi.yaml`](./docs/openapi.yaml) (`3.2.0` + [`docs/openapi.3.1.yaml`](./docs/openapi.3.1.yaml)), [`docs/asyncapi.yaml`](./docs/asyncapi.yaml) (`3.0.0`), [`schemas/`](./schemas/), [`docs/PRE_LAUNCH_CHECKLIST_2030.md`](./docs/PRE_LAUNCH_CHECKLIST_2030.md), and [`docs/release-evidence-template.md`](./docs/release-evidence-template.md) for the strict **Implemented vs. Simulated vs. Planned** status and 24-gate sign-off criteria (`299` automated tests across `56` files, `npm run verify:ops`, `npm run verify:e2e`, `npm run release:package`).
 
 ## 🎯 Near-Term Scope, Measurable Targets & Beta Exit Criteria
 
@@ -54,15 +54,15 @@ _If you are an AI coding agent or contributor working on this repository, adhere
 
 ## 🛠 Verified Tech Stack & Agent Coding Constraints
 
-Exact locked versions verified against [`package.json`](./package.json), [`package-lock.json`](./package-lock.json), and [`bun.lock`](./bun.lock) as of **`20/11/2026`**:
+Exact locked versions verified against [`package.json`](./package.json), [`package-lock.json`](./package-lock.json), and [`bun.lock`](./bun.lock) as of **`12/12/2026`**:
 
-- **Runtime & Package Managers:** Node.js `v22.23.5` (`engines.node >=22.0.0`; Docker `node:26-alpine`), npm `10.9.9` (`package-lock.json`), Bun `1.4.4` (`bun.lock`), plus native reference guardrails in C++20 via [`CMakeLists.txt`](./CMakeLists.txt) & [`vcpkg.json`](./vcpkg.json)
+- **Runtime & Package Managers:** Node.js `v22.23.5` (`engines.node >=22.0.0`; Docker `node:26-alpine`), npm `10.9.9` (`package-lock.json`), Bun `1.4.5` (`bun.lock`), plus native reference guardrails & engine headers in C++20 via [`CMakeLists.txt`](./CMakeLists.txt) & [`vcpkg.json`](./vcpkg.json)
 - **Frontend Framework & Language:** React `19.3.1` (`react-dom@19.3.1`, `@types/react@19.3.3`, `React.lazy` + `Suspense`), TypeScript `7.0.2` (strict), Vite `8.3.8` (`@vitejs/plugin-react@6.3.0`)
 - **3D WebGL2 & Data Visualization:** Three.js `0.187.0` (`@types/three@0.187.0`), `three-mesh-bvh@0.10.0`, `cannon-es@0.20.0`, `simplex-noise@4.0.3`, `@tweenjs/tween.js@25.0.0`, D3.js `7.9.2` (`@types/d3@7.4.3`)
 - **Styling & UI Icons/Motion:** Tailwind CSS `4.3.5` (`@tailwindcss/vite@4.3.5`), `autoprefixer@10.7.0`, `lucide-react@1.80.0`, `motion@14.14.0`, `canvas-confetti@1.9.4`
 - **Backend & Real-Time Networking:** Express `5.3.0` (`@types/express@5.0.6`), Node HTTP + RFC 6455 WebSocket (`/ws/siege` 20Hz tick loop), `dotenv@18.0.10`, `tsx@4.23.15`
 - **Database, Auth & AI SDK:** PostgreSQL (`pg@8.23.1`) + Drizzle ORM `0.45.4` (`drizzle-kit@0.31.11`), Firebase `13.4.0`, Firebase Admin `14.5.1`, `@google/genai@3.6.1`
-- **Testing & Quality Tooling:** `tsx --test` (`279` tests across `52` files), Playwright `1.65.1`, 4-hour `k6`/`Artillery` soak suites (`loadtest/`), ESLint `10.15.0` + `@firebase/eslint-plugin-security-rules@0.0.2`, Prettier `3.10.1`
+- **Testing & Quality Tooling:** `tsx --test` (`299` tests across `56` files), Playwright `1.65.1`, 4-hour `k6`/`Artillery` soak suites (`loadtest/`), ESLint `10.15.0` + `@firebase/eslint-plugin-security-rules@0.0.2`, Prettier `3.10.1`
 - **State Management & Styling Constraints:** React 19 hooks + `AuthContext` (`src/contexts/AuthContext.tsx`) + pure deterministic `src/game/` reducers; Tailwind CSS v4 (`@import "tailwindcss";` in `src/index.css`, no inline style sprawl); `BigInt` (`bigint`) required for all trillion-scale treasury/troop math; do not manually edit generated outputs (`dist/`, `package-lock.json` outside `npm run lockfile:regenerate`, `e2e/baselines/` outside visual baseline updates).
 
 ## 📂 Project Architecture Map
@@ -96,12 +96,12 @@ Exact locked versions verified against [`package.json`](./package.json), [`packa
 ├── package.json      # Authoritative dependency versions, engines (>=22.0.0) & 19 npm scripts
 ├── Justfile          # Task runner recipes mirroring package.json & C++20 CTest flows
 ├── .env.example      # Complete environment variable template (fail-closed secrets + runtime/DB config)
-└── README.md         # System & AI agent documentation hub (Last Updated: 20/11/2026)
+└── README.md         # System & AI agent documentation hub (Last Updated: 12/12/2026)
 ```
 
 ## ⚡ Zero-Friction Setup & Commands
 
-All commands below match [`package.json`](./package.json) and [`Justfile`](./Justfile) verbatim and are validated as of **`20/11/2026`**:
+All commands below match [`package.json`](./package.json) and [`Justfile`](./Justfile) verbatim and are validated as of **`12/12/2026`**:
 
 ```bash
 # 1. Install dependencies (Node.js >= 22.0.0)
@@ -113,7 +113,7 @@ cp .env.example .env
 # 3. Start full-stack Express 5 + 20Hz WebSocket + Vite development server on port 3000
 npm run dev
 
-# 4. Run full 6-stage validation gate (Lockfiles + Typecheck + Rules ESLint + Prettier + 279 Tests + Vite Build)
+# 4. Run full 6-stage validation gate (Lockfiles + Typecheck + Rules ESLint + Prettier + 299 Tests + Vite Build)
 npm run validate
 
 # 5. Run live production operational readiness & headless Chromium E2E suites

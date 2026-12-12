@@ -52,6 +52,8 @@ test('Kustomize base and staging/production overlays enforce Workload Identity, 
   assert.match(baseExternalSecret, /kind:\s*ExternalSecret/);
   assert.match(baseExternalSecret, /VOXEL_SESSION_SECRET/);
   assert.match(baseExternalSecret, /REDIS_REST_URL/);
+  assert.match(baseExternalSecret, /VOXEL_ENCRYPTION_KEY_RING/);
+  assert.match(baseExternalSecret, /VOXEL_VIP_WEBHOOK_SECRET/);
 
   // Deployment security, probes, parameterized Cloud SQL connection name, PDB & HPA
   assert.match(baseDeployment, /runAsNonRoot:\s*true/);

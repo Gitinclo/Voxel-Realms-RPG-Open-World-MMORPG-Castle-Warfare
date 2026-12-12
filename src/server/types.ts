@@ -120,6 +120,7 @@ export interface ServerContext {
   port: number;
   trustProxy: boolean | number | string | string[];
   securityConfig: ServerRuntimeSecurityConfig;
+  vipWebhookSecret: string | null;
   encryptionKeyRing: EnvelopeKeyRing | null;
   store: PersistedMultiRegionStore;
   persistence: AtomicRealmPersistence<PersistedMultiRegionStore>;

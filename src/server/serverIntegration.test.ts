@@ -682,18 +682,145 @@ test('progression APIs enforce authoritative hero summon, ascension, node harves
     assert.equal(syncJson.ok, true);
     assert.ok(syncJson.rank >= 1);
 
-    // 5. Query public global leaderboard
+    // 5. Query public global leaderboard (castleLevel clamped to authoritative economy level)
     const boardRes = await fetch(`${baseUrl}/api/online/leaderboard?sortBy=power`);
     assert.equal(boardRes.status, 200);
     const boardJson = (await boardRes.json()) as {
       ok: boolean;
-      players: Array<{ commanderId: string; rank: number }>;
+      players: Array<{ commanderId: string; rank: number; castleLevel: number }>;
       clans: Array<{ clanTag: string }>;
     };
     assert.equal(boardJson.ok, true);
-    assert.ok(boardJson.players.some((p) => p.commanderId === activeCommanderId));
+    const syncedPlayer = boardJson.players.find((p) => p.commanderId === activeCommanderId);
+    assert.ok(syncedPlayer, 'Expected synced commander on global leaderboard');
+    assert.equal(
+      syncedPlayer.castleLevel,
+      1,
+      'Non-staff leaderboard castleLevel must clamp to authoritative server economy level'
+    );
     assert.ok(boardJson.clans.length > 0);
+
+    // 6. Reject unknown heroId ascension with forged client rarity/currentStar
+    const forgedHeroRes = await fetch(`${baseUrl}/api/online/progression/hero-ascend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        heroId: 'forged_unknown_hero',
+        rarity: 'divine',
+        currentStar: 1,
+        idempotencyKey: 'int-forged-hero-01',
+      }),
+    });
+    assert.equal(forgedHeroRes.status, 404);
+
+    // 7. Reject path-traversal nodeId on gather-claim
+    const badNodeRes = await fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        nodeId: '../etc/passwd',
+        resourceType: 'steel',
+        nodeLevel: 5,
+        durationSec: 10,
+      }),
+    });
+    assert.equal(badNodeRes.status, 400);
+
+    // 8. GDPR/DSR export and full erasure cover hero roster, pity, nodes, and leaderboard entry
+    const exportRes = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as {
+      ok: boolean;
+      heroes: Array<{ id: string }>;
+      leaderboardEntry: { commanderId: string } | null;
+    };
+    assert.equal(exportJson.ok, true);
+    assert.ok(exportJson.heroes.length >= 1);
+    assert.equal(exportJson.leaderboardEntry?.commanderId, activeCommanderId);
+
+    const eraseRes = await fetch(`${baseUrl}/api/online/account`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(eraseRes.status, 200);
+    const eraseJson = (await eraseRes.json()) as {
+      ok: boolean;
+      erased: boolean;
+      erasedRecords: { heroProgression: boolean; leaderboardEntry: boolean };
+    };
+    assert.equal(eraseJson.ok, true);
+    assert.equal(eraseJson.erased, true);
+    assert.equal(eraseJson.erasedRecords.heroProgression, true);
+    assert.equal(eraseJson.erasedRecords.leaderboardEntry, true);
+
+    const afterEraseBoard = (await (
+      await fetch(`${baseUrl}/api/online/leaderboard?sortBy=power`)
+    ).json()) as {
+      players: Array<{ commanderId: string }>;
+    };
+    assert.equal(
+      afterEraseBoard.players.some((p) => p.commanderId === activeCommanderId),
+      false,
+      'Erased commander must be removed from public leaderboard'
+    );
   } finally {
     await cleanup();
+  }
+});
+
+test('production VIP webhook fails closed when VOXEL_VIP_WEBHOOK_SECRET is missing or reuses sessionSecret', async () => {
+  const prodDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-prod-wh-'));
+  const prodSessionSecret = 'prod-session-secret-0123456789abcdef0123456789';
+  const runtimeNoWh = createVoxelServerRuntime({
+    port: 0,
+    dataDir: prodDataDir,
+    enableTickLoop: false,
+    env: { NODE_ENV: 'production' },
+    securityConfig: {
+      isProduction: true,
+      sessionSecret: prodSessionSecret,
+      adminPasskey: 'prod-operator-passkey-strong',
+      allowProductionGodMode: false,
+      ephemeralSessionSecretGenerated: false,
+      ephemeralDevPasskeyGenerated: false,
+      failClosedMisconfigured: false,
+      misconfigurationReason: null,
+    },
+  });
+
+  await new Promise<void>((resolve) => {
+    runtimeNoWh.httpServer.listen(0, '127.0.0.1', () => resolve());
+  });
+  try {
+    const addr = runtimeNoWh.httpServer.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected TCP port');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const tsHeader = String(Math.floor(Date.now() / 1000));
+    const payload = JSON.stringify({
+      eventId: 'prod-wh-test-1',
+      commanderId: 'cmdr-prod-1',
+      eventType: 'SUBSCRIPTION_ACTIVATED',
+      targetTier: 'silver_vanguard',
+    });
+    const sigWithSessionSecret = crypto
+      .createHmac('sha256', prodSessionSecret)
+      .update(`${tsHeader}.${payload}`)
+      .digest('hex');
+
+    const res = await fetch(`${baseUrl}/api/online/vip/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-voxel-webhook-timestamp': tsHeader,
+        'x-voxel-webhook-signature': sigWithSessionSecret,
+      },
+      body: payload,
+    });
+    assert.equal(res.status, 503);
+  } finally {
+    await runtimeNoWh.shutdown();
+    fs.rmSync(prodDataDir, { recursive: true, force: true });
   }
 });

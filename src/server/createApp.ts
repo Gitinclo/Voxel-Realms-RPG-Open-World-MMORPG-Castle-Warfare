@@ -312,10 +312,13 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     });
   };
 
+  const vipWebhookSecret = env.VOXEL_VIP_WEBHOOK_SECRET?.trim() || null;
+
   const ctx: ServerContext = {
     port: options.port,
     trustProxy,
     securityConfig: options.securityConfig,
+    vipWebhookSecret,
     encryptionKeyRing,
     store,
     persistence,

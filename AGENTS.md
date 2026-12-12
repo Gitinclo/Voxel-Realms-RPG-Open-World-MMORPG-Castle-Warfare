@@ -287,7 +287,7 @@ Note: for real-time bidirectional traffic (WebSockets, game state sync), OpenAPI
   - `SessionCookie`: HMAC-SHA256 signed `HttpOnly` cookie (`voxel_session`) issued by `/api/auth/player-session`, `/api/auth/firebase-exchange`, and `/api/auth/admin-login`, with revocation via `InMemory` or `REDIS_REST_URL`
   - `FirebaseBearer`: Firebase Auth ID token (`Authorization: Bearer <jwt>`) verified server-side via `firebase-admin`
 - **Databases & Persistence:**
-  - Cloud SQL PostgreSQL + Drizzle ORM (`src/db/schema.ts`, 7 tables: `users`, `commander_profiles`, `realm_saves`, `support_tickets`, `economy_accounts`, `economy_ledger_entries`, `economy_idempotency_keys`) with `SELECT ... FOR UPDATE` ACID economy transactions
+  - Cloud SQL PostgreSQL + Drizzle ORM (`src/db/schema.ts`, 7 tables: `users`, `commander_profiles`, `realm_saves`, `support_tickets`, `economy_accounts`, `economy_ledger_entries`, `realm_snapshots`) with `SELECT ... FOR UPDATE` ACID economy transactions
   - Atomic SHA-256 disk persistence (`.bak` failover) when PostgreSQL is disabled/disk-isolated
 - **Real-Time Bidirectional & Multi-Layer MMORPG Protocol Stack:**
   | Layer                                   | Spec & File                                                                                                             | Status                                                                         | Scope in Voxel Realms RPG                                                                                                                                                          |

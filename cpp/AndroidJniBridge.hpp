@@ -33,9 +33,14 @@ struct NativeTelemetrySnapshot final {
     uint32_t targetFps{120U};
 };
 
+constexpr std::size_t kMinCohorts = 256U;
+constexpr std::size_t kMaxCohorts = 65536U;
+constexpr int32_t kMaxAoiRadius = 8;
+
 class AndroidEngineSession final {
   public:
-    explicit AndroidEngineSession(std::size_t maxCohorts = 16384U) : sim(maxCohorts) {
+    explicit AndroidEngineSession(std::size_t maxCohorts = 16384U)
+        : sim(std::clamp(maxCohorts, kMinCohorts, kMaxCohorts)) {
         policy = voxel::render::android_hdr10::evaluateAndroidThermalPolicy(
             voxel::render::android_hdr10::AndroidThermalStatus::None, true, false);
     }
@@ -64,7 +69,8 @@ class AndroidEngineSession final {
         std::lock_guard<std::mutex> lock(mu);
         const auto metrics = sim.stepFixedTick(voxel::engine::kFixedSimDtSec);
         lastTick = metrics.tickNumber;
-        sim.getAoiGrid().queryNeighborhood(observerX, observerZ, aoiRadius, lastAoiIndices);
+        const int32_t clampedRadius = std::clamp(aoiRadius, 0, kMaxAoiRadius);
+        sim.getAoiGrid().queryNeighborhood(observerX, observerZ, clampedRadius, lastAoiIndices);
         outFrame = voxel::net::encodeAoiDeltaFrame(
             sim.getCohorts(), lastAoiIndices, ++outSequence, ackTracker.getLatestRemoteSeq(),
             ackTracker.getAckBitfield(), forceKeyframe);
@@ -132,8 +138,10 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_voxelrealms_engine_VoxelNativeBridge_nativeInitEngine(JNIEnv*, jobject, jint maxCohorts) {
-    const std::size_t capped =
-        maxCohorts < 256 ? 256U : static_cast<std::size_t>(maxCohorts);
+    const std::size_t requested =
+        maxCohorts <= 0 ? voxel::android_jni::kMinCohorts : static_cast<std::size_t>(maxCohorts);
+    const std::size_t capped = std::clamp(
+        requested, voxel::android_jni::kMinCohorts, voxel::android_jni::kMaxCohorts);
     auto* session = new voxel::android_jni::AndroidEngineSession(capped);
     return reinterpret_cast<jlong>(session);
 }

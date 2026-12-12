@@ -215,6 +215,18 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
     ctx.broadcastSectorPresence(validSector);
 
     socket.on('data', (chunk: Buffer) => {
+      if (peer.rxBuffer.length + chunk.length > OPERATIONAL_LIMITS.MAX_WS_RX_BUFFER_BYTES) {
+        peer.rxBuffer = Buffer.alloc(0);
+        ctx.opsCounters.wsFramesRejected += 1;
+        ctx.peers.delete(peerId);
+        ctx.broadcastSectorPresence(peer.subscribedSector);
+        try {
+          socket.end(encodeWsCloseFrame(1009, 'WebSocket receive buffer exceeded'));
+        } catch {
+          socket.destroy();
+        }
+        return;
+      }
       const combined = peer.rxBuffer.length > 0 ? Buffer.concat([peer.rxBuffer, chunk]) : chunk;
       const decoded = decodeWsFramesHardened(combined);
       peer.rxBuffer = decoded.remainingBuffer;

@@ -387,8 +387,32 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
     const rawReq = req as RawBodyRequest;
     const rawBody = rawReq.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
 
-    const webhookSecret =
-      process.env.VOXEL_VIP_WEBHOOK_SECRET?.trim() || ctx.securityConfig.sessionSecret;
+    const configuredWebhookSecret =
+      ctx.vipWebhookSecret ?? process.env.VOXEL_VIP_WEBHOOK_SECRET?.trim() ?? '';
+    if (
+      ctx.securityConfig.isProduction &&
+      (!configuredWebhookSecret ||
+        configuredWebhookSecret.length < 16 ||
+        configuredWebhookSecret === ctx.securityConfig.sessionSecret)
+    ) {
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'AUTHZ_DENIED',
+          actorEmail: 'billing-webhook',
+          actorRole: 'anonymous',
+          outcome: 'denied',
+          detail:
+            'VIP webhook rejected (fail-closed): dedicated VOXEL_VIP_WEBHOOK_SECRET not configured independently of sessionSecret.',
+        })
+      );
+      res.status(503).json({
+        ok: false,
+        error: 'VIP billing webhook signing secret is not configured for production.',
+      });
+      return;
+    }
+
+    const webhookSecret = configuredWebhookSecret || ctx.securityConfig.sessionSecret;
 
     const sigCheck = verifyVipWebhookSignature({
       signatureHeader:

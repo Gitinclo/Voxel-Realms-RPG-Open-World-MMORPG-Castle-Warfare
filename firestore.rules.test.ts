@@ -342,5 +342,7 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   // 14. Leaderboard bounds & cross-owner overwrite protection enforced in firestore.rules
   assert.match(rulesText, /isValidLeaderboardEntry\(incoming\(\), commanderId\)/);
   assert.match(rulesText, /data\.castleLevel <= 100/);
+  assert.match(rulesText, /request\.query\.limit != null/);
+  assert.match(rulesText, /request\.query\.limit >= 1/);
   assert.match(rulesText, /request\.query\.limit <= 100/);
 });

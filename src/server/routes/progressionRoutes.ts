@@ -14,17 +14,19 @@ import {
   HERO_DIVINE_PITY_THRESHOLD,
   HERO_LEGENDARY_PITY_THRESHOLD,
   HERO_MAX_STAR_RANK,
-  HERO_RARITY_ORDER,
   LeaderboardSortMetric,
   computeAscendedHero,
   computeResourceNodeHarvest,
   executeDeterministicHeroSummonBatch,
   getHeroAscensionDiamondCost,
+  getLeaderboardRankTier,
   parseBigIntWireSafe,
   rankLeaderboardEntries,
   sanitizeLeaderboardSyncInput,
 } from '../../game/progressionSystem';
-import type { Hero, HeroRarity, ResourceType } from '../../types/game';
+import { INITIAL_HEROES } from '../../game/initialData';
+import { createAuditEntry } from '../../game/serverAuth';
+import type { Hero, ResourceType } from '../../types/game';
 import { extractNewLedgerEntries } from '../economyService';
 import type { PersistedHeroRecord, ServerContext } from '../types';
 
@@ -193,49 +195,39 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
 
     const body = (req.body || {}) as {
       heroId?: unknown;
-      rarity?: unknown;
-      currentStar?: unknown;
       idempotencyKey?: unknown;
     };
     const heroId = typeof body.heroId === 'string' ? body.heroId.trim() : '';
-    if (heroId.length < 3 || heroId.length > 96) {
-      res.status(400).json({ ok: false, error: 'heroId must be 3..96 characters.' });
+    if (heroId.length < 3 || heroId.length > 96 || !/^[a-zA-Z0-9_-]+$/.test(heroId)) {
+      res
+        .status(400)
+        .json({ ok: false, error: 'heroId must be 3..96 alphanumeric/dash characters.' });
       return;
     }
 
     if (!ctx.store.heroesByCommander) ctx.store.heroesByCommander = {};
     const roster = ctx.store.heroesByCommander[session.commanderId] ?? [];
-    const existingIdx = roster.findIndex((h) => h.id === heroId);
+    let existingIdx = roster.findIndex((h) => h.id === heroId);
 
-    let rarity: HeroRarity = 'rare';
-    let currentStar = 1;
-    if (existingIdx >= 0) {
-      rarity = roster[existingIdx].rarity;
-      currentStar = roster[existingIdx].star;
-    } else {
-      const requestedRarity =
-        typeof body.rarity === 'string' && HERO_RARITY_ORDER.includes(body.rarity as HeroRarity)
-          ? (body.rarity as HeroRarity)
-          : null;
-      const requestedStar =
-        typeof body.currentStar === 'number' && Number.isInteger(body.currentStar)
-          ? body.currentStar
-          : null;
-      if (
-        !requestedRarity ||
-        requestedStar === null ||
-        requestedStar < 1 ||
-        requestedStar > HERO_MAX_STAR_RANK
-      ) {
-        res.status(400).json({
+    // Seed authoritative starter hero into server roster if ascending a built-in starter hero
+    if (existingIdx < 0) {
+      const starterHero = INITIAL_HEROES.find((h) => h.id === heroId);
+      if (!starterHero) {
+        res.status(404).json({
           ok: false,
-          error: 'Valid rarity and currentStar (1..5) required for hero ascension.',
+          code: 'HERO_NOT_FOUND',
+          error: 'Hero not found in authoritative commander roster.',
         });
         return;
       }
-      rarity = requestedRarity;
-      currentStar = requestedStar;
+      roster.push(toPersistedHero(starterHero));
+      ctx.store.heroesByCommander[session.commanderId] = roster;
+      existingIdx = roster.length - 1;
     }
+
+    const targetHero = roster[existingIdx];
+    const rarity = targetHero.rarity;
+    const currentStar = targetHero.star;
 
     if (currentStar >= HERO_MAX_STAR_RANK) {
       res
@@ -340,19 +332,21 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
     const weatherMult =
       typeof body.weatherYieldMultiplier === 'number' &&
       Number.isFinite(body.weatherYieldMultiplier)
-        ? Math.max(0.5, Math.min(2.0, body.weatherYieldMultiplier))
+        ? Math.max(0.5, Math.min(1.5, body.weatherYieldMultiplier))
         : 1.0;
 
     if (
       nodeId.length < 2 ||
       nodeId.length > 64 ||
+      !/^[a-zA-Z0-9_-]+$/.test(nodeId) ||
       !resourceType ||
       nodeLevel < 1 ||
       nodeLevel > 10
     ) {
       res.status(400).json({
         ok: false,
-        error: 'Valid nodeId, resourceType, and nodeLevel (1..10) are required.',
+        error:
+          'Valid nodeId (alphanumeric/dash), resourceType, and nodeLevel (1..10) are required.',
       });
       return;
     }
@@ -543,14 +537,50 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
 
     if (!ctx.store.leaderboardEntries) ctx.store.leaderboardEntries = {};
     const nowIso = new Date().toISOString();
+    const sanitizedFields: string[] = [];
+
+    let authoritativeCastleLevel = validated.castleLevel;
+    let authoritativePower = parseBigIntWireSafe(validated.powerWire);
+    if (!session.permissions.canUseGodmodeAndCheats) {
+      const serverEconomyCastle = ctx.store.economyAccounts?.[session.commanderId]?.castleLevel;
+      const serverCommanderCastle = ctx.store.commanders[session.commanderId]?.castleLevel;
+      const authoritativeCap =
+        serverEconomyCastle !== undefined || serverCommanderCastle !== undefined
+          ? Math.max(serverEconomyCastle ?? 1, serverCommanderCastle ?? 1)
+          : null;
+      if (authoritativeCap !== null && authoritativeCastleLevel > authoritativeCap) {
+        authoritativeCastleLevel = authoritativeCap;
+        sanitizedFields.push('castleLevel');
+      }
+      // Enforce progressive power ceiling aligned with authoritative castle level
+      const maxPowerForCastle = BigInt(Math.max(1, authoritativeCastleLevel)) * 25_000_000_000_000n;
+      if (authoritativePower > maxPowerForCastle) {
+        authoritativePower = maxPowerForCastle;
+        sanitizedFields.push('powerWire');
+      }
+    }
+
+    if (sanitizedFields.length > 0) {
+      ctx.opsCounters.antiCheatSanitizedWrites += 1;
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'SYNC_SANITIZED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'clamped',
+          detail: `Clamped untrusted leaderboard sync fields [${sanitizedFields.join(', ')}] for ${session.commanderId}`,
+        })
+      );
+    }
+
     const record = {
       commanderId: session.commanderId,
       commanderName: validated.commanderName,
       clanTag: validated.clanTag,
-      castleLevel: validated.castleLevel,
-      powerWire: validated.powerWire,
+      castleLevel: authoritativeCastleLevel,
+      powerWire: authoritativePower.toString(),
       monstersSlain: validated.monstersSlain,
-      rankTier: validated.rankTier,
+      rankTier: getLeaderboardRankTier(authoritativeCastleLevel, authoritativePower),
       updatedAtIso: nowIso,
     };
 
@@ -563,6 +593,7 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
     res.json({
       ok: true,
       rank: myRank,
+      sanitizedFields,
       entry: record,
       topPlayers: ranked.slice(0, 50).map((p, idx) => ({ ...p, rank: idx + 1 })),
     });

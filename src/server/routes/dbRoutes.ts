@@ -24,15 +24,9 @@ function isSqlConnectionUnavailable(error: unknown): boolean {
   return /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|Connection terminated/i.test(msg);
 }
 
-function isPrivilegedCloudRole(role: string | undefined, claimRole: unknown): boolean {
+function isPrivilegedCloudRole(role: string | undefined): boolean {
   const normalizedRole = (role ?? '').trim().toLowerCase();
-  const normalizedClaim = typeof claimRole === 'string' ? claimRole.trim().toLowerCase() : '';
-  return (
-    normalizedRole === 'owner_admin' ||
-    normalizedRole === 'admin' ||
-    normalizedClaim === 'owner_admin' ||
-    normalizedClaim === 'admin'
-  );
+  return normalizedRole === 'owner_admin' || normalizedRole === 'admin';
 }
 
 export function registerDbRoutes(app: Express, ctx: ServerContext): void {
@@ -88,10 +82,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
           : undefined;
       const body = (req.body || {}) as Record<string, unknown>;
       const existingRecord = await getCommanderProfileForUid(uid);
-      const isPrivilegedStaff = isPrivilegedCloudRole(
-        existingRecord?.user?.role,
-        (req.user as Record<string, unknown> | undefined)?.role
-      );
+      const isPrivilegedStaff = isPrivilegedCloudRole(existingRecord?.user?.role);
 
       const sanitized = sanitizeCloudProfilePatch({
         existingProfile: existingRecord?.profile ?? null,
@@ -183,10 +174,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
       }
 
       const existingRecord = await getCommanderProfileForUid(uid);
-      const isPrivilegedStaff = isPrivilegedCloudRole(
-        existingRecord?.user?.role,
-        (req.user as Record<string, unknown> | undefined)?.role
-      );
+      const isPrivilegedStaff = isPrivilegedCloudRole(existingRecord?.user?.role);
       const snapshotObj = body.snapshot as Record<string, unknown>;
       const sanitized = sanitizeCloudProfilePatch({
         existingProfile: existingRecord?.profile ?? null,

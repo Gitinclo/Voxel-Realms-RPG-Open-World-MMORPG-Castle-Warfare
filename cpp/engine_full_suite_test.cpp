@@ -188,6 +188,15 @@ int main() {
         return fail("AndroidEngineSession telemetry or trim-memory scaling mismatch");
     }
 
+    // Verify hostile/oversized JNI allocation & AOI radius inputs are clamped safely
+    voxel::android_jni::AndroidEngineSession boundedSession(999'999'999U);
+    std::vector<uint8_t> clampedFrame;
+    const std::size_t clampedBytes =
+        boundedSession.stepSimulationAndEncodeDelta(0.0F, 0.0F, 9999, false, clampedFrame);
+    if (clampedBytes == 0U || boundedSession.getTelemetrySnapshot().activeCohorts != 0U) {
+        return fail("Bounded AndroidEngineSession failed oversized cohort/AOI clamping test");
+    }
+
     std::cout << "[PASS] C++20 Engine Suite: 10,000 AOI cohorts, " << deltaPkt.size()
               << "B delta vs " << fullPkt.size() << "B snapshot, HDR10+ PQ, Android JNI, 1,000T Castle math OK\n";
     return 0;

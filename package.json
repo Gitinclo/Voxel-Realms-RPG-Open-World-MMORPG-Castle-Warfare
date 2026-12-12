@@ -89,6 +89,7 @@
     "@tweenjs/tween.js": "25.0.0",
     "esbuild": "0.28.2",
     "minimatch": "11.0.9",
-    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a"
+    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
+    "websocket-driver": "0.8.3"
   }
 }

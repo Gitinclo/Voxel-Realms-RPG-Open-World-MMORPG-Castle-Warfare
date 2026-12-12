@@ -5,7 +5,14 @@
 
 import { desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
-import { commanderProfiles, realmSaves, supportTickets, users } from './schema.ts';
+import {
+  commanderProfiles,
+  economyAccounts,
+  economyLedgerEntries,
+  realmSaves,
+  supportTickets,
+  users,
+} from './schema.ts';
 
 export interface CommanderProfilePatch {
   commanderName?: string;
@@ -90,9 +97,9 @@ export async function upsertCommanderProfileForUid(
       castleLevel: Math.max(0, Math.min(100, Math.trunc(patch.castleLevel ?? 1))),
       cultivationRealmIndex: Math.max(
         0,
-        Math.min(15, Math.trunc(patch.cultivationRealmIndex ?? 0))
+        Math.min(22, Math.trunc(patch.cultivationRealmIndex ?? 0))
       ),
-      vipTier: Math.max(0, Math.min(15, Math.trunc(patch.vipTier ?? 0))),
+      vipTier: Math.max(0, Math.min(3, Math.trunc(patch.vipTier ?? 0))),
       karma: Math.max(-100000, Math.min(100000, Math.trunc(patch.karma ?? 0))),
       garrisonTroopsWire: /^\d{1,18}$/.test(patch.garrisonTroopsWire || '')
         ? String(patch.garrisonTroopsWire)
@@ -240,8 +247,17 @@ export async function deleteUserDataForUid(uid: string): Promise<{ deleted: bool
         .from(users)
         .where(eq(users.uid, uid))
         .limit(1);
+      const deletedLedger = await tx
+        .delete(economyLedgerEntries)
+        .where(eq(economyLedgerEntries.commanderId, uid))
+        .returning({ id: economyLedgerEntries.id });
+      const deletedEcon = await tx
+        .delete(economyAccounts)
+        .where(eq(economyAccounts.commanderId, uid))
+        .returning({ id: economyAccounts.id });
+
       if (existing.length === 0) {
-        return { deleted: false };
+        return { deleted: deletedLedger.length > 0 || deletedEcon.length > 0 };
       }
       const userId = existing[0].id;
       await tx.delete(supportTickets).where(eq(supportTickets.userId, userId));
