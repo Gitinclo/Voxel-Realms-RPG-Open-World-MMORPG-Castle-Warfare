@@ -34,4 +34,4 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - name: Run live Firebase Firestore Rules Emulator verification
-        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-voxel-realms "node scripts/verify-firestore-emulator.mjs"
+        run: npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-voxel-realms "node scripts/verify-firestore-emulator.mjs"
