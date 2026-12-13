@@ -38,7 +38,7 @@ struct alignas(16) Hdr10PlusDynamicMetadata final {
     float targetDisplayPeakNits{1600.0F};  // Flagship Android OLED peak luminance
     float kneePointX{0.68F};               // Tone-mapping roll-off knee
     float kneePointY{0.72F};
-    std::array<float, 3> bezierAnchors{0.25F, 0.55F, 0.85F};
+    std::array<float, 3> bezierAnchors{{0.25F, 0.55F, 0.85F}};
     uint32_t frameIndex{0U};
 };
 
@@ -110,7 +110,7 @@ buildDynamicFrameMetadata(float scenePeakNits, float sceneAverageNits, float dis
         .targetDisplayPeakNits = clampedPeak,
         .kneePointX = std::clamp(0.55F + headroomRatio * 0.25F, 0.50F, 0.85F),
         .kneePointY = std::clamp(0.60F + headroomRatio * 0.20F, 0.55F, 0.90F),
-        .bezierAnchors = {0.24F, 0.56F, 0.86F},
+        .bezierAnchors = std::array<float, 3>{{0.24F, 0.56F, 0.86F}},
         .frameIndex = frameIndex,
     };
 }

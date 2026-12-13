@@ -352,6 +352,7 @@ STEP5_OUT="$(playwright-cli -s="${SESSION_NAME}" run-code 'async (page) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ commanderId: "e2e-browser-a", displayName: "BrowserA" }),
     });
+    const sessAJson = await sessA.json();
     const selfCreditRes = await fetch("/api/online/economy/transact", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -489,6 +490,7 @@ STEP5_OUT="$(playwright-cli -s="${SESSION_NAME}" run-code 'async (page) => {
       anonAdminStatus: anonAdmin.status,
       anonEconStatus: anonEcon.status,
       sessAStatus: sessA.status,
+      sessACmdr: sessAJson?.session?.commanderId,
       selfCreditStatus: selfCreditRes.status,
       forgedEventStatus: forgedEventRes.status,
       tx1Status: tx1Res.status,
@@ -536,8 +538,14 @@ STEP5_OUT="$(playwright-cli -s="${SESSION_NAME}" run-code 'async (page) => {
   if (result.exportStatus !== 200) throw new Error(`Expected 200 on account export, got ${result.exportStatus}`);
   if (result.deleteStatus !== 200) throw new Error(`Expected 200 on account delete, got ${result.deleteStatus}`);
   if (result.postDeleteStatus !== 401) throw new Error(`Expected 401 after account delete, got ${result.postDeleteStatus}`);
-  if (result.sessBStatus !== 200 || result.sessBCmdr !== "guest-e2e-browser-b") {
-    throw new Error(`Account switch failed: ${result.sessBStatus} / ${result.sessBCmdr}`);
+  if (
+    result.sessBStatus !== 200 ||
+    typeof result.sessBCmdr !== "string" ||
+    !result.sessBCmdr.startsWith("guest-") ||
+    result.sessBCmdr === "guest-e2e-browser-b" ||
+    result.sessBCmdr === result.sessACmdr
+  ) {
+    throw new Error(`Account switch failed: ${result.sessBStatus} / ${result.sessBCmdr} (prev=${result.sessACmdr})`);
   }
   if (!result.wsConn1Ok || !result.wsConn2Ok) {
     throw new Error(`WebSocket disconnect/reconnect failed: ${result.wsConn1Ok} / ${result.wsConn2Ok}`);

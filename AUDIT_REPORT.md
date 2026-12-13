@@ -1,496 +1,365 @@
-# Full-Spectrum 8-Pillar Technical Audit Report — Voxel Realms RPG
+# Voxel Realms RPG — Full-Spectrum 8-Pillar Technical Audit Report
 
-**Audit Date:** 2026-12-12  
-**Audit Configuration:** `PROJECT_STAGE = EARLY_MVP` | `AUDIT_MODE = REMEDIATED_AND_VERIFIED` | `TARGET_SCOPE = FULL_REPO` | `OUTPUT_FILE = AUDIT_REPORT.md`  
-**Remediation Status:** All 3 P0 blockers, all 10 P1 high-severity defects, and targeted P2/P3 hardening items have been remediated in code, deployed live to Cloud SQL PostgreSQL (`UpdateSchema`) and Cloud Firestore (`DeployRules`), synchronized with Google OAuth (`remove_oauth`), and verified end-to-end.
-
----
-
-### 1. Executive Summary & 8-Pillar Scorecard
-
-#### Repository Fingerprint
-
-- **Application:** Voxel Realms RPG (3D WebGL/Three.js open-world castle warfare MMORPG client + authoritative Node.js/Express HTTP & 20Hz RFC 6455 WebSocket game backend + Cloud SQL PostgreSQL / Drizzle ORM ledger + Firebase Auth/Firestore + C++20 reference engine modules).
-- **Primary Stack:** React `19.3.1`, TypeScript `7.0.2` (`"strict": true`), Vite `8.3.8`, Tailwind CSS `4.3.5`, Three.js `0.187.0`, Express `5.3.0`, Node.js `v22.23.5`, Drizzle ORM `0.45.4` + `pg`, Firebase `13.4.0` + `firebase-admin`, Node `tsx --test` (`308` tests / `57` files), C++20 (`g++ 12.2.0`).
-- **Workspaces / Layers Audited & Remediated:** Single-repo full stack (`src/` React/Three.js client & Express/WS server, `server.ts`, `src/db/`, `firestore.rules`, `cpp/`, `schemas/`, `docs/`, `k8s/`, `Dockerfile`, `nginx.conf`, `.github/workflows/`).
-- **Project Stage:** `EARLY_MVP` (single-replica PVC-backed authoritative deployment + managed Cloud SQL PostgreSQL & Cloud Firestore).
-
-#### Overall Launch / Production Verdict: `READY` (for `EARLY_MVP` Single-Replica PVC Launch)
-
-All three P0 launch blockers and all ten P1 high-severity findings from the initial `BLOCKED` audit have been remediated and verified:
-
-1. **`[P0-AUTH-01]` Resolved:** `extractSessionTokenFromHeaders` (`src/game/serverAuth.ts`) falls back to the 2-part HMAC `vr_session` cookie when a 3-part Firebase `Bearer` JWT is present, and `AuthContext.tsx` omits Firebase Bearer headers on `/api/online/*` and `/api/admin/*` routes.
-2. **`[P0-ECON-01]` Resolved:** `POST /api/online/progression/gather-claim` validates `nodeId` and `resourceType` strictly against `AUTHORITATIVE_WORLD_NODES` (`INITIAL_RESOURCE_NODES`), enforces a per-commander 3-second cooldown (`429`), and bounds tracked node state.
-3. **`[P0-DEPLOY-01]` Resolved:** Kubernetes manifests (`k8s/base/pvc.yaml`, `k8s/base/deployment.yaml`, `k8s/overlays/production/patches/deployment-patch.yaml`) replace `/app/data` `emptyDir` with a durable `PersistentVolumeClaim` (`voxel-realms-data-pvc`) and pin a safe single-replica `Recreate` topology (`replicas: 1`, `minReplicas: 1`, `maxReplicas: 1`, `minAvailable: 0`), with regression assertions in `src/server/infraReadiness.test.ts`.
-4. **All P1 & High-Leverage P2/P3 Remediations Applied & Deployed:** Guest takeover blocked (`403` + random `guest-<uuid>`), async Redis revocation middleware + `/ws/siege` expiry/revocation/ban eviction + 30s `ping`/`pong` idle reaper, ticket PII isolation & commander-scoped DSAR, least-privilege 5-scope Gmail OAuth (`remove_oauth` executed), Firestore rules hardened (`isValidCodexIdList` head+tail validation, admin-only leaderboards, client `vipRank` `PERMISSION_DENIED` fixed, deployed live via `DeployRules`), VIP validate-before-debit + mandatory `idempotencyKey` + live `/api/online/vip/*` UI wiring, Charge-Safe `423` enforcement across progression & `/api/db/*` writes, Cloud SQL `ON DELETE CASCADE` + composite indexes deployed live via `UpdateSchema` + bounded `LIMIT 200` ledger hydration, async coalescing disk saves + sliding-window `/readyz` + DB health probe + `pgPool.end()` shutdown, protected `/metrics` (`VOXEL_METRICS_TOKEN`), `tsconfig.json` `"strict": true`, React `ErrorBoundary`, `X-Request-Id` structured JSON logging, SHA-256 checksummed Kustomize install in `.github/workflows/cd.yml`, and `vr_session` contract parity across OpenAPI/AsyncAPI/`AGENTS.md`/`EULA`.
-
-#### Post-Remediation 8-Pillar Scorecard Table
-
-| Pillar                            | Status (`PASS` / `WARN` / `FAIL` / `N/A`) | Remaining P0 | Remaining P1 | Remaining P2/P3 | Post-Remediation Summary                                                                                                                                                                                                   |
-| :-------------------------------- | :---------------------------------------- | :----------: | :----------: | :-------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Architecture & System Design   | `PASS`                                    |      0       |      0       |        0        | `[P0-AUTH-01]`, `[P2-ARCH-01]`, and `[P3-UX-01]` resolved; `vr_session` parity enforced by contract tests.                                                                                                                 |
-| 2. Code Quality & Maintainability | `WARN`                                    |      0       |      0       |     1 (P2)      | `"strict": true` enabled (`tsc --noEmit` exits `0`) and stale `eslint-disable` cleaned; God-file modularization & TS ESLint deferred to post-traction backlog.                                                             |
-| 3. Security & Privacy             | `PASS`                                    |      0       |      0       |        0        | All P0/P1/P2 security & privacy findings closed, Firestore rules deployed live, 9 unused Gmail OAuth scopes removed.                                                                                                       |
-| 4. Testing & QA                   | `WARN`                                    |      0       |      0       |     1 (P2)      | `308/308` tests + `verify:ops` + `eslint firestore.rules` pass with `src/lib/firestore.ts` payload parity checks; full JVM Firebase Emulator execution remains a CI-environment follow-up (no JVM in container).           |
-| 5. Performance & Scalability      | `PASS`                                    |      0       |      0       |     1 (P2)      | Bounded ledger queries + live DB indexes, async non-blocking disk persistence (`1020.6 req/s`, `p95=41.3ms`, `0` tick overruns), sliding-window `/readyz`, React `ErrorBoundary`, and 15s fetch timeouts/retries in place. |
-| 6. Deployment, CI/CD & Infra      | `PASS`                                    |      0       |      0       |     1 (P2)      | Single-replica PVC-backed K8s boundary enforced, sandbox `dev-ivy-6v0ns` scrubbed, `pgPool.end()` wired on shutdown, `cd.yml` Kustomize checksum-verified.                                                                 |
-| 7. Documentation & DX             | `PASS`                                    |      0       |      0       |     1 (P2)      | `README.md`, `AGENTS.md`, `docs/openapi*.yaml`, `docs/asyncapi.yaml`, `.env.example`, and `AUDIT_REPORT.md` synced; root `.md` archiving optional post-MVP.                                                                |
-| 8. Observability, FinOps & Etc.   | `PASS`                                    |      0       |      0       |        0        | VIP validate-before-debit + live UI wiring complete, structured JSON logger + `X-Request-Id` added, dead Redis secret keys & `GEMINI_API_KEY` pruned, `/metrics` auth-gated.                                               |
+> **Audit Configuration:** `PROJECT_STAGE = EARLY_MVP` · `AUDIT_MODE = READ_ONLY_AUDIT` · `TARGET_SCOPE = FULL_REPO` · `OUTPUT_FILE = AUDIT_REPORT.md`  
+> **Audit Date:** `2026-12-12` (Workspace snapshot `v1.5.0`)  
+> **Non-Mutation Guarantee:** Zero application source files, configurations, lockfiles, or Kubernetes manifests were modified during this audit. Only `AUDIT_REPORT.md` was written.
 
 ---
 
-### 2. Verification & Command Log
+## 1. Executive Summary & 8-Pillar Scorecard
 
-#### Post-Remediation Executed Verification Commands
+### Repository Fingerprint
 
-| Command / Deployment Action                                                                       | Workspace            | Exit Code |    Status    | Concise Takeaway                                                                                                                                                                                        |
-| :------------------------------------------------------------------------------------------------ | :------------------- | :-------: | :----------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `npm run lockfile:verify`                                                                         | root (`/app/applet`) |    `0`    | `[VERIFIED]` | `package-lock.json` matches `package.json` cleanly.                                                                                                                                                     |
-| `npx tsc --noEmit` (`"strict": true`)                                                             | root                 |    `0`    | `[VERIFIED]` | 0 TypeScript errors with `"strict": true` enabled in `tsconfig.json`.                                                                                                                                   |
-| `npm run lint:rules` (`eslint firestore.rules`)                                                   | root                 |    `0`    | `[VERIFIED]` | Hardened `firestore.rules` passes `@firebase/eslint-plugin-security-rules`.                                                                                                                             |
-| `npm run format:check` (`prettier --check .`)                                                     | root                 |    `0`    | `[VERIFIED]` | All Prettier-matched files pass formatting check.                                                                                                                                                       |
-| `npm test` (`tsx --test`)                                                                         | root                 |    `0`    | `[VERIFIED]` | **308 tests passed, 0 failed across 57 test files** (including all new P0/P1/P2 audit regression tests).                                                                                                |
-| `npm run verify:ops`                                                                              | root                 |    `0`    | `[VERIFIED]` | Isolated prod probe passed: auth/metrics `401`, random guest IDs, exploit/ledger/PII checks, **1020.6 req/s (p50=27.5ms, p95=41.3ms, p99=46.5ms)**, 50 WS peers @ 20Hz (`0` overruns), `.bak` recovery. |
-| `npm run build` (`vite build`)                                                                    | root                 |    `0`    | `[VERIFIED]` | Production client build succeeds cleanly with zero errors.                                                                                                                                              |
-| `cloudsql.UpdateSchema` + `cloudsql.ExecuteSql`                                                   | Cloud SQL PostgreSQL |    `0`    | `[VERIFIED]` | Live PostgreSQL schema updated with 4 `ON DELETE CASCADE` FKs and verified `economy_ledger_cmdr_seq_idx` & `support_tickets_user_id_idx` indexes.                                                       |
-| `fax.DeployRules`                                                                                 | Cloud Firestore      |    `0`    | `[VERIFIED]` | Hardened `firestore.rules` deployed live to Firebase project.                                                                                                                                           |
-| `remove_oauth` (9 over-privileged Gmail scopes)                                                   | Google OAuth         |    `0`    | `[VERIFIED]` | Removed `https://mail.google.com/`, `gmail.settings.sharing`, and 7 unused scopes; retained 5 minimal scopes.                                                                                           |
-| `g++ -std=c++20 -Wall -Wextra -Icpp cpp/engine_guardrail_test.cpp` & `engine_full_suite_test.cpp` | `cpp/`               |    `0`    | `[VERIFIED]` | Compiled and passed with 0 warnings on `g++ 12.2.0` (C++20 code untouched during web/server remediation).                                                                                               |
+| Attribute                   | Verified Value                                                                                                                                                                                                                        |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Application**             | `voxel-realms-rpg` (`v1.5.0`), 3D Open-World MMORPG, Castle Warfare & Immortal Cultivation Prototype                                                                                                                                  |
+| **Primary Stack**           | React `19.3.1`, Three.js `0.187.0`, TypeScript `7.0.2`, Vite `8.4.2`, Tailwind CSS `4.3.5`, Express `5.3.0`, Drizzle ORM `0.45.4`, PostgreSQL (`pg@8.23.1`), Firebase `13.4.0` / `firebase-admin@14.5.1`                              |
+| **Native / Protocol Layer** | C++20 reference headers & unit tests (`cpp/`), OpenAPI `3.2.0` + `3.1.0` (`docs/openapi*.yaml`, 45 HTTP ops), AsyncAPI `3.0.0` (`docs/asyncapi.yaml`), FlatBuffers (`schemas/flatbuffers/`), gRPC `proto3` (`schemas/proto/`)         |
+| **Workspace Scale**         | `185` TS/TSX files (`src/`, `server.ts`, `scripts/`), `57` test files (`308` tests), `103,971` LOC across `src/`, `server.ts`, `cpp/`, `scripts/`; `208` root `.md` files                                                             |
+| **Runtime Observed**        | Node.js `v22.23.5` (`engines.node >=22.0.0`), npm `10.9.9`, Bun `1.4.5`, `g++` (C++20)                                                                                                                                                |
+| **Static Hygiene Baseline** | `0` `@ts-ignore` / `@ts-expect-error` / `eslint-disable` / `dangerouslySetInnerHTML` / `innerHTML` / `eval(` / `window.alert` / `: any` in non-test code; `npm run validate` + `npm run verify:ops` + C++20 strict tests all exit `0` |
 
-#### Explicitly `[UNVERIFIED]` Checks & Blockers
+### Overall Launch / Readiness Verdict: **`BLOCKED`**
 
-- **Git history secret scan & file churn metrics:** `[UNVERIFIED]` — `.git` metadata is absent from the container workspace (`git status` exited `128`).
-- **`CMakeLists.txt` build verification:** `[UNVERIFIED]` — `cmake` binary is not installed (`exit 127`); C++20 compilation and tests were verified directly via `g++ -std=c++20`.
-- **Docker image build & container runtime scan:** `[UNVERIFIED]` — no Docker daemon available in the audit container.
-- **Kustomize manifest rendering (`kubectl kustomize k8s/overlays/production`):** `[UNVERIFIED]` — `kubectl`/`kustomize` binaries are not installed in container.
-- **Playwright E2E suite (`npm run verify:e2e`), live Cloud SQL PostgreSQL connection, and live Firebase/Firestore Emulator rules execution:** `[UNVERIFIED]` — no live PostgreSQL credentials, Firebase Emulator JVM runtime, or browser E2E harness executed during read-only container diagnostics.
+Although the repository has strong foundational engineering—strict TypeScript 7 (`0` suppressions), 308 passing automated tests (`89.85%` overall line coverage), fail-closed HMAC/Firebase session auth, and clean C++20 strict compilation—**live production launch is `BLOCKED`** by **1 Critical (`P0`) data-integrity/economy exploit** and **6 High (`P1`) security, concurrency, privacy, observability, supply-chain, and scalability defects** verified directly in the current codebase.
 
----
+### Top 5 Systemic Risks
 
-### 3. Evidence-Backed Findings Register
+1. **`[P0-ECON-PG-01]` PostgreSQL Economy Silent Double-Credit / Idempotency Bypass After 200 Transactions:** `executeEconomyMutationWithPgLock` only hydrates the latest `200` ledger entries (`LIMIT 200`) into `idempotencyIndex`, ignores `rowCount === 0` on `INSERT ... ON CONFLICT DO NOTHING`, and unconditionally executes `UPDATE economy_accounts` + `COMMIT`. Replaying any older `idempotencyKey` mints currency again without writing a ledger entry, permanently breaking ledger-to-balance integrity.
+2. **`[P1-DOS-WS-01]` Unauthenticated WebSocket Broadcast Amplification DoS (`/ws/siege`):** Sending a 2-byte `{}` frame from an unauthenticated socket bypasses command auth and unconditionally broadcasts a full ~25 KB `S2C_FULL_SIEGE_SNAPSHOT` to every peer in the sector (up to 80 full-sector broadcasts/sec per IP).
+3. **`[P1-RACE-01]` Async TOCTOU Races & Partial-Failure Commits Across VIP & Progression Routes:** VIP activation, daily VIP stipends, hero summons, and node harvests read mutable state before `await ctx.economyService.mutateAccount(...)` without per-commander serialization; concurrent requests can double-debit, duplicate deterministic hero pulls, or double-harvest nodes, and `vipRoutes.ts` lacks `try/catch` around DB mutations.
+4. **`[P1-OBS-01]` Production Prometheus Scraping Blinded (`401 Unauthorized`):** Production `GET /metrics` enforces `Authorization: Bearer <VOXEL_METRICS_TOKEN>`, but neither `k8s/base/service-monitor.yaml` nor `k8s/base/pod-monitor.yaml` configures authentication credentials—silencing all production alerts and `20Hz` tick telemetry.
+5. **`[P1-PRIV-01]` + `[P1-SUPPLY-01]` Broken PostgreSQL DSAR Export & `bun.lock` High/Critical Drift:** `GET /api/online/account/export` ignores PostgreSQL economy records (`economyAccount: null` in Postgres mode), while `bun.lock` lags `package-lock.json` on `cross-spawn@7.0.6` (1 Critical, 2 High) and `ws@8.22.0` (1 High DoS).
 
----
+### 8-Pillar Scorecard
 
-#### P0 — Critical (Launch Blockers)
+_(Each finding is counted once under its primary pillar so totals match Section 3 exactly: **1 P0, 6 P1, 6 P2, 2 P3 = 15 findings**.)_
 
-##### `[P0-AUTH-01]` Cross-Layer Auth Header Precedence Breaks All `authorizedFetch('/api/online/*')` Calls for Firebase Users
-
-- **Pillar & Status:** Pillar 1 (Architecture & System Design) / Pillar 3 (Security) | `[VERIFIED]`
-- **Location:** `src/contexts/AuthContext.tsx:367-412` (`authorizedFetch`), `src/game/serverAuth.ts:568-588` (`extractSessionTokenFromHeaders`) & `173-176` (`verifySessionToken`), `src/App.tsx:2185, 2262, 2352, 2934`, `src/hooks/useUsbJuiceJackGuard.ts:131, 176, 500, 515, 530`
-- **Evidence & Failure/Exploit Path:**
-  1. When a player signs in with Google/Firebase, `AuthContext` exchanges their Firebase ID token at `POST /api/auth/firebase-exchange`, which sets the 2-part HMAC `HttpOnly` cookie `vr_session`.
-  2. When the client subsequently calls `/api/online/*` endpoints (hero summon, hero ascend, gather claim, leaderboard sync, economy transact, USB Guard telemetry/lock) via `authorizedFetch`, `AuthContext.tsx:367-412` attaches **both** `Authorization: Bearer <3-part Firebase JWT>` and `credentials: 'same-origin'` (`Cookie: vr_session=<2-part HMAC>`).
-  3. On the server, every `/api/online/*` route calls `resolveRequestSession`, which calls `extractSessionTokenFromHeaders` (`src/game/serverAuth.ts:568-588`). That helper inspects `Authorization: Bearer ...` **first** and immediately returns the 3-part Firebase JWT without falling back to the `vr_session` cookie.
-  4. `verifySessionToken` (`src/game/serverAuth.ts:173-176`) explicitly rejects tokens containing more than one dot (`token.indexOf('.', dotIdx + 1) !== -1`), returning `null` -> HTTP `401 Unauthorized`.
-  5. `authorizedFetch` treats `401` by force-refreshing the Firebase ID token and retrying the exact same `Authorization: Bearer <3-part JWT>` request, failing `401` a second time.
-- **Business/Technical Impact:** Completely breaks online progression, authoritative economy sync, leaderboard syncing, and USB Charge-Safe protection for every authenticated Google/Firebase user on MVP launch.
-- **Recommended Fix:**
-  - In `src/contexts/AuthContext.tsx`, only attach `Authorization: Bearer <Firebase JWT>` on endpoints that expect Firebase ID tokens (`/api/db/*`, `/api/auth/firebase-exchange`), OR update `extractSessionTokenFromHeaders` / `resolveRequestSession` in `src/game/serverAuth.ts` to prefer the `vr_session` cookie (or fall back to `vr_session` whenever the Bearer token is a 3-part JWT rather than a 2-part HMAC session token).
-  - **Verification Test:** Add an integration test in `src/server/serverIntegration.test.ts` that sends both a valid `Cookie: vr_session=<hmac>` and a 3-part `Authorization: Bearer a.b.c` header to `POST /api/online/economy/transact` and `POST /api/online/progression/hero-summon` and asserts HTTP `200`.
-
-##### `[P0-ECON-01]` Unlimited Free Diamond & Resource Minting + Unbounded Memory DoS via `POST /api/online/progression/gather-claim`
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) / Pillar 1 (Architecture) / Pillar 5 (Performance) | `[VERIFIED]`
-- **Location:** `src/server/routes/progressionRoutes.ts:308-478` (`registerProgressionRoutes`)
-- **Evidence & Failure/Exploit Path:**
-  1. `POST /api/online/progression/gather-claim` accepts client-supplied `nodeId` (any string 2–64 chars), `resourceType` (including `"diamond"`), `nodeLevel` (`1..10`), `durationSec`, and `weatherYieldMultiplier` (`<= 1.5`).
-  2. The route tracks depletion per `commanderId -> nodeId` in `ctx.store.resourceNodeStateByCommander[commanderId]`, but never validates that `nodeId` exists on the authoritative world map, enforces no commander-level rate/cooldown across distinct `nodeId` values, and caps neither the number of tracked `nodeId` keys nor total minted diamonds.
-  3. It then credits the player's authoritative balance with `serverAuthorizedCredit: true`.
-  4. Any authenticated player (or unauthenticated attacker obtaining a guest cookie from `/api/auth/player-session`) can loop `nodeId: "d-" + i` with `resourceType: "diamond", nodeLevel: 10, durationSec: 60, weatherYieldMultiplier: 1.5` to mint unlimited diamonds, activate top-tier VIP via `/api/online/vip/activate` for free, and bloat `ctx.store.resourceNodeStateByCommander` + `online_realm_state.json` until pod OOM.
-- **Business/Technical Impact:** Total collapse of the in-game economy and VIP monetization model plus a trivial single-client memory/disk exhaustion DoS before launch.
-- **Recommended Fix:**
-  - Validate `nodeId` against deterministic server-side world-node generation (including server-authoritative `resourceType` and `nodeLevel` rather than trusting client-supplied values), enforce a per-commander gather cooldown and concurrent march/node limit, cap entries in `resourceNodeStateByCommander` with TTL eviction, and never allow client-claimed `"diamond"` minting without server-verified world-node provenance.
-  - **Verification Test:** Add tests in `src/server/serverIntegration.test.ts` verifying that unknown `nodeId`s, forged `resourceType: "diamond"` on non-diamond nodes, and rapid distinct-`nodeId` bursts are rejected with `400`/`429` and leave balances and map sizes bounded.
-
-##### `[P0-DEPLOY-01]` Kubernetes Multi-Replica Split-Brain & Ephemeral `emptyDir` Data Loss
-
-- **Pillar & Status:** Pillar 6 (Deployment, CI/CD & Infra) / Pillar 1 (Architecture) | `[VERIFIED]`
-- **Location:** `k8s/base/deployment.yaml:14, 93-94, 126-128, 172-173`, `k8s/overlays/production/patches/deployment-patch.yaml:7, 23-24`, `src/server/routes/healthRoutes.ts:176-177`, `src/server/createApp.ts:105-120`
-- **Evidence & Failure/Exploit Path:**
-  1. `k8s/overlays/production/patches/deployment-patch.yaml:7` sets `replicas: 3` (HPA scales up to 20), while `k8s/base/deployment.yaml:172-173` mounts `/app/data` as a pod-local `emptyDir` (`sizeLimit: 256Mi`).
-  2. Only the economy ledger (`economy_accounts`, `economy_ledger_entries`, `economy_idempotency_keys`) and `/api/db/*` tables (`users`, `commander_profiles`, `realm_saves`, `support_tickets`) persist to Cloud SQL PostgreSQL.
-  3. All other live game state (`vipSubscriptions`, `heroesByCommander`, `heroPityByCommander`, `leaderboardEntries`, `resourceNodeStateByCommander`, `chargeSafeLocks`, `moderatedPlayers`, `supportTickets` in admin store, `activeDecrees`, `securityAuditLog`, and 20Hz `sectors`) is stored solely in pod-local memory and flushed to `/app/data/online_realm_state.json` on the ephemeral `emptyDir`.
-  4. When load-balanced across 3+ pods, a player summoning a hero on Pod A sees an empty roster on Pod B, a banned player on Pod A remains unbanned on Pod B, and any rolling deploy or pod restart permanently erases all non-PostgreSQL progression and moderation state.
-- **Business/Technical Impact:** Guaranteed production data loss and split-brain corruption the moment the production K8s overlay is deployed.
-- **Recommended Fix:**
-  - For `EARLY_MVP`: either (a) persist heroes, VIP subscriptions, leaderboards, Charge-Safe locks, moderation state, and decrees into Cloud SQL PostgreSQL tables (eliminating `online_realm_state.json` for durable state) while scoping WebSocket shards with sticky routing/Redis pub-sub, or (b) constrain MVP deployment to a single replica (`replicas: 1`, `Recreate` strategy) backed by a durable `PersistentVolumeClaim` (never `emptyDir`) until remaining stores migrate to PostgreSQL.
-  - **Verification Test:** Add a K8s manifest assertion test verifying production deployment never mounts `emptyDir` for `/app/data` and never sets `replicas > 1` while `stateStoreMode === 'local-disk'`.
+|  #  | Pillar                                          |    Status     |  P0   |  P1   |  P2   |  P3   | Key Evidence / Notes                                                                                                                                                                                                |
+| :-: | :---------------------------------------------- | :-----------: | :---: | :---: | :---: | :---: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|  1  | **Architecture & System Design**                |    **Red**    |   1   |   0   |   1   |   0   | `P0-ECON-PG-01` (Postgres ledger/balance split after 200 rows); `P2-ARCH-01` (split JSON/PG state, unused `realm_snapshots`, `Recreate` rollout downtime)                                                           |
+|  2  | **Code Quality & Maintainability**              |    **Red**    |   0   |   1   |   1   |   0   | `P1-RACE-01` (async TOCTOU & uncaught VIP awaits); `P2-QUAL-01` (6 god-files >17.8k LOC, no TS/React ESLint, timeout-free raw `fetch`)                                                                              |
+|  3  | **Security, Privacy & Supply Chain**            |    **Red**    |   0   |   3   |   1   |   1   | `P1-DOS-WS-01` (WS amplification), `P1-PRIV-01` (PG DSAR omission), `P1-SUPPLY-01` (`bun.lock` advisories); `P2-SEC-01` (Firestore client-writable stats); `P3-SEC-01` (44-bit guest ID, sync lock gap)             |
+|  4  | **Testing, QA & Verification**                  |   **Amber**   |   0   |   0   |   1   |   0   | 308/308 tests pass (`89.85%` overall), but `wsGateway` (`8.15%`), `dbRoutes` (`13.31%`), `middleware/auth` (`27.45%`), and simulated `firestore.rules.test.ts` leave network/DB edges thinly covered (`P2-TEST-01`) |
+|  5  | **Performance & Scalability**                   |   **Amber**   |   0   |   1   |   0   |   0   | `P1-PERF-01` (unbounded `SELECT` on `economy_ledger_entries`, unbounded in-memory `Set`/`Map`, unpaginated `/api/online/status`); Vite build clean (`1.86s`, `index.js` `220.67 kB` gzip)                           |
+|  6  | **DevOps, Infrastructure & CI/CD**              |   **Amber**   |   0   |   0   |   1   |   1   | `P2-INFRA-01` (unpinned Docker/CI tags, Node 22 vs 26 skew, Cloud SQL proxy sidecar/port 5432 mismatch); `P3-INFRA-01` (duplicate root `k8s/*.yaml`); cross-impacted by `P1-OBS-01` & `P1-SUPPLY-01`                |
+|  7  | **Documentation, DX & Onboarding**              |   **Amber**   |   0   |   0   |   1   |   0   | `P2-DOCS-01` (`208` root `.md` files, `AGENTS.md` 38 vs 45 ops drift, previously contradictory `AUDIT_REPORT.md`); `README.md` and `docs/openapi.yaml` are otherwise well-structured                                |
+|  8  | **Data Integrity, Observability & Reliability** |    **Red**    |   0   |   1   |   0   |   0   | `P1-OBS-01` (401 Prometheus scrape blindness); cross-impacted by `P0-ECON-PG-01`, `P1-RACE-01`, `P1-PRIV-01`; `.bak` atomic disk failover verified clean                                                            |
+|     | **TOTAL**                                       | **`BLOCKED`** | **1** | **6** | **6** | **2** | **15 verified findings**                                                                                                                                                                                            |
 
 ---
 
-#### P1 — High (Fix Immediately / Before Scale)
+## 2. Verification & Command Log
 
-##### `[P1-SEC-01]` Support Ticket PII Leak to Any Authenticated Player (`POST /api/admin/tickets`) + Shared Guest Email DSAR Cross-Account Leak/Deletion
+Every command below was executed directly against the current workspace in read-only mode:
 
-- **Pillar & Status:** Pillar 3 (Security & Privacy) | `[VERIFIED]`
-- **Location:** `src/server/routes/adminRoutes.ts:101-144` (line 142), `src/game/serverAuth.ts:235`, `src/server/routes/privacyRoutes.ts:30-32, 119-121`
-- **Evidence & Failure/Exploit Path:**
-  1. `POST /api/admin/tickets` allows any authenticated player (including a Lv.1 guest) to submit a support ticket, but `adminRoutes.ts:142` responds with `{ ok: true, ticket, supportTickets: ctx.store.supportTickets }` — leaking **every player's** support tickets (emails, subjects, descriptions, admin notes) to the caller.
-  2. `src/game/serverAuth.ts:235` assigns the hardcoded email `guest@voxelrealms.example` to every guest session.
-  3. `src/server/routes/privacyRoutes.ts:30-32` (`GET /api/online/account/export`) and `119-121` (`DELETE /api/online/account`) match `supportTickets` by `t.playerEmail === session.email`. Any guest exporting their account receives every other guest's support tickets, and any guest deleting their account wipes all other guests' support tickets.
-- **Business/Technical Impact:** Direct cross-user PII disclosure and destructive cross-account data tampering, violating GDPR/DSAR expectations even at MVP stage.
-- **Recommended Fix:**
-  - Return only `{ ok: true, ticket }` (never `ctx.store.supportTickets`) from `POST /api/admin/tickets`; tag tickets with `commanderId` (and `uid`) and match DSAR export/delete strictly by `commanderId` / `uid` (only matching `playerEmail` for verified non-guest emails).
-  - **Verification Test:** Add tests in `src/server/serverIntegration.test.ts` proving `POST /api/admin/tickets` does not leak other players' tickets and that Guest B's export/delete neither reads nor removes Guest A's tickets.
+| Command                                                                                                                                                                                            | Exit Code | Key Output / Takeaway                                                                                                                                                                                                                                          |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node -v && npm -v && bun -v`                                                                                                                                                                      |    `0`    | Node `v22.23.5`, npm `10.9.9`, Bun `1.4.5`                                                                                                                                                                                                                     |
+| `git rev-parse --is-inside-work-tree`                                                                                                                                                              |   `128`   | `fatal: not a git repository` (`.git` absent in container snapshot)                                                                                                                                                                                            |
+| `for tool in docker kubectl kustomize cmake java g++ clang++; ...`                                                                                                                                 |    `0`    | `g++: YES`; `docker`, `kubectl`, `kustomize`, `cmake`, `java`, `clang++`: `NO`                                                                                                                                                                                 |
+| Static signals scan (`grep` across `src/`, `server.ts`, `scripts/`)                                                                                                                                |    `0`    | `185` TS/TSX files, `57` test files, `103,971` LOC, `208` root `.md` files; `0` `@ts-ignore`/`eslint-disable`/`dangerouslySetInnerHTML`/`innerHTML`/`eval(`/`: any` in non-test code; `22` `localStorage` calls; `45` OpenAPI ops matching `45` Express routes |
+| Hardcoded secret regex scan (`AIza...`, `sk-...`, `PRIVATE KEY`)                                                                                                                                   |    `0`    | `0` private secrets found; only public browser Firebase `apiKey` in `firebase-applet-config.json` (expected for Firebase Web SDK)                                                                                                                              |
+| `npm run validate`                                                                                                                                                                                 |    `0`    | All 6 stages passed: `lockfile:verify`, `tsc --noEmit`, `lint:rules`, `prettier --check`, `308/308` tests (`26.7s`), `vite build` v8.4.2 (`1.86s`, `2424` modules)                                                                                             |
+| `npm run verify:ops`                                                                                                                                                                               |    `0`    | Isolated live prod server passed exploit resistance, 200-req/50-concurrency load (`863 req/s`, `p50=32.1ms`, `p95=54.9ms`, `p99=59.8ms`), 50-peer 20Hz WS (`0` tick overruns), and SHA-256 `.bak` crash recovery                                               |
+| `npm run test:coverage`                                                                                                                                                                            |    `0`    | `308/308` tests passed; overall coverage `89.85%` lines, `74.98%` branches, `91.66%` functions; exposed server/WS/DB/auth coverage gaps (`8.15%`–`50.70%`)                                                                                                     |
+| `npm audit`                                                                                                                                                                                        |    `1`    | `1 low` vulnerability (`minimatch@11.0.9` — `GHSA-3924-r96c-gp9w`, pinned via `package.json:91` `overrides`); `0` moderate/high/critical in `package-lock.json`                                                                                                |
+| `bun audit`                                                                                                                                                                                        |    `1`    | **`5` vulnerabilities (`1 critical`, `3 high`, `1 low`)** in `bun.lock`: `cross-spawn@7.0.6` (1 Crit, 2 High), `ws@8.22.0` (1 High DoS), `minimatch@11.0.9` (1 Low)                                                                                            |
+| `g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wsign-conversion` on `cpp/engine_guardrail_test.cpp` & `cpp/engine_full_suite_test.cpp` (executed & temp binaries removed) |    `0`    | Zero warnings; `[PASS] C++20 Engine Suite: 10,000 AOI cohorts, 9232B delta vs 25616B snapshot, HDR10+ PQ, Android JNI, USB Guard, 1,000T Castle math OK`                                                                                                       |
 
-##### `[P1-SEC-02]` Unauthenticated Guest Account Takeover via Enumerable `commanderId` on `POST /api/auth/player-session`
+### Explicitly `[UNVERIFIED]` Checks (Environment Limitations)
 
-- **Pillar & Status:** Pillar 3 (Security & Privacy) | `[VERIFIED]`
-- **Location:** `src/server/routes/authRoutes.ts:110-140`, `src/game/serverAuth.ts:237-240`, `src/server/routes/onlineRoutes.ts:43-56`, `src/server/routes/progressionRoutes.ts:481-525`
-- **Evidence & Failure/Exploit Path:**
-  1. `GET /api/online/status` (`onlineRoutes.ts:43-56`) and `GET /api/online/leaderboard` (`progressionRoutes.ts:481-525`) are public endpoints that disclose active `guest-*` `commanderId` values.
-  2. `POST /api/auth/player-session` (`authRoutes.ts:110-140`) accepts an arbitrary client-supplied `commanderId` starting with `guest-` and mints a valid signed `vr_session` cookie for that `commanderId` with zero proof-of-possession or existing-session verification.
-  3. Any unauthenticated attacker can scrape a `guest-*` ID from the public leaderboard/status feed, call `/api/auth/player-session` with that ID, and take full control of the victim's guest account (drain currencies, trigger Charge-Safe Lock, export data, or permanently delete the account via `DELETE /api/online/account`).
-- **Business/Technical Impact:** Complete trivial account takeover for every guest player.
-- **Recommended Fix:**
-  - Never allow callers to claim an existing `guest-*` `commanderId` via `/api/auth/player-session`. Always generate a fresh server-side `crypto.randomUUID()` guest ID when no valid `vr_session` cookie is present, and require an existing valid `vr_session` cookie (or signed recovery token) to refresh/resume an existing guest ID.
-  - **Verification Test:** Add a test in `src/server/serverIntegration.test.ts` confirming that requesting `/api/auth/player-session` with another guest's `commanderId` without their cookie either rejects with `403` or issues a brand-new distinct `commanderId`.
-
-##### `[P1-SEC-03]` Redis Multi-Replica Session Revocation Is Dead on the Read Path & Active WebSocket Sessions Never Expire or Revoke
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) / Pillar 1 (Architecture) | `[VERIFIED]`
-- **Location:** `src/server/coordinationStore.ts:103, 116-139`, `src/server/createApp.ts:204`, `src/server/wsGateway.ts:173-192, 309-362`
-- **Evidence & Failure/Exploit Path:**
-  1. `RedisRestCoordinationStore.isSessionRevoked` (`coordinationStore.ts:116-120`) only reads `this.localMirror` synchronously. `isSessionRevokedAsync` (`coordinationStore.ts:121-139`) is never called anywhere in production code (only in `coordinationStore.test.ts`). Consequently, revoking a session on Pod A (logout, ban, or `DELETE /api/online/account`) is never observed on Pod B.
-  2. Additionally, `RedisRestCoordinationStore`'s `fetchImpl` calls (`coordinationStore.ts:103, 123`) omit `AbortSignal.timeout(...)`, allowing hung Redis REST requests to stall async callers indefinitely.
-  3. In `src/server/wsGateway.ts:173-192, 309-362`, a WebSocket client's `vr_session` is verified once during the HTTP upgrade handshake; subsequent commands (`309-362`) never re-check `session.exp`, revocation status, or moderation bans, allowing logged-out or banned users to keep issuing authoritative siege commands indefinitely over an open socket.
-- **Business/Technical Impact:** Broken logout/ban enforcement across replicas and persistent post-ban WebSocket command execution.
-- **Recommended Fix:**
-  - Make `resolveRequestSession` async (or check `await coordination.isSessionRevokedAsync(jti)` in auth middleware) with an explicit `AbortSignal.timeout(1500)` on Redis REST calls; on every WS command/tick, re-validate `session.exp`, revocation state, and moderation ban status, closing the socket with `4401`/`4403` on violation.
-  - **Verification Test:** Add tests verifying (a) `resolveRequestSession` rejects tokens revoked only in the remote Redis store and (b) an open `/ws/siege` socket is forcefully closed after logout or admin ban.
-
-##### `[P1-SEC-04]` Client-Authoritative Firestore Rules & Client `vipRank` Sync `PERMISSION_DENIED` Bug
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) / Pillar 1 (Architecture) / Pillar 8 (Data Integrity) | `[VERIFIED]`
-- **Location:** `firestore.rules:124-128, 310-337, 366-395, 436-460`, `src/lib/firestore.ts:197-207`, `src/server/routes/progressionRoutes.ts:544-561`
-- **Evidence & Failure/Exploit Path:**
-  1. `firestore.rules:124-128` defines `isValidCodexIdList(ids)` by validating only `ids[0]` (`ids.size() == 0 || (ids[0] is string && ids[0].size() <= 64)`), leaving `ids[1..63]` completely unvalidated (arbitrary types/sizes up to document limit).
-  2. `firestore.rules:310-337, 366-395, 436-460` permit authenticated clients to directly write authoritative progression metrics (`castleLevel: 100`, `powerWire: 10^30-1`, `monstersSlain: 10_000_000`, `rankTier: 'Sovereign'`) to Firestore documents and leaderboard entries.
-  3. Conversely, `src/lib/firestore.ts:197-207` sends `vipRank` inside `updateDoc` when syncing player profiles, while `firestore.rules:316, 319-334` restricts `affectedKeys().hasOnly(...)` / requires `vipRank == existing().vipRank` — triggering `PERMISSION_DENIED` for any user whose client VIP rank changes.
-  4. Parallel issue on the REST leaderboard: `POST /api/online/leaderboard/sync` (`src/server/routes/progressionRoutes.ts:544-561`) skips the `castleLevel` cap whenever `authoritativeCap === null` (fresh accounts without a prior castle upgrade), allowing new accounts to submit arbitrary high castle levels.
-- **Business/Technical Impact:** Trivial leaderboard/profile falsification via Firestore client SDK and live `PERMISSION_DENIED` save failures for VIP players.
-- **Recommended Fix:**
-  - Strip `vipRank` from client `updateDoc` payloads in `src/lib/firestore.ts` (VIP rank must be server-written only via Admin SDK); route leaderboard & authoritative progression writes through server endpoints instead of client Firestore writes (or tighten `firestore.rules` to read-only for leaderboards); enforce a default `authoritativeCap = 1` in `progressionRoutes.ts:544-561` when no server castle upgrade exists.
-  - **Verification Test:** Run real Firebase Emulator rules tests (see `[P1-TEST-01]`) confirming client profile updates succeed without `vipRank`, client leaderboard tampering fails with `PERMISSION_DENIED`, and fresh-account `/api/online/leaderboard/sync` clamps `castleLevel` to `1`.
-
-##### `[P1-SEC-05]` Over-Privileged Gmail OAuth Scopes (`https://mail.google.com/` + `gmail.settings.sharing`)
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) | `[VERIFIED]`
-- **Location:** `src/lib/gmail.ts:10-25`, `src/lib/firebase.ts:22-24`
-- **Evidence & Failure/Exploit Path:**
-  - `src/lib/gmail.ts:10-25` requests 14 Gmail OAuth scopes including `https://mail.google.com/` (permanent mailbox deletion and full read/write) and `https://www.googleapis.com/auth/gmail.settings.sharing` (mail forwarding, delegation, and send-as alias manipulation).
-  - The in-app mail UI only lists, reads, sends, drafts, labels, and trashes messages. Requesting full `mail.google.com` + `gmail.settings.sharing` violates least privilege, triggers Google OAuth restricted-scope CASA Tier-2 security assessment blockers, and turns any client XSS into full Gmail account compromise.
-- **Business/Technical Impact:** Blocks Google OAuth verification for public MVP users and severely expands XSS blast radius.
-- **Recommended Fix:**
-  - Remove `https://mail.google.com/`, `gmail.settings.sharing`, `gmail.settings.basic`, and unused scopes from `src/lib/gmail.ts:10-25` and `src/lib/firebase.ts:22-24`, retaining only the minimal scopes actively invoked by UI features (e.g., `gmail.modify` or `gmail.readonly` + `gmail.send` / `gmail.compose` as needed) and sync with `remove_oauth`.
-  - **Verification Test:** Verify unit tests and Google OAuth consent screen list only minimal required scopes and all active mail UI actions continue to work.
-
-##### `[P1-SEC-06]` Charge-Safe Lockdown Bypassed on Progression & Cloud SQL Routes
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) | `[VERIFIED]`
-- **Location:** `src/server/routes/progressionRoutes.ts:92, 192, 308, 528`, `src/server/routes/dbRoutes.ts:75, 162`
-- **Evidence & Failure/Exploit Path:**
-  - While economy, VIP, and privacy routes enforce `ctx.requireChargeSafeUnlocked(session, res)` to freeze sensitive account mutations when USB Charge-Safe Lockdown is active, four progression endpoints (`POST /api/online/progression/hero-summon`, `hero-ascend`, `gather-claim`, `leaderboard/sync`) and two Cloud SQL mutation endpoints (`PUT /api/db/profile`, `PUT /api/db/save`) omit the Charge-Safe check entirely.
-  - A compromised device/session while Charge-Safe Lock is engaged can still burn diamonds on hero summons, mutate heroes, overwrite cloud saves, and tamper with commander profiles.
-- **Business/Technical Impact:** Defeats the security guarantee advertised by the USB Charge-Safe Shield feature.
-- **Recommended Fix:**
-  - Enforce `ctx.requireChargeSafeUnlocked(session, res)` at the top of `hero-summon`, `hero-ascend`, `gather-claim`, `leaderboard/sync`, and enforce equivalent Charge-Safe lock validation in `PUT /api/db/profile` and `PUT /api/db/save` (looking up lock state by commander/UID).
-  - **Verification Test:** Extend `src/server/serverIntegration.test.ts` USB Guard lock tests to assert HTTP `423 Locked` across all 6 endpoints while Charge-Safe Lock is active.
-
-##### `[P1-DATA-01]` VIP Activation Partial-Failure Diamond Debit Without Refund & Client VIP UI Disconnected in `localStorage`
-
-- **Pillar & Status:** Pillar 8 (Observability, FinOps, Data Integrity & Craft) / Pillar 1 (Architecture) | `[VERIFIED]`
-- **Location:** `src/server/routes/vipRoutes.ts:174-177, 209-256`, `src/hooks/useDailySystems.ts:113-188, 413-555`
-- **Evidence & Failure/Exploit Path:**
-  1. In `POST /api/online/vip/activate` (`src/server/routes/vipRoutes.ts:209-256`), the server debits diamonds via `ctx.economyService.transact(...)` **before** calling `applyVipLifecycleEvent(...)`. If the lifecycle transition rejects (e.g., HTTP `409` invalid tier/state transition), no compensating refund is issued, permanently burning the player's diamonds.
-  2. Additionally, at `vipRoutes.ts:174-177`, when `idempotencyKey` is omitted by the client, the server synthesizes a key using `Date.now()`, making network retries non-idempotent and vulnerable to double-charging.
-  3. On the frontend, `src/hooks/useDailySystems.ts:113-188, 413-555` implements the entire VIP UI purely against `localStorage` without ever calling `/api/online/vip/status`, `/api/online/vip/activate`, or `/api/online/vip/stipend`. Players who activate VIP in the UI receive unverified client-side perks that diverge completely from server state.
-- **Business/Technical Impact:** Real currency loss on failed activations, double-charge risk on retries, and a completely client-spoofable VIP UI disconnected from the authoritative backend.
-- **Recommended Fix:**
-  - Validate `applyVipLifecycleEvent` (dry-run or pre-check) before debiting diamonds, issue an automatic compensating refund ledger entry if post-debit persistence fails, require a caller-supplied deterministic `idempotencyKey` (reject missing keys with `400`), and wire `useDailySystems.ts` to `/api/online/vip/*` with server-authoritative hydration.
-  - **Verification Test:** Add unit/integration tests proving a `409` VIP transition leaves diamond balance unchanged, duplicate retries with the same `idempotencyKey` debit once, and missing `idempotencyKey` returns `400`.
-
-##### `[P1-PERF-01]` Unbounded `economy_ledger_entries` Full-History Read Under `SELECT ... FOR UPDATE` Lock & Missing DB Indexes/Migrations
-
-- **Pillar & Status:** Pillar 5 (Performance & Scalability) / Pillar 6 (Deployment) | `[VERIFIED]`
-- **Location:** `src/db/economyRepository.ts:183-190`, `src/server/economyService.ts:87-94`, `src/db/schema.ts:51, 81-104, 109`, `src/db/drizzle.config.ts:31, 39`
-- **Evidence & Failure/Exploit Path:**
-  1. Inside every PostgreSQL economy transaction, `src/db/economyRepository.ts:183-190` executes an unbounded `SELECT ... FROM economy_ledger_entries WHERE commander_id = $1 ORDER BY seq ASC` (no `LIMIT`) while holding a row-level `SELECT ... FOR UPDATE` lock on `economy_accounts`. As an active player accumulates thousands of trades/actions, every single purchase holds a DB write lock while transferring and verifying the entire lifetime ledger in Node RAM.
-  2. `src/db/schema.ts` defines no composite index on `economy_ledger_entries(commander_id, seq)` or `support_tickets(user_id)`, omits `ON DELETE CASCADE` on child foreign keys (complicating account deletion), and retains an unused `realm_snapshots` table (`schema.ts:109`).
-  3. `src/db/drizzle.config.ts:31` points to `./drizzle` for SQL migrations, but no `./drizzle` directory exists in the repository; line 39 also hardcodes `ssl: false` in the Drizzle config.
-- **Business/Technical Impact:** Latency spikes and connection-pool starvation under moderate player activity, plus fragile ad-hoc schema pushes without versioned rollback-safe SQL migrations.
-- **Recommended Fix:**
-  - Store `lastSeq` and `lastEntryHash` on `economy_accounts` (or fetch only `ORDER BY seq DESC LIMIT 1`) inside the `FOR UPDATE` transaction so writes are `O(1)` instead of `O(N)`; move full hash-chain verification to an async audit endpoint/job.
-  - Add indexes on `economy_ledger_entries(commander_id, seq)` and `support_tickets(user_id)`, add explicit `ON DELETE CASCADE` where appropriate, generate and commit versioned Drizzle SQL migrations under `drizzle/`, and make Drizzle TLS configurable via env.
-  - **Verification Test:** Assert query plan uses an index scan with `LIMIT 1` during `transact()`, and verify `drizzle-kit generate` / migration check passes against a clean Postgres schema.
-
-##### `[P1-PERF-02]` Synchronous Disk Persistence (`fs.fsyncSync` + Re-Read Verify + `copyFileSync`) on Main Event Loop & Permanent `/readyz` Death Spiral
-
-- **Pillar & Status:** Pillar 5 (Performance & Scalability) / Pillar 6 (Deployment) / Pillar 8 (Observability) | `[VERIFIED]`
-- **Location:** `src/game/serverPersistence.ts:286-352`, `src/game/serverHardening.ts:473, 487-489`, `src/server/routes/healthRoutes.ts:23-45`
-- **Evidence & Failure/Exploit Path:**
-  1. `saveAuthoritativeStoreAtomic` (`src/game/serverPersistence.ts:286-352`) runs synchronously on Node's main event loop on every state mutation and 10-second tick: it `JSON.stringify`s the entire store, writes a temp file, calls `fs.fsyncSync`, synchronously re-reads and JSON-parses the existing primary file to validate it, copies it via `fs.copyFileSync` to `.bak`, and renames the temp file.
-  2. Under concurrent HTTP requests or slow cloud disk I/O, this blocks the 20Hz WebSocket tick loop (`50ms` budget), incrementing `overrunCount` (`src/game/serverHardening.ts:473, 487-489`).
-  3. Because `overrunCount` is a monotonic lifetime counter that never resets or windows, once a pod accumulates 50 total tick overruns over days of uptime, `GET /readyz` (`src/server/routes/healthRoutes.ts:23-45`) permanently returns HTTP `503`, pulling healthy pods out of Kubernetes service rotation until manually restarted. Furthermore, `/readyz` never checks PostgreSQL pool health when Postgres is enabled.
-- **Business/Technical Impact:** Event-loop stalls causing WebSocket jitter and guaranteed eventual pod-wide `/readyz` death spirals in production.
-- **Recommended Fix:**
-  - Replace synchronous `fs.*Sync` persistence with debounced async `fs.promises` writes (`writeFile` -> `fileHandle.sync()` -> `rename`) serialized through a single async write queue, and skip re-parsing the previous primary on every write.
-  - Convert `overrunCount` gating in `/readyz` to a rolling time window (e.g., overruns in the last 60 seconds) rather than a lifetime counter, and include a lightweight `SELECT 1` Postgres check (with 500ms timeout) when DB mode is enabled.
-  - **Verification Test:** Add unit tests verifying `/readyz` recovers to `200` after a transient tick-overrun burst ages out of the sliding window, and returns `503` when the Postgres health probe fails.
-
-##### `[P1-TEST-01]` `firestore.rules.test.ts` Is a Tautological TypeScript Re-Implementation Rather Than Emulator Execution
-
-- **Pillar & Status:** Pillar 4 (Testing & QA) | `[VERIFIED]`
-- **Location:** `firestore.rules.test.ts:34-153`
-- **Evidence & Failure/Exploit Path:**
-  - `firestore.rules.test.ts` does not load or evaluate the actual `firestore.rules` CEL expressions with `@firebase/rules-unit-testing` against the Firebase Firestore Emulator. Instead, lines 34–153 manually re-implement simplified rule checks in TypeScript functions and assert against those TypeScript copies.
-  - As a direct consequence, the test suite passed `307/307` while completely missing both the live `vipRank` `PERMISSION_DENIED` bug (`[P1-SEC-04]`) and the unvalidated `ids[1..63]` array check in `isValidCodexIdList`.
-- **Business/Technical Impact:** False confidence in database security rules; regressions in `firestore.rules` are invisible to CI.
-- **Recommended Fix:**
-  - Replace the TypeScript rule simulation with `@firebase/rules-unit-testing` tests executed against `firebase emulators:exec --only firestore` in CI (and keep a clearly labeled unit-only smoke subset if JVM is absent locally, never claiming real rules coverage without the emulator).
-  - **Verification Test:** Intentionally break a rule in `firestore.rules` and verify the emulator test fails immediately.
+- **Git Commit History / Branch Hygiene:** `.git` directory is not present in the workspace container.
+- **Docker Image Build & Container Vulnerability Scan (`trivy` / `grype`):** `docker` CLI is not installed in the container (`[STATIC-ONLY]` inspection of `Dockerfile` & `nginx.conf`).
+- **Kubernetes Manifest Rendering (`kustomize build` / `kubeconform`):** `kubectl` and `kustomize` are not installed (`[STATIC-ONLY]` YAML inspection).
+- **Live Cloud SQL PostgreSQL Integration & Migration Push (`drizzle-kit push`):** No live PostgreSQL instance is attached inside this read-only audit run (Postgres repository tests run against a mock `pg.Pool` client in `serverIntegration.test.ts` and `economyRepository.test.ts`).
+- **Real Firebase Security Rules Emulator Execution:** `java` (JVM) is unavailable in the container; `npm run test:rules` validates a TypeScript simulation of `firestore.rules` rather than the Firebase Rules Emulator.
+- **C++20 `CMake` / `clang++` Build:** `cmake` and `clang++` are absent (`g++` C++20 strict build verified both C++ test harnesses).
+- **Live Browser E2E (`npm run verify:e2e`):** Not re-invoked in this read-only snapshot; previously verified passing (`6/6` Chromium checks, `0.00%–0.02%` visual diff) prior to this audit, so runtime browser behavior is marked `[STATIC-ONLY]` for this report unless re-run.
 
 ---
 
-#### P2 — Medium (Stabilization Sprint)
+## 3. Evidence-Backed Findings Register
 
-##### `[P2-ARCH-01]` Session Cookie Name Mismatch Across OpenAPI, AsyncAPI, `AGENTS.md`, and EULA (`voxel_session` vs `vr_session`)
+### Critical (`P0`)
 
-- **Pillar & Status:** Pillar 1 (Architecture & System Design) / Pillar 7 (Documentation) | `[VERIFIED]`
-- **Location:** `src/game/serverAuth.ts:26`, `docs/openapi.yaml:86`, `docs/openapi.3.1.yaml:47`, `docs/asyncapi.yaml:16, 99`, `AGENTS.md:287`, `src/game/eula.ts:355`
-- **Evidence & Failure/Exploit Path:**
-  - Runtime authentication in `src/game/serverAuth.ts:26` sets and parses the cookie named `vr_session`.
-  - However, `docs/openapi.yaml:86`, `docs/openapi.3.1.yaml:47`, `docs/asyncapi.yaml:16, 99`, `AGENTS.md:287`, and the legal cookie disclosure in `src/game/eula.ts:355` all specify `voxel_session`. Any generated SDK, external API client, or reverse-proxy rule built from the OpenAPI/AsyncAPI specs will send the wrong cookie name and fail authentication.
-- **Business/Technical Impact:** Breaks contract-first SDK generation and creates inaccurate privacy/cookie disclosure in the in-app EULA.
-- **Recommended Fix:**
-  - Standardize all specs (`docs/openapi.yaml`, `docs/openapi.3.1.yaml`, `docs/asyncapi.yaml`), `AGENTS.md`, and `src/game/eula.ts` on `vr_session` (matching runtime), and assert `SESSION_COOKIE_NAME` parity inside `src/server/openapiContract.test.ts` and `src/server/protocolStackContract.test.ts`.
+#### `P0-ECON-PG-01` — PostgreSQL Economy Silent Double-Credit / Idempotency Bypass & Ledger-Balance Divergence After 200 Transactions
 
-##### `[P2-QUAL-01]` Oversized God Files, Missing `"strict": true` in `tsconfig.json`, and No App-Code ESLint
-
-- **Pillar & Status:** Pillar 2 (Code Quality & Maintainability) | `[VERIFIED]`
-- **Location:** `src/App.tsx` (3,936 LOC), `src/game/omniverse.ts` (3,213 LOC), `src/game/proceduralWorld.ts` (3,114 LOC), `src/components/AdminConsoleModal.tsx` (2,622 LOC), `src/components/GameHUD.tsx` (1,699 LOC), `tsconfig.json:2-23`, `eslint.config.js:1-8`
-- **Evidence & Failure/Exploit Path:**
-  - Five core modules exceed 1,699–3,936 LOC, concentrating unrelated rendering, networking, progression, and modal UI logic in single files—a direct contributor to recent merge collisions (e.g., duplicate `UsbSecurityShieldModal` / `usbGuard` declarations).
-  - `tsconfig.json:2-23` does not enable `"strict": true` even though `npx tsc --strict --noEmit` currently passes with `0` errors.
-  - `eslint.config.js:1-8` only configures `@firebase/eslint-plugin-security-rules` for `firestore.rules`; TypeScript/React files have zero ESLint rules (no `react-hooks/exhaustive-deps`, no unused-vars, no security/no-eval checks).
-- **Business/Technical Impact:** Accelerates regression rate and merge conflicts during rapid MVP iteration.
-- **Recommended Fix:**
-  - Enable `"strict": true` in `tsconfig.json` immediately (zero-cost win); extend `eslint.config.js` with `typescript-eslint` + `eslint-plugin-react-hooks`; incrementally decompose `src/App.tsx`, `AdminConsoleModal.tsx`, and `GameHUD.tsx` by feature domain.
-
-##### `[P2-SEC-01]` Publicly Exposed `/metrics` & `/api/ops/readiness`, Blind `X-Forwarded-Proto` Trust, and Unauthenticated WS Amplification / Missing Idle Heartbeat
-
-- **Pillar & Status:** Pillar 3 (Security & Privacy) / Pillar 5 (Performance) | `[VERIFIED]`
-- **Location:** `src/server/routes/healthRoutes.ts:47-179`, `src/server/securityHeaders.ts:132-136`, `src/server/wsGateway.ts:285-486`
-- **Evidence & Failure/Exploit Path:**
-  1. `GET /metrics` and `GET /api/ops/readiness` (`healthRoutes.ts:47-179`) are unauthenticated on the public HTTP port, exposing internal subsystem counts, memory usage, peer counts, and backend configuration details.
-  2. `isHttpsRequest` (`src/server/securityHeaders.ts:132-136`) unconditionally trusts `req.headers['x-forwarded-proto'] === 'https'` without checking Express `trust proxy`, allowing spoofing of HTTPS detection when exposed directly.
-  3. `src/server/wsGateway.ts:285-486` allows unauthenticated spectator connections to receive full 20Hz sector broadcasts without a strict per-IP spectator cap, and performs no periodic WebSocket `ping`/`pong` idle-reaping to clear half-open TCP sockets.
-- **Business/Technical Impact:** Operational telemetry reconnaissance, potential cookie/HSTS misdetection behind untrusted edges, and slow-loris / spectator bandwidth amplification on `/ws/siege`.
-- **Recommended Fix:**
-  - Gate `/metrics` and `/api/ops/readiness` behind admin auth or an internal bearer scrape token / private port; gate `X-Forwarded-Proto` reading on `req.app.get('trust proxy')` (or `req.secure`); add a per-IP unauthenticated WS spectator limit and a 30s `ping`/`pong` heartbeat reaper in `wsGateway.ts`.
-
-##### `[P2-DEPLOY-01]` CI/CD & Container Hygiene: `curl | bash` Kustomize Install, Unpinned Image/Action Tags, Unofficial `@ryotsu/picomatch` Override, Dev Tooling in `dependencies`, Missing `pgPool.end()` on Shutdown
-
-- **Pillar & Status:** Pillar 6 (Deployment, CI/CD & Infra) / Pillar 3 (Security) | `[VERIFIED]`
-- **Location:** `.github/workflows/cd.yml:27`, `.github/workflows/ci.yml:18-19, 66`, `Dockerfile:8, 27, 84, 94, 98-99, 114`, `package.json:42-68, 92`, `src/server/createApp.ts:487-523`, `src/db/index.ts:21-28`
-- **Evidence & Failure/Exploit Path:**
-  1. `.github/workflows/cd.yml:27` installs Kustomize via unverified `curl -s ... | bash`, introducing a remote code execution vector in the production deployment pipeline.
-  2. `Dockerfile` uses mutable image tags (`node:22-alpine`, `nginx:1.27-alpine`) instead of SHA-256 digests; `.github/workflows/ci.yml` uses mutable `@v4` tags instead of commit SHAs.
-  3. `package.json:92` overrides `picomatch` with a third-party scoped fork (`@ryotsu/picomatch`), and `package.json:42-68` places build/dev tooling (`vite`, `tsx`, `tailwindcss`, `@vitejs/plugin-react`, `@types/*`) in production `dependencies`, bloating production container installs.
-  4. `npm audit` reports 1 low-severity vulnerability (`GHSA-3924-r96c-gp9w` in `minimatch` `11.0.6–11.0.9`).
-  5. `src/server/createApp.ts:487-523` graceful shutdown closes HTTP/WS servers and flushes disk state, but never calls `pgPool.end()` (`src/db/index.ts:21-28`), leaking PostgreSQL connections during rolling deploys.
-- **Business/Technical Impact:** Supply-chain exposure in CI/CD, bloated runtime images, and lingering DB connections during pod termination.
-- **Recommended Fix:**
-  - Replace `curl | bash` with a checksum-verified release tarball or pinned container image; pin Dockerfile base images by digest and GitHub Actions by commit SHA; audit and replace `@ryotsu/picomatch` with upstream `picomatch` once patched; update `minimatch` via `npm audit fix`; move build-only packages to `devDependencies`; invoke `await closeDbPool()` inside `createApp.ts` graceful shutdown.
-
-##### `[P2-PERF-01]` Oversized Initial Client JS Bundle (>2.35 MB), Missing Fetch Timeouts/Retries, and No React `ErrorBoundary`
-
-- **Pillar & Status:** Pillar 5 (Performance & Scalability) / Pillar 1 (Architecture) / Pillar 2 (Code Quality) / Pillar 8 (UX) | `[VERIFIED]`
-- **Location:** `vite.config.ts:16`, `src/lib/apiClient.ts:97`, `src/lib/gmail.ts:157, 210-217`, `src/contexts/AuthContext.tsx:68`, `src/main.tsx:6-10`
-- **Evidence & Failure/Exploit Path:**
-  1. `npm run build` outputs an initial bundle exceeding 2.35 MB uncompressed (`index.js` = 734.58 kB / 219.22 kB gzip, `vendor-firebase` = 565.16 kB, `vendor-react` = 404.71 kB, `vendor-three` = 383.20 kB, `vendor-three-core` = 270.36 kB) with heavy modals (`AdminConsoleModal`, `GmailPanel`, `Leaderboard`, `HeroCodex`) eagerly bundled into `index.js`.
-  2. Outbound `fetch(...)` calls in `src/lib/apiClient.ts:97`, `src/lib/gmail.ts:157, 210-217`, and `src/contexts/AuthContext.tsx:68` have no `AbortController` timeout and no bounded exponential-backoff retry for transient `502`/`503` responses, risking hung spinners on mobile networks.
-  3. `src/main.tsx:6-10` mounts `<App />` without a React `ErrorBoundary`, so any runtime UI or WebGL initialization throw white-screens the entire application without recovery.
-- **Business/Technical Impact:** Slow cold-load on mobile/mid-tier devices, hung network actions on flaky connections, and unrecoverable white-screen crashes.
-- **Recommended Fix:**
-  - Lazy-load secondary modals (`React.lazy` + `Suspense`) to drop `index.js` under 300 kB; wrap client `fetch` calls in a shared helper with a 10–15s `AbortSignal.timeout` and bounded retry on idempotent `GET`s; wrap `<App />` in `src/main.tsx` with a styled `ErrorBoundary` offering reload and local-save recovery.
-
-##### `[P2-OBS-01]` Plain `console.*` Logging Without Structured JSON / Request Correlation IDs & Dead Dependencies/Tables/Secrets
-
-- **Pillar & Status:** Pillar 8 (Observability, FinOps, Data Integrity & Craft) / Pillar 7 (DX) | `[VERIFIED]`
-- **Location:** `server.ts`, `src/server/*`, `package.json:42`, `.env.example:11`, `src/db/schema.ts:109`, `k8s/base/external-secret.yaml:65-72`
-- **Evidence & Failure/Exploit Path:**
-  1. Server routes and startup paths log unstructured plain strings via `console.log`/`console.error` with no JSON formatting, no `X-Request-Id` correlation middleware, and no crash/error aggregation hook, making multi-pod debugging difficult.
-  2. Unused artifacts remain wired into configs: `@google/genai` in `package.json:42` and `GEMINI_API_KEY` in `.env.example:11` (no active Gemini calls in runtime app code), unused `realmSnapshots` table in `src/db/schema.ts:109`, and unused `REDIS_PASSWORD` / `REDIS_INTERNAL_TLS_URI` entries in `k8s/base/external-secret.yaml:65-72` (runtime uses `REDIS_REST_URL` / `REDIS_REST_TOKEN`).
-- **Business/Technical Impact:** Slow incident triage, unnecessary dependency/secret surface area, and operator confusion over which secrets are required in production.
-- **Recommended Fix:**
-  - Add lightweight JSON request logging with `X-Request-Id` propagation (e.g., `pino` or a 30-line structured logger helper); prune dead `@google/genai`, `GEMINI_API_KEY`, unused `realmSnapshots` schema (via migration), and dead Redis secret keys in `external-secret.yaml`.
-
-##### `[P2-DOCS-01]` Extensive Docs vs. Reality Drift & Root Markdown Sprawl (208 Root `.md` Files)
-
-- **Pillar & Status:** Pillar 7 (Documentation & DX) | `[VERIFIED]`
-- **Location:** `README.md:15, 22, 60, 65, 116, 130, 133`, `AGENTS.md:287, 299`, `k8s/overlays/production/patches/config-patch.yaml:8`, workspace root (`208` `.md` files)
-- **Evidence & Failure/Exploit Path:**
-  - `README.md` reports stale test counts, route module counts, and HTTP operation counts, claims strict TypeScript (`tsconfig.json` lacks `"strict": true`), and references Drizzle migrations (`./drizzle`) that do not exist on disk.
-  - `AGENTS.md:299` states `38` HTTP operations while `docs/openapi.yaml` currently defines `45` operations across `10` route modules.
-  - `k8s/overlays/production/patches/config-patch.yaml:8` hardcodes a developer/sandbox project identifier (`dev-ivy-6v0ns`) inside the production overlay.
-  - The repository root contains `208` `.md` files, burying canonical onboarding docs (`README.md`, `AGENTS.md`, `AUDIT_REPORT.md`) under historical specs and session logs.
-- **Business/Technical Impact:** High onboarding friction and risk of human engineers or AI agents following stale deployment/API instructions.
-- **Recommended Fix:**
-  - Archive historical root `.md` files into `docs/archive/`, update `README.md` and `AGENTS.md` to match verified counts (`307` tests / `57` files, `45` OpenAPI operations, `10` route modules, `vr_session`), and replace hardcoded `dev-ivy-6v0ns` with a documented template placeholder.
+- **Pillar & Status:** Pillar 1 (Architecture & Data Integrity) / Pillar 3 (Security) / Pillar 8 (Reliability) · **`[VERIFIED]`**
+- **Location:** `src/db/economyRepository.ts:101-104`, `src/db/economyRepository.ts:183-263` (`executeEconomyMutationWithPgLock`), `src/game/economyLedger.ts:435-446` (`applyAuthoritativeEconomyTransaction`)
+- **Evidence & Failure / Exploit Path:**
+  1. Inside `executeEconomyMutationWithPgLock` (`src/db/economyRepository.ts:183-191`), PostgreSQL hydration queries only the newest 200 rows:
+     `SELECT ... FROM economy_ledger_entries WHERE commander_id = $1 ORDER BY seq DESC LIMIT 200`.
+  2. `hydrateEconomyAccountFromPgRows` (`src/db/economyRepository.ts:101-104`) populates `account.idempotencyIndex` solely from those 200 rows.
+  3. Once an active player surpasses 200 economy transactions, replaying any earlier `idempotencyKey` (transactions `1 .. N-200`) misses `account.idempotencyIndex` (`src/game/economyLedger.ts:435`), so `mutate(currentAccount)` re-executes the credit or debit and returns an updated `outcome.account.balances`.
+  4. `src/db/economyRepository.ts:207-230` runs `INSERT INTO economy_ledger_entries (...) VALUES (...) ON CONFLICT (commander_id, idempotency_key) DO NOTHING` **without checking `insertResult.rowCount`**. PostgreSQL silently drops the duplicate ledger insert, yet **line 232 unconditionally runs `UPDATE economy_accounts SET balances_json = $3 ...`** and **line 263 executes `COMMIT`**.
+- **Business / Technical Impact:** Any player with >200 ledger entries can replay historical reward/stipend/gather `idempotencyKey`s to mint unlimited diamonds/resources with zero audit trail in `economy_ledger_entries`, or suffer silent double-debits on retried purchases—permanently breaking balance-to-ledger reconciliation and the SHA-256 hash chain invariant.
+- **Recommended Fix & Verification Test:**
+  - Before invoking `mutate()` (or immediately on `INSERT`), check the unique constraint in PostgreSQL inside the `FOR UPDATE` transaction:
+    1. Query `SELECT * FROM economy_ledger_entries WHERE commander_id = $1 AND idempotency_key = $2 LIMIT 1` (or capture `RETURNING seq` on `INSERT ... ON CONFLICT DO NOTHING`).
+    2. If `rowCount === 0`, immediately `ROLLBACK` (do **not** run `UPDATE economy_accounts`) and return the existing ledger entry as an idempotent replay.
+    3. Additionally, add a fast `idempotencyKey` parameter to `executeEconomyMutationWithPgLock` so pre-mutation lookup short-circuits without computing duplicate deltas.
+  - **Verification Test:** Add a unit/integration test in `src/db/economyRepository.test.ts` with 205 seeded ledger entries that replays key `#1`, asserting `rowCount === 0` triggers `ROLLBACK`, `UPDATE economy_accounts` is never executed, and balances remain unchanged.
 
 ---
 
-#### P3 — Low (Backlog / Polish)
+### High (`P1`)
 
-##### `[P3-UX-01]` `AdminConsoleModal.tsx` Direct `fetch('/api/db/tickets')` Without `authorizedFetch` & Inconsistent Error Payload Shapes
+#### `P1-DOS-WS-01` — Unauthenticated WebSocket Broadcast Amplification DoS on `/ws/siege`
 
-- **Pillar & Status:** Pillar 1 (Architecture & System Design) / Pillar 8 (UX) | `[STATIC-ONLY]`
-- **Location:** `src/components/AdminConsoleModal.tsx:571`, `src/middleware/auth.ts:46`
-- **Evidence & Failure/Exploit Path:**
-  - `AdminConsoleModal.tsx:571` invokes raw `fetch('/api/db/tickets')` without `authorizedFetch`, omitting the Firebase Bearer token required by `/api/db/*` routes (`src/middleware/auth.ts`).
-  - `src/middleware/auth.ts:46` returns `{ error: '...' }` without `ok: false`, whereas `/api/online/*` routes return `{ ok: false, error: '...' }`.
-- **Business/Technical Impact:** Admin ticket list fetch fails for Firebase-authenticated admins and forces inconsistent error handling in UI callers.
-- **Recommended Fix:**
-  - Switch `AdminConsoleModal.tsx:571` to `authorizedFetch('/api/db/tickets')` and standardize `src/middleware/auth.ts` error payloads to `{ ok: false, error }`.
+- **Pillar & Status:** Pillar 3 (Security) / Pillar 5 (Performance) · **`[VERIFIED]`**
+- **Location:** `src/server/wsGateway.ts:391-416`, `src/server/wsGateway.ts:486-608` (`attachSiegeWebSocketGateway`)
+- **Evidence & Exploit Path:**
+  - Unauthenticated clients may hold up to `MAX_UNAUTH_WS_PEERS_PER_IP = 4` concurrent WebSocket connections and send up to `20` frames/sec each (`80` frames/sec per IP).
+  - When a client sends any valid JSON frame that is neither `C2S_TROOP_POSITION_CMD` nor `C2S_RALLY_ACTION_CMD` (for example, a 2-byte `{}` payload), `isMutatingCommand` (`lines 412-416`) evaluates to `false`, bypassing the authentication check at `lines 418-427`.
+  - Execution skips both command branches and falls directly into **`line 601`**: `ctx.broadcastToSector(targetSector, { opcode: SiegeNetOpcode.S2C_FULL_SIEGE_SNAPSHOT, ... })`, broadcasting a full sector snapshot to **every connected peer in that sector** on every `{}` frame.
+- **Business / Technical Impact:** A single unauthenticated IP can trigger `80 × N` full-sector JSON serializations and socket writes per second (where `N` = peers in sector), exhausting single-threaded Node.js CPU, event-loop `20Hz` tick budget, and egress bandwidth.
+- **Recommended Fix & Verification Test:**
+  - Track `let stateMutated = false;` and set it `true` only inside authenticated, accepted `C2S_TROOP_POSITION_CMD` / `C2S_RALLY_ACTION_CMD` handlers. Only call `ctx.broadcastToSector(...)` when `stateMutated` is `true`; return a compact `400` / ignored notice (or close after repeated invalid frames) for unknown opcodes.
+  - **Verification Test:** Add a WebSocket integration test connecting 2 peers to sector `A1`, sending `{}` from an unauthenticated peer, and asserting the second peer receives `0` `S2C_FULL_SIEGE_SNAPSHOT` frames.
 
-##### `[P3-HYG-01]` Stale `eslint-disable` Comments for Unconfigured Rules & Undocumented `VOXEL_ECONOMY_BACKEND='auto'` Default
+#### `P1-RACE-01` — Async TOCTOU Races & Partial-Failure State Corruption in VIP and Progression Routes
 
-- **Pillar & Status:** Pillar 2 (Code Quality & Maintainability) / Pillar 7 (Documentation) | `[VERIFIED]`
-- **Location:** `src/components/AdminConsoleModal.tsx:293, 304`, `.env.example:49-50`
-- **Evidence & Failure/Exploit Path:**
-  - `AdminConsoleModal.tsx:293, 304` contain `eslint-disable-next-line react-hooks/exhaustive-deps` comments even though `eslint-plugin-react-hooks` is not installed or configured in `eslint.config.js`.
-  - `.env.example:49-50` omits documentation for the runtime `'auto'` default behavior of `VOXEL_ECONOMY_BACKEND`.
-- **Business/Technical Impact:** Minor developer confusion; zero runtime impact.
-- **Recommended Fix:**
-  - Re-evaluate both hook dependency arrays when enabling `eslint-plugin-react-hooks` (`[P2-QUAL-01]`) and document `VOXEL_ECONOMY_BACKEND=auto|postgres|memory` in `.env.example`.
+- **Pillar & Status:** Pillar 2 (Code Quality & Concurrency) / Pillar 3 (Security) / Pillar 8 (Reliability) · **`[VERIFIED]`**
+- **Location:** `src/server/routes/vipRoutes.ts:199-318, 320-394`, `src/server/routes/progressionRoutes.ts:120-198, 255-315, 396-555`
+- **Evidence & Failure / Exploit Path:**
+  1. **Concurrent TOCTOU double-spend / double-harvest:** In `POST /api/online/vip/activate` (`vipRoutes.ts:199-266`), `POST /api/online/progression/hero-summon` (`progressionRoutes.ts:120-175`), and `POST /api/online/progression/gather-claim` (`progressionRoutes.ts:396-532`), the handler reads mutable state (`prevState`, `currentPity`, `lastGatherClaimAtByCommander`, `remainingCapacity`) synchronously, then yields on `await ctx.economyService.mutateAccount(...)` (PostgreSQL network round-trip), and only writes updated state afterward. Two simultaneous requests with distinct `idempotencyKey`s both pass preconditions on stale state—double-debiting VIP activations, duplicating identical deterministic hero pulls on the same pity counter, or double-harvesting a resource/diamond node before cooldown/depletion updates.
+  2. **Uncaught DB errors & partial-failure corruption in `vipRoutes.ts`:** Unlike `economyRoutes.ts` and `progressionRoutes.ts`, `vipRoutes.ts` calls `await ctx.economyService.mutateAccount(...)` at lines `235`, `275`, and `351` without `try/catch`. In `POST /api/online/vip/stipend` (`lines 348-373`), `ctx.store.vipSubscriptions[session.commanderId] = claim.nextState` is committed **before** the 6-resource credit loop—so a transient PostgreSQL failure on resource #2 permanently marks the day's stipend claimed and forfeits resources #2–#6. Similarly, in `vip/activate` (`lines 274-297`), an error during instant-bonus credit leaves the player's diamonds debited and `processedEventIds` preventing clean retry.
+- **Business / Technical Impact:** Players (or malicious clients) can exploit async concurrency under PostgreSQL mode to clone hero summons or over-harvest diamond nodes; conversely, transient DB blips during VIP purchases/stipends cause unrecoverable partial-commit customer support incidents.
+- **Recommended Fix & Verification Test:**
+  - Introduce a lightweight per-commander async lock/queue (`withCommanderLock(commanderId, fn)`) in `ServerRuntimeContext` wrapping composite state + `economyService.mutateAccount` operations in `vipRoutes.ts` and `progressionRoutes.ts`.
+  - Wrap all `vipRoutes.ts` `mutateAccount` awaits in `try/catch` returning structured `503` JSON errors; commit `claim.nextState` only after all stipend credits succeed (or apply multi-resource stipend credits atomically in one transaction).
+  - **Verification Test:** Add concurrent `Promise.all` tests for `gather-claim`, `hero-summon`, and `vip/activate` with a delayed mock `economyService` asserting only one request succeeds / serializes cleanly, plus a mid-loop stipend DB failure test asserting `lastStipendDateKey` is not persisted on failure.
 
----
+#### `P1-OBS-01` — Production Prometheus Scraping Blinded (`401 Unauthorized`) by Missing Auth in `ServiceMonitor` & `PodMonitor`
 
-### 4. Cross-Layer Risk & Hotspot Map
+- **Pillar & Status:** Pillar 8 (Observability & Reliability) / Pillar 6 (DevOps & K8s) · **`[VERIFIED]`**
+- **Location:** `k8s/base/service-monitor.yaml:18-23`, `k8s/base/pod-monitor.yaml:20-29`, `k8s/base/external-secret.yaml:73-76`, `src/server/routes/healthRoutes.ts:21-27, 71-78`
+- **Evidence & Failure Path:**
+  - `src/server/routes/healthRoutes.ts:21-27, 71-78` requires `Authorization: Bearer <VOXEL_METRICS_TOKEN>` (or an admin session cookie) in production and returns `401 Unauthorized` otherwise.
+  - `k8s/base/external-secret.yaml:73-76` syncs `VOXEL_METRICS_TOKEN` into the `voxel-realms-secrets` Kubernetes Secret.
+  - However, neither `k8s/base/service-monitor.yaml` (`endpoints[0]`) nor `k8s/base/pod-monitor.yaml` (`podMetricsEndpoints[0]`) configures `authorization.credentials` (or `bearerTokenSecret`). Every Prometheus scrape in staging/production receives `401 Unauthorized`.
+- **Business / Technical Impact:** Complete loss of production metrics (`voxel_ws_tick_overruns_total`, HTTP latency histograms, active peers, economy counters) and silent failure of the `Voxel20HzTickOverrunDetected` alert rule defined in `k8s/base/service-monitor.yaml`.
+- **Recommended Fix & Verification Test:**
+  - Add Prometheus Operator bearer authentication to both `k8s/base/service-monitor.yaml` and `k8s/base/pod-monitor.yaml`:
+    ```yaml
+    authorization:
+      type: Bearer
+      credentials:
+        name: voxel-realms-secrets
+        key: VOXEL_METRICS_TOKEN
+    ```
+  - Also update `src/server/routes/healthRoutes.ts:26` to use `ctx.securityConfig.isProduction` instead of `process.env.NODE_ENV !== 'production'` for runtime consistency.
+  - **Verification Test:** Extend `src/server/infraManifests.test.ts` to assert both `ServiceMonitor` and `PodMonitor` reference `voxel-realms-secrets` / `VOXEL_METRICS_TOKEN`.
 
-#### End-to-End Flow Traces (Phase 2)
+#### `P1-PRIV-01` — Incomplete DSAR Data Export in PostgreSQL Mode (`GET /api/online/account/export` Ignores Postgres Ledger)
 
-1. **Flow 1 — Google Sign-In & Authenticated Online Action (`Client -> AuthContext -> Express -> ServerAuth -> Progression/Economy`):**
-   - Firebase Sign-In succeeds -> `POST /api/auth/firebase-exchange` issues `Cookie: vr_session=<2-part HMAC>` -> client calls `authorizedFetch('/api/online/progression/hero-summon')` sending BOTH `Authorization: Bearer <3-part Firebase JWT>` and `Cookie: vr_session` -> `extractSessionTokenFromHeaders` reads Bearer first -> `verifySessionToken` rejects 3-part JWT -> **HTTP 401 loop (`[P0-AUTH-01]`)**.
-2. **Flow 2 — Resource Gathering & VIP Purchase (`Client -> Progression -> Economy Ledger -> Postgres/Disk -> VIP`):**
-   - Client calls `POST /api/online/progression/gather-claim` with invented `nodeId` + `resourceType: "diamond"` -> server mints diamonds with `serverAuthorizedCredit: true` (**`[P0-ECON-01]`**) -> Economy PostgreSQL `transact()` acquires `FOR UPDATE` lock and reads entire unbounded ledger history (**`[P1-PERF-01]`**) -> Disk fallback runs blocking `fsyncSync` on main event loop (**`[P1-PERF-02]`**) -> VIP activation debits diamonds before validating lifecycle transition (**`[P1-DATA-01]`**) -> Client VIP UI never calls `/api/online/vip/*` and uses `localStorage` only (**`[P1-DATA-01]`**).
-3. **Flow 3 — Account Deletion / Ban & Multi-Replica Propagation (`Client -> Privacy/Admin -> CoordinationStore -> WebSocket -> K8s Pods`):**
-   - Guest takes over victim `guest-*` ID via `/api/auth/player-session` (**`[P1-SEC-02]`**) -> calls `DELETE /api/online/account` -> deletes all guests' support tickets via shared `guest@voxelrealms.example` (**`[P1-SEC-01]`**) -> revokes session in Redis, but Pod B's synchronous `isSessionRevoked` only reads `localMirror` (**`[P1-SEC-03]`**) -> victim's open `/ws/siege` socket continues issuing commands indefinitely (**`[P1-SEC-03]`**) -> K8s `emptyDir` loses remaining non-DB state on restart (**`[P0-DEPLOY-01]`**).
+- **Pillar & Status:** Pillar 3 (Security & Privacy) / Pillar 8 (Data Integrity) · **`[VERIFIED]`**
+- **Location:** `src/server/routes/privacyRoutes.ts:30-37`, `src/server/economyService.ts:55-99`
+- **Evidence & Failure Path:**
+  - `GET /api/online/account/export` (`src/server/routes/privacyRoutes.ts:30-37`) builds the player's DSAR export synchronously using `ctx.store.economyAccounts?.[session.commanderId] ?? null`.
+  - When `VOXEL_ECONOMY_BACKEND=postgres` (or `auto` with `SQL_*` configured, which is the production default), economy balances and ledger entries are persisted exclusively in PostgreSQL via `ctx.economyService`—not in `ctx.store.economyAccounts`.
+  - Consequently, production DSAR exports return `economyAccount: null` (or stale pre-migration disk snapshots), omitting the player's financial/transaction history. _(Note: `DELETE /api/online/account` correctly invokes `deleteUserDataForUid`, which erases PostgreSQL economy tables cleanly.)_
+- **Business / Technical Impact:** Violates GDPR Article 15 / CCPA right-of-access completeness for every production player using PostgreSQL economy persistence.
+- **Recommended Fix & Verification Test:**
+  - Make the `GET /api/online/account/export` handler `async` and fetch the authoritative account via `await ctx.economyService.getAccount(session.commanderId)` (wrapping in `try/catch` to return `503` rather than silently exporting incomplete data on DB outage).
+  - **Verification Test:** Add a PostgreSQL-mode test in `src/server/serverIntegration.test.ts` verifying `GET /api/online/account/export` returns the live PostgreSQL `economyAccount` balances and ledger entries.
 
-#### End-to-End Mismatches Table
+#### `P1-SUPPLY-01` — `bun.lock` Transitive Dependency Drift Exposes Critical & High Advisories (`cross-spawn@7.0.6`, `ws@8.22.0`) and Pinned `minimatch@11.0.9`
 
-| Layer A                                  | Layer B                                                       | Observed Mismatch                                                                                                     | Finding ID     |
-| :--------------------------------------- | :------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------- | :------------- |
-| `AuthContext.tsx` (`authorizedFetch`)    | `serverAuth.ts` (`extractSessionTokenFromHeaders`)            | Sends 3-part Firebase `Bearer` + `vr_session` cookie; server picks `Bearer` and rejects 3-part token with `401`.      | `[P0-AUTH-01]` |
-| `src/lib/firestore.ts` (`updateDoc`)     | `firestore.rules` (profile update rule)                       | Client includes `vipRank` in profile updates; rules forbid client `vipRank` mutations (`PERMISSION_DENIED`).          | `[P1-SEC-04]`  |
-| `useDailySystems.ts` (VIP UI)            | `src/server/routes/vipRoutes.ts`                              | VIP UI reads/writes `localStorage` only; never calls live `/api/online/vip/*` endpoints.                              | `[P1-DATA-01]` |
-| `src/game/serverAuth.ts` (`vr_session`)  | `docs/openapi*.yaml`, `asyncapi.yaml`, `AGENTS.md`, `eula.ts` | Runtime cookie is `vr_session`; specs, agent rules, and EULA document `voxel_session`.                                | `[P2-ARCH-01]` |
-| `k8s/base/external-secret.yaml`          | `src/server/coordinationStore.ts`                             | ExternalSecret syncs `REDIS_PASSWORD` / `REDIS_INTERNAL_TLS_URI`; server reads `REDIS_REST_URL` / `REDIS_REST_TOKEN`. | `[P2-OBS-01]`  |
-| `src/db/drizzle.config.ts` (`./drizzle`) | Repository filesystem                                         | Drizzle points to `./drizzle` migrations directory; no `./drizzle` SQL migrations exist.                              | `[P1-PERF-01]` |
-| `AdminConsoleModal.tsx:571`              | `src/middleware/auth.ts` (`/api/db/tickets`)                  | Admin modal calls plain `fetch()` instead of `authorizedFetch()`, omitting required Firebase Bearer header.           | `[P3-UX-01]`   |
+- **Pillar & Status:** Pillar 3 (Security & Supply Chain) / Pillar 6 (CI/CD) · **`[VERIFIED]`**
+- **Location:** `bun.lock`, `package.json:91`
+- **Evidence & Failure Path:**
+  - `bun audit` reports **5 vulnerabilities (1 Critical, 3 High, 1 Low)**:
+    - `cross-spawn@7.0.6` (`eslint > cross-spawn`): 1 Critical (`GHSA-ghv9-86vm-4v8m`) + 2 High (`GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`).
+    - `ws@8.22.0` (`@google/genai > ws`): 1 High (`GHSA-37g9-w4hg-h9qr` — Memory exhaustion DoS via unbounded automatic pong responses in `<8.23.0`).
+    - `minimatch@11.0.9`: 1 Low (`GHSA-3924-r96c-gp9w`).
+  - Meanwhile `package-lock.json` already resolves safe `cross-spawn@7.1.2` and `ws@8.23.2`. `package.json:91` pins `"minimatch": "11.0.9"` in `overrides`, keeping the low advisory open in both `npm audit` and `bun audit`.
+- **Business / Technical Impact:** Any contributor or CI job installing via Bun pulls vulnerable `ws@8.22.0` (DoS risk) and `cross-spawn@7.0.6`, and `bun audit` fails security gates.
+- **Recommended Fix & Verification Test:**
+  - Bump `"minimatch"` in `package.json` `overrides` (or relax to `"^11.0.10"` / patched version), run `npm run lockfile:regenerate && bun update --lockfile-only` (or regenerate `bun.lock` cleanly so `cross-spawn >= 7.1.2` and `ws >= 8.23.2` align across both lockfiles), and add `bun audit --audit-level=high` to `.github/workflows/security_audit.yml`.
+  - **Verification Test:** Confirm both `npm audit --audit-level=low` and `bun audit --audit-level=high` exit `0`.
 
-#### Codebase Hotspots (Size, Complexity & Security Sensitivity)
+#### `P1-PERF-01` — Unbounded PostgreSQL Ledger Read on `GET /api/online/economy/balance`, Unbounded In-Memory Collections, and Unpaginated Commander List
 
-| File                                     | Verified LOC | Risk Profile                   | Primary Concerns                                                                                                      |
-| :--------------------------------------- | :----------: | :----------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
-| `src/App.tsx`                            |   `3,936`    | High (God File / Client Entry) | Central state, rendering, API calls (`authorizedFetch`), high merge-conflict risk.                                    |
-| `src/game/omniverse.ts`                  |   `3,213`    | Medium (Domain Monolith)       | Large simulation & progression ruleset tightly coupled in one module.                                                 |
-| `src/game/proceduralWorld.ts`            |   `3,114`    | Medium (World Gen Monolith)    | Procedural terrain/node generation not shared with server `gather-claim` validation.                                  |
-| `src/components/AdminConsoleModal.tsx`   |   `2,622`    | Medium (RBAC UI)               | Direct `fetch('/api/db/tickets')`, stale `eslint-disable` comments, massive component.                                |
-| `src/components/GameHUD.tsx`             |   `1,699`    | Medium (Live UI)               | High-frequency HUD rendering coupled to broad state props.                                                            |
-| `src/server/routes/progressionRoutes.ts` |    `601`     | Critical (Economy/AuthZ)       | `[P0-ECON-01]` diamond minting, `[P1-SEC-06]` Charge-Safe bypass, `[P1-SEC-04]` fresh-account leaderboard cap bypass. |
-| `src/server/createApp.ts`                |    `550`     | Critical (Server Wiring)       | Sync revocation check, local-disk state boot, missing `pgPool.end()` on shutdown.                                     |
-| `src/server/routes/vipRoutes.ts`         |    `542`     | High (Monetization)            | `[P1-DATA-01]` debit-before-validate diamond loss, `Date.now()` idempotency fallback.                                 |
-| `src/server/wsGateway.ts`                |    `504`     | High (Real-Time Netcode)       | `[P1-SEC-03]` no post-upgrade expiry/revocation/ban checks, `[P2-SEC-01]` no ping/pong reaper.                        |
-| `src/server/routes/economyRoutes.ts`     |    `428`     | High (Financial Ledger)        | Core authoritative currency/market routes affected by `[P0-AUTH-01]` and `[P1-PERF-01]`.                              |
-
-#### Docs vs. Reality Drift Table
-
-| Document / Claim                                                             | Observed Reality in Codebase                                                                | Status       |
-| :--------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ | :----------- |
-| `AGENTS.md:299` ("38 HTTP operations")                                       | `docs/openapi.yaml` defines `45` operations across `10` route modules.                      | `[VERIFIED]` |
-| `docs/openapi.yaml:86`, `asyncapi.yaml:16`, `eula.ts:355` (`voxel_session`)  | `src/game/serverAuth.ts:26` uses `vr_session`.                                              | `[VERIFIED]` |
-| `README.md` (claims strict TypeScript & committed Drizzle migrations)        | `tsconfig.json` lacks `"strict": true`; `./drizzle` folder does not exist.                  | `[VERIFIED]` |
-| `README.md` (outdated test & route counts)                                   | Verified `307` Vitest tests across `57` files and `10` route modules.                       | `[VERIFIED]` |
-| `firestore.rules.test.ts` (presents as Firestore security rule verification) | Pure TypeScript mock re-implementation; never executes `firestore.rules`.                   | `[VERIFIED]` |
-| `k8s/overlays/production/patches/config-patch.yaml:8` (production config)    | Hardcodes `dev-ivy-6v0ns` sandbox project ID; mounts ephemeral `emptyDir` across 3–20 pods. | `[VERIFIED]` |
-
----
-
-### 5. Sequenced Remediation Roadmap
-
-#### Phase A — Fix Before Launch (All P0 + Launch-Blocking P1)
-
-Ordered dependency-first to avoid merge conflicts:
-
-1. **Auth & Identity Foundation (`[P0-AUTH-01]`, `[P1-SEC-02]`, `[P1-SEC-03]`):** Fix `authorizedFetch` / `extractSessionTokenFromHeaders` precedence, prevent unauthenticated guest `commanderId` takeover on `/api/auth/player-session`, wire async Redis revocation with timeouts on HTTP + re-validate session/ban/expiry on `/ws/siege`.
-2. **Economy, VIP & Progression Authority (`[P0-ECON-01]`, `[P1-DATA-01]`, `[P1-SEC-06]`):** Lock down `gather-claim` against arbitrary `nodeId`/diamond minting, make VIP activation validate-before-debit with required idempotency key and wire `useDailySystems.ts` to `/api/online/vip/*`, add Charge-Safe Lock checks to all progression & `/api/db/*` write routes.
-3. **Privacy, Firestore Rules & Emulator Testing (`[P1-SEC-01]`, `[P1-SEC-04]`, `[P1-SEC-05]`, `[P1-TEST-01]`):** Remove `supportTickets` dump from `POST /api/admin/tickets`, key DSAR export/delete by `commanderId`/`uid`, fix `firestore.rules` + client `vipRank` sync + fresh-account leaderboard cap, trim Gmail OAuth scopes to least privilege, and replace mocked `firestore.rules.test.ts` with real Firebase Emulator tests.
-4. **Deployment & Persistence Safety (`[P0-DEPLOY-01]`, `[P1-PERF-01]`, `[P1-PERF-02]`):** Eliminate production multi-replica `emptyDir` split-brain (migrate remaining durable stores to Postgres or pin MVP to 1 replica + PVC), make PostgreSQL ledger appends `O(1)` with indexes & committed Drizzle migrations, convert disk persistence to async queued writes, and switch `/readyz` overrun gate to a sliding window + DB ping.
-
-#### Phase B — First 30 Days / Stabilization (High-Leverage P2)
-
-1. Enable `"strict": true` in `tsconfig.json` and add `typescript-eslint` + `eslint-plugin-react-hooks` to `eslint.config.js` (`[P2-QUAL-01]`).
-2. Align `vr_session` across OpenAPI, AsyncAPI, `AGENTS.md`, and `eula.ts`, and enforce parity in contract tests (`[P2-ARCH-01]`).
-3. Protect `/metrics` and `/api/ops/readiness`, fix `isHttpsRequest` proxy trust, and add WS spectator caps + `ping`/`pong` heartbeat (`[P2-SEC-01]`).
-4. Harden CI/CD & container builds (remove `curl | bash`, pin digests/SHAs, remove `@ryotsu/picomatch` override, patch `minimatch`, move dev deps, call `pgPool.end()` on shutdown) (`[P2-DEPLOY-01]`).
-5. Add React `ErrorBoundary`, lazy-load heavy modals, and add `AbortSignal.timeout` + retries to client `fetch` helpers (`[P2-PERF-01]`).
-6. Add structured JSON logging with `X-Request-Id` and prune dead deps/tables/secrets (`[P2-OBS-01]`).
-
-#### Phase C — Post-Traction Hardening (Remaining P2 + P3)
-
-1. Archive the 208 root `.md` files into `docs/archive/`, sync `README.md` / `AGENTS.md`, and scrub `dev-ivy-6v0ns` from production K8s overlays (`[P2-DOCS-01]`).
-2. Decompose God files (`src/App.tsx`, `omniverse.ts`, `proceduralWorld.ts`, `AdminConsoleModal.tsx`, `GameHUD.tsx`) into cohesive domain modules (`[P2-QUAL-01]`).
-3. Fix `AdminConsoleModal.tsx:571` `authorizedFetch` usage, standardize `{ ok: false, error }` across `src/middleware/auth.ts`, clean up stale `eslint-disable` comments, and document `VOXEL_ECONOMY_BACKEND` (`[P3-UX-01]`, `[P3-HYG-01]`).
+- **Pillar & Status:** Pillar 5 (Performance & Scalability) · **`[VERIFIED]`**
+- **Location:** `src/server/economyService.ts:87-94`, `src/server/routes/authRoutes.ts:110`, `src/server/routes/progressionRoutes.ts:97`, `src/server/routes/onlineRoutes.ts:43-56`
+- **Evidence & Failure Path:**
+  1. `src/server/economyService.ts:87-94` executes `SELECT ... FROM economy_ledger_entries WHERE commander_id = $1 ORDER BY seq ASC` with **no `LIMIT`**, loading every ledger row ever created for a commander into Node.js heap on every `GET /api/online/economy/balance` call (and on every server reload of balances).
+  2. `issuedGuestIds = new Set<string>()` (`authRoutes.ts:110`) and `lastGatherClaimAtByCommander = new Map<string, number>()` (`progressionRoutes.ts:97`) never evict stale entries, leaking memory monotonically over long process uptimes (or under guest-session floods).
+  3. `GET /api/online/status` (`onlineRoutes.ts:43-56`) serializes `Object.values(ctx.store.commanders)` without limit or pagination, growing payload size linearly with total lifetime commanders.
+- **Business / Technical Impact:** Long-lived production pods degrade in p99 latency and eventually OOM under sustained player activity or guest-creation scraping.
+- **Recommended Fix & Verification Test:**
+  - Add `ORDER BY seq DESC LIMIT $2` (e.g., `50`–`200`, reversed in memory for display) to `economyService.getAccount()` and expose cursor pagination if full history is needed.
+  - Replace unbounded `issuedGuestIds` / `lastGatherClaimAtByCommander` with bounded LRU/TTL caches (e.g., max `50,000` entries or TTL sweep matching session/cooldown windows).
+  - Cap and paginate `GET /api/online/status` (`limit` default `50`, max `200`, sorted by `lastSeenAt` desc).
+  - **Verification Test:** Add unit tests asserting `getAccount()` passes a `LIMIT` clause, bounded maps evict old entries beyond cap, and `/api/online/status` respects `limit` bounds.
 
 ---
 
-#### Agent-Ready Fix Batches (Phase A Atomic Execution Plan)
+### Medium (`P2`)
 
-##### Batch 1 — Auth, Guest Takeover & Revocation Integrity (`[P0-AUTH-01]`, `[P1-SEC-02]`, `[P1-SEC-03]`)
+#### `P2-TEST-01` — Low Coverage on Network/DB/Auth Server Modules & Simulated-Logic Firestore Rules Tests
 
-- **Files to Edit:** `src/contexts/AuthContext.tsx`, `src/game/serverAuth.ts`, `src/server/routes/authRoutes.ts`, `src/server/coordinationStore.ts`, `src/server/createApp.ts`, `src/server/wsGateway.ts`, `src/server/serverIntegration.test.ts`, `src/server/wsGateway.test.ts`
-- **Acceptance Tests:**
-  - `authorizedFetch('/api/online/*')` with Firebase sign-in + `vr_session` cookie succeeds (`200`), never looping `401`.
-  - Unauthenticated `POST /api/auth/player-session` with an existing `guest-*` ID cannot hijack that session.
-  - Session revoked in remote Redis store is rejected on another pod instance; banned/logged-out `/ws/siege` client is disconnected within 1 tick/command.
+- **Pillar & Status:** Pillar 4 (Testing, QA & Verification) · **`[VERIFIED]`**
+- **Location:** `src/server/wsGateway.ts` (`8.15%` lines), `src/server/routes/dbRoutes.ts` (`13.31%`), `src/middleware/auth.ts` (`27.45%`, `0%` functions), `src/server/routes/adminRoutes.ts` (`29.39%`), `src/server/routes/onlineRoutes.ts` (`31.60%`), `src/server/routes/authRoutes.ts` (`49.11%`), `src/server/routes/economyRoutes.ts` (`50.70%`), `firestore.rules.test.ts`
+- **Evidence:** `npm run test:coverage` reports `89.85%` global line coverage primarily because pure `src/game/` math modules are heavily tested, masking severe coverage blind spots across HTTP/WS/DB/auth boundary handlers—directly enabling `P0-ECON-PG-01` and `P1-DOS-WS-01` to pass CI. Additionally, `firestore.rules.test.ts` tests a TypeScript re-implementation of rule helpers rather than executing `firestore.rules` in the real Firebase Rules Emulator.
+- **Impact:** Regressions in WebSocket framing, Firebase token middleware, Cloud SQL `/api/db/*` endpoints, admin moderation routes, and real Firestore rule CEL syntax can slip past unit tests undetected.
+- **Recommended Fix & Verification Test:** Add targeted HTTP/WS/middleware tests raising `wsGateway.ts`, `dbRoutes.ts`, `middleware/auth.ts`, and `adminRoutes.ts` above `75%` line/branch coverage, and run real `@firebase/rules-unit-testing` against the Firestore Emulator in `.github/workflows/ci.yml` (where Java is available).
 
-##### Batch 2 — Economy, VIP Atomicity & Charge-Safe Lockdown (`[P0-ECON-01]`, `[P1-DATA-01]`, `[P1-SEC-06]`)
+#### `P2-SEC-01` — Client-Writable Authoritative Progression Fields & Partial Array Validation in `firestore.rules`
 
-- **Files to Edit:** `src/server/routes/progressionRoutes.ts`, `src/server/routes/vipRoutes.ts`, `src/server/routes/dbRoutes.ts`, `src/hooks/useDailySystems.ts`, `src/server/serverIntegration.test.ts`
-- **Acceptance Tests:**
-  - `gather-claim` rejects fabricated `nodeId`s, enforces per-commander cooldowns, bounds map size, and blocks unauthorized diamond minting.
-  - Failed `POST /api/online/vip/activate` (`409`) never debits diamonds; missing `idempotencyKey` returns `400`; VIP UI calls `/api/online/vip/*`.
-  - Active Charge-Safe Lock returns `423` on `hero-summon`, `hero-ascend`, `gather-claim`, `leaderboard/sync`, `PUT /api/db/profile`, and `PUT /api/db/save`.
+- **Pillar & Status:** Pillar 3 (Security) / Pillar 1 (Architecture) · **`[VERIFIED]`**
+- **Location:** `firestore.rules:124-135` (`isValidCodexIdList`), `firestore.rules:326-341` (`users/{uid}/public/profile`), `firestore.rules:383-400` (`users/{uid}/saves/{saveId}`)
+- **Evidence:**
+  1. `isValidCodexIdList()` (`lines 124-135`) checks only `ids[0]` and `ids[ids.size() - 1]` (`size <= 64`), leaving interior elements `ids[1..62]` completely unvalidated (an authenticated user can inject arbitrary nested maps or oversized strings inside the array).
+  2. Authenticated owners can directly write `castleLevel` (`0..100`), `cultivationRealmIndex` (`0..22`), and `garrisonTroopsWire` (up to 18 digits) to both `users/{uid}/public/profile` and `users/{uid}/saves/{saveId}`.
+- **Impact:** Any signed-in player with a browser console can forge max-level (`castleLevel: 100`, `1,000T` troops) Firestore profiles and cloud saves without playing, undermining leaderboard/social integrity whenever Firestore state is surfaced.
+- **Recommended Fix & Verification Test:** Move authoritative `public/profile` and competitive save writes behind server-side Admin SDK routes (making Firestore client rules read-only for progression stats), or validate bounded monotonic deltas server-side; for `isValidCodexIdList`, store codex unlocks as a bounded map or validate fixed-size keys / server-mediated writes. Verify with Firebase Rules Emulator tests.
 
-##### Batch 3 — Privacy, Firestore Rules, Emulator Suite & Gmail Scopes (`[P1-SEC-01]`, `[P1-SEC-04]`, `[P1-SEC-05]`, `[P1-TEST-01]`)
+#### `P2-QUAL-01` — Monolithic God-Files, Missing TypeScript/React ESLint Rules, and Timeout-Free Raw `fetch()` Calls
 
-- **Files to Edit:** `src/server/routes/adminRoutes.ts`, `src/server/routes/privacyRoutes.ts`, `src/server/routes/progressionRoutes.ts`, `src/lib/firestore.ts`, `firestore.rules`, `firestore.rules.test.ts`, `src/lib/gmail.ts`, `src/lib/firebase.ts`, `src/server/serverIntegration.test.ts`
-- **Acceptance Tests:**
-  - `POST /api/admin/tickets` returns only the created ticket; Guest B DSAR export/delete cannot read or delete Guest A's tickets.
-  - Real Firestore Emulator tests verify `vipRank`-free profile updates succeed, client leaderboard spoofing is denied, and all array elements in `isValidCodexIdList` are checked.
-  - Fresh-account `/api/online/leaderboard/sync` clamps `castleLevel` to `1`.
-  - Gmail OAuth scope list excludes `https://mail.google.com/` and `gmail.settings.sharing`.
+- **Pillar & Status:** Pillar 2 (Code Quality & Maintainability) · **`[VERIFIED]`**
+- **Location:** `src/App.tsx` (`3,939` LOC), `src/game/omniverse.ts` (`3,213`), `src/game/proceduralWorld.ts` (`3,114`), `src/game/cultivationMath.ts` (`2,623`), `src/components/AdminConsoleModal.tsx` (`2,616`), `src/components/CultivationModal.tsx` (`2,376`); `eslint.config.js`; raw `fetch()` in `src/components/AdminConsoleModal.tsx`, `src/components/ClanTerritoryMap.tsx`, `src/lib/gmail.ts`, `src/hooks/useUsbJuiceJackGuard.ts`
+- **Evidence:** Six files hold `>17,800` lines (~17% of the entire codebase), increasing merge-conflict and state-coupling risk. `eslint.config.js` configures **only** `@firebase/eslint-plugin-security-rules` on `firestore.rules`, so React hooks (`exhaustive-deps`), TypeScript lint rules, and accessibility lints do not run on any of the 185 TS/TSX files. Meanwhile, `18+` client `fetch()` calls bypass `src/lib/apiClient.ts` and omit `AbortSignal.timeout`.
+- **Impact:** Slows onboarding/refactoring, risks subtle stale-closure bugs in React 19 hooks, and allows hung network calls to stall modal UI states indefinitely.
+- **Recommended Fix & Verification Test:** Add `typescript-eslint` + `eslint-plugin-react-hooks` to `eslint.config.js`, route raw `fetch()` calls through `apiClient.ts` (or attach `AbortSignal.timeout(15_000)`), and continue extracting cohesive hooks/subcomponents from `src/App.tsx` and `AdminConsoleModal.tsx`.
 
-##### Batch 4 — Production Persistence, Postgres `O(1)` Ledger & Async Readiness (`[P0-DEPLOY-01]`, `[P1-PERF-01]`, `[P1-PERF-02]`)
+#### `P2-ARCH-01` — Split Persistence Architecture (`online_realm_state.json` vs. Cloud SQL), Unused `realm_snapshots` Table, and `Recreate` Rollout Downtime
 
-- **Files to Edit:** `k8s/base/deployment.yaml`, `k8s/overlays/production/patches/deployment-patch.yaml`, `src/db/schema.ts`, `src/db/economyRepository.ts`, `src/db/drizzle.config.ts`, `drizzle/*` (generated SQL migrations), `src/game/serverPersistence.ts`, `src/game/serverHardening.ts`, `src/server/routes/healthRoutes.ts`, `src/server/createApp.ts`
-- **Acceptance Tests:**
-  - K8s production config eliminates multi-replica `emptyDir` split-brain.
-  - `economyRepository.ts` appends ledger entries in `O(1)` (`LIMIT 1` / cached tail hash) with composite index on `(commander_id, seq)` and committed SQL migrations.
-  - Persistence uses async non-blocking I/O; `/readyz` uses sliding-window overrun health + DB ping and recovers automatically after transient spikes.
+- **Pillar & Status:** Pillar 1 (Architecture) / Pillar 6 (DevOps) · **`[VERIFIED]`**
+- **Location:** `k8s/base/deployment.yaml:13-22`, `k8s/overlays/production/patches/deployment-patch.yaml`, `src/db/schema.ts:124` (`realmSnapshots`), `src/server/createApp.ts`
+- **Evidence:** Production deployment intentionally pins `replicas: 1` with `strategy.type: Recreate` over a `ReadWriteOnce` PVC—correctly avoiding split-brain for `EARLY_MVP`, but guaranteeing full service downtime on every rollout and capping horizontal scaling at 1 pod. Only `economy_accounts` / `economy_ledger_entries` and `/api/db/*` tables live in Cloud SQL; `vipSubscriptions`, `heroesByCommander`, `moderatedPlayers`, `supportTickets` (admin route), `chargeSafeLocks`, and `leaderboardEntries` still live in pod-local `online_realm_state.json`. Meanwhile, `realm_snapshots` (`src/db/schema.ts:124`) is defined in PostgreSQL schema and checked by `migrationCheck.test.ts`, but zero runtime files read or write it.
+- **Impact:** Every deploy drops all active `/ws/siege` players; moving to `replicas >= 2` later requires migrating the remaining JSON-backed domains into PostgreSQL and replacing `ctx.store` mutations with shared persistence.
+- **Recommended Fix & Verification Test:** For Beta/GA (Phase B/C), persist VIP subscriptions, heroes, moderation, charge-safe locks, and leaderboards in Cloud SQL (leveraging or removing the unused `realm_snapshots` table), then switch to `RollingUpdate` with `replicas >= 2` and Redis Pub/Sub WS fan-out.
+
+#### `P2-INFRA-01` — Unpinned Floating Docker/CI Tool Tags, Node 22 vs. 26 Skew, and Missing Cloud SQL Proxy Sidecar vs. NetworkPolicy
+
+- **Pillar & Status:** Pillar 6 (DevOps, Infrastructure & CI/CD) · **`[VERIFIED]`**
+- **Location:** `Dockerfile:12, 34, 48`, `.github/workflows/ci.yml:32, 91, 146`, `k8s/base/redis.yaml:37, 104`, `k8s/base/deployment.yaml`, `k8s/base/networkpolicy.yaml:75-80`
+- **Evidence:**
+  1. `Dockerfile` uses floating tags (`node:26-alpine`, `nginx:1.31-alpine`) without immutable `@sha256:` digests; `ci.yml:146` installs `npm install -g @playwright/cli` without a version pin.
+  2. CI and Docker target Node `26`, while local development (`package.json` `engines.node >=22.0.0`, workspace container `v22.23.5`) runs Node `22`.
+  3. `k8s/base/networkpolicy.yaml:75-80` permits egress only to TCP `443`, `3307` (Cloud SQL Auth Proxy), and `8080` (Redis REST)—blocking direct PostgreSQL TCP `5432`—yet neither `k8s/base/deployment.yaml` nor `k8s/overlays/production/patches/deployment-patch.yaml` defines a `cloud-sql-proxy` sidecar container (`CLOUD_SQL_INSTANCE_CONNECTION_NAME` is configured in `config-patch.yaml` without a consumer in the pod spec).
+- **Impact:** Non-reproducible container/CI builds and a high likelihood of immediate PostgreSQL connection failure (`ECONNREFUSED` / network timeout) on first GKE deployment unless the Cloud SQL Auth Proxy sidecar is added or private-IP `5432` egress is explicitly allowed.
+- **Recommended Fix & Verification Test:** Pin base images by `@sha256:` digest and `@playwright/cli@<exact>`, align `.nvmrc` / CI / Docker Node versions, and add the `gcr.io/cloud-sql-connectors/cloud-sql-proxy` sidecar container (listening on `127.0.0.1:5432`, egressing TCP `3307`) to `k8s/base/deployment.yaml`.
+
+#### `P2-DOCS-01` — Root Markdown Sprawl (`208` Files), `AGENTS.md` Operation Count Drift, and Prior `AUDIT_REPORT.md` Self-Contradiction
+
+- **Pillar & Status:** Pillar 7 (Documentation, DX & Onboarding) · **`[VERIFIED]`**
+- **Location:** Repository root (`208` `.md` files), `AGENTS.md:274, 281`, prior `AUDIT_REPORT.md`
+- **Evidence:** `208` markdown files sit directly in the repository root (many legacy design drafts with spaces in filenames such as `in-game- economy -marketplace.md`), diluting navigation for engineers and AI agents. `AGENTS.md:274, 281` still lists `38 Express 5 HTTP operations` and omits `progressionRoutes.ts` and `usbGuardRoutes.ts` (live Express + `docs/openapi.yaml` have `45` operations). Prior `AUDIT_REPORT.md` was self-contradictory (top header claimed `READY / 0 P0 / 0 P1` while lower sections still contained old `P0`/`P1` findings; replaced cleanly by this fresh report).
+- **Impact:** Causes contributor and AI-agent confusion over canonical architecture specs versus historical design notes.
+- **Recommended Fix & Verification Test:** Archive non-canonical design notes under `docs/archive/` (leaving only canonical root files like `README.md`, `AGENTS.md`, `AUDIT_REPORT.md`, `DEPLOYMENT.md`, `SECURITY.md`, `EULA.md`, `LEGAL.md`, `LICENSE.md`, `CHANGELOG.md`) and update `AGENTS.md` Section 10 to reflect all 45 live HTTP operations across 10 route modules.
 
 ---
 
-### 6. Pre-Launch / Release Sign-Off Gate
+### Low (`P3`)
 
-Verdict flipped from `BLOCKED` to **`READY` (for `EARLY_MVP` single-replica PVC launch)** with all objective criteria verified below:
+#### `P3-SEC-01` — Reduced Guest ID Entropy (`44 bits`), Missing Charge-Safe Check on `POST /api/online/sync`, and Raw `NODE_ENV` Check in `healthRoutes.ts`
 
-- [x] **Auth Interoperability:** Signed-in Google/Firebase users succeed (`HTTP 200`) on `/api/online/*` endpoints via `authorizedFetch`, and `/api/auth/player-session` blocks unauthenticated `guest-*` ID takeover with `403` + server-random guest IDs (`[P0-AUTH-01]`, `[P1-SEC-02]`).
-- [x] **Economy & Monetization Integrity:** `gather-claim` validates against `AUTHORITATIVE_WORLD_NODES` and enforces per-commander cooldowns; VIP activation validates before debiting and requires caller-supplied `idempotencyKey`; VIP UI hydrates & mutates via `/api/online/vip/*` (`[P0-ECON-01]`, `[P1-DATA-01]`).
-- [x] **Revocation & Charge-Safe Enforcement:** Cross-replica Redis revocation is hydrated asynchronously with a 1.5s timeout before HTTP routes; `/ws/siege` disconnects expired, revoked, or banned sockets and runs 30s `ping`/`pong` idle reaping; Charge-Safe Lock returns `423` on progression and `/api/db/*` writes (`[P1-SEC-03]`, `[P1-SEC-06]`, `[P2-SEC-01]`).
-- [x] **Privacy & Least Privilege:** `POST /api/admin/tickets` returns only the created ticket; DSAR export/delete isolates guests by `commanderId`/`uid`; Gmail OAuth removed 9 over-privileged scopes (`https://mail.google.com/`, `gmail.settings.sharing`, etc.) via `remove_oauth` (`[P1-SEC-01]`, `[P1-SEC-05]`).
-- [x] **Database Rules & Migration Safety:** Hardened `firestore.rules` passed `eslint firestore.rules` (`@firebase/eslint-plugin-security-rules`), client-payload parity tests in `firestore.rules.test.ts`, and live `DeployRules` deployment; client `vipRank` `PERMISSION_DENIED` fixed; `economy_ledger_entries` hydration bounded (`LIMIT 200`) with live Cloud SQL `ON DELETE CASCADE` FKs and composite indexes applied via `UpdateSchema` (`[P1-SEC-04]`, `[P1-PERF-01]`). _(Note: JVM Firebase Emulator execution for `[P1-TEST-01]` remains a CI-runner enhancement because no JVM runtime is installed in this container.)_
-- [x] **Deployment & Event-Loop Stability:** K8s production mounts durable PVC (`voxel-realms-data-pvc`) with single-replica `Recreate` topology (`replicas: 1`, `minReplicas: 1`, `maxReplicas: 1`), disk saves use non-blocking async coalescing I/O, `/readyz` checks rolling tick overruns + PostgreSQL health, and graceful shutdown calls `pgPool.end()` (`[P0-DEPLOY-01]`, `[P1-PERF-02]`, `[P2-DEPLOY-01]`).
-- [x] **Clean Green Verification Suite:** `npm run lockfile:verify`, `npx tsc --noEmit` (`"strict": true`), `npm run lint:rules`, `npm run format:check`, `npm test` (`308/308` passing across `57` files), `npm run build`, `npm run verify:ops` (`1020.6 req/s`, `p95=41.3ms`, `0` tick overruns), and C++20 tests all exit `0`.
+- **Pillar & Status:** Pillar 3 (Security) · **`[VERIFIED]`**
+- **Location:** `src/server/routes/authRoutes.ts:154`, `src/server/routes/onlineRoutes.ts:58-70`, `src/server/routes/healthRoutes.ts:26`
+- **Evidence:**
+  1. `authRoutes.ts:154` generates guest IDs with `crypto.randomUUID().slice(0, 12)`, which includes the hyphen at index 8—leaving only 11 hex characters (`44` bits of entropy).
+  2. `POST /api/online/sync` mutates commander state without checking `ctx.requireChargeSafeUnlocked(req, res, session.commanderId)` (unlike economy, VIP, and progression routes).
+  3. `healthRoutes.ts:26` checks `process.env.NODE_ENV !== 'production'` directly rather than `ctx.securityConfig.isProduction`.
+- **Recommended Fix & Verification Test:** Replace `.slice(0, 12)` with `crypto.randomBytes(12).toString('hex')` (`96` bits), enforce `requireChargeSafeUnlocked` on `/api/online/sync` if lock-mode should freeze state sync, and read `ctx.securityConfig.isProduction` in `healthRoutes.ts`.
+
+#### `P3-INFRA-01` — Duplicate Legacy `k8s/*.yaml` Manifests Outside `k8s/base/`
+
+- **Pillar & Status:** Pillar 6 (DevOps & Infrastructure) · **`[VERIFIED]`**
+- **Location:** `k8s/external-secret.yaml`, `k8s/networkpolicy.yaml`, `k8s/pod-monitor.yaml`, `k8s/service-monitor.yaml` vs. `k8s/base/*`
+- **Evidence:** Four manifests exist both at `k8s/*.yaml` and inside `k8s/base/*.yaml` (referenced by Kustomize overlays).
+- **Recommended Fix & Verification Test:** Delete the duplicate root `k8s/*.yaml` copies (or replace with a pointer in `k8s/README.md`) so Kustomize `k8s/base/` + `k8s/overlays/*` is the single source of truth.
+
+---
+
+## 4. Cross-Layer Risk & Hotspot Map
+
+### End-to-End Trace & Contract Mismatches
+
+| User / System Flow                  | Frontend / Caller                                         | API / WS / Rules Boundary                             | Persistence / Infra Layer                                                     | Verified Mismatch / Gap                                                                                                                                                                   |
+| :---------------------------------- | :-------------------------------------------------------- | :---------------------------------------------------- | :---------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Economy Mutation (>200 Tx)**      | `src/lib/apiClient.ts` → `/api/online/economy/*`          | `economyRoutes.ts` → `economyService.ts`              | `src/db/economyRepository.ts` (`economy_accounts` + `economy_ledger_entries`) | **`P0-ECON-PG-01`:** Hydrates only 200 rows; `ON CONFLICT DO NOTHING` ignores `rowCount === 0` while `UPDATE economy_accounts` still commits.                                             |
+| **VIP Activate & Daily Stipend**    | `src/hooks/useDailySystems.ts` (`hasServerSession` wired) | `src/server/routes/vipRoutes.ts`                      | `ctx.store.vipSubscriptions` (JSON) + `economyService` (PG/Disk)              | **`P1-RACE-01`:** Concurrent requests race across async `mutateAccount()`; missing `try/catch`; stipend state written before 6-resource credit loop.                                      |
+| **Hero Summon & Node Gather**       | `src/App.tsx` → `/api/online/progression/*`               | `src/server/routes/progressionRoutes.ts`              | `ctx.store` (JSON) + `economyService` (PG/Disk)                               | **`P1-RACE-01`:** Pity/cooldown/node capacity read before `await mutateAccount()`, enabling concurrent duplicate pulls/harvests; `lastGatherClaimAtByCommander` unbounded (`P1-PERF-01`). |
+| **20Hz Real-Time Siege WS**         | `src/components/GameCanvas.tsx` → `/ws/siege`             | `src/server/wsGateway.ts`                             | In-memory sector peers + `20Hz` loop                                          | **`P1-DOS-WS-01`:** Unauthenticated `{}` frame falls through to `line 601` and broadcasts full snapshot to entire sector (`8.15%` test coverage).                                         |
+| **DSAR Privacy Export (GDPR/CCPA)** | Account export action                                     | `GET /api/online/account/export` (`privacyRoutes.ts`) | `ctx.store.economyAccounts` (Disk) vs. PostgreSQL `economy_accounts`          | **`P1-PRIV-01`:** Reads disk store synchronously; returns `economyAccount: null` in Postgres mode (while `DELETE` properly clears Postgres).                                              |
+| **Production Telemetry & Alerts**   | Prometheus Operator                                       | `GET /metrics` (`healthRoutes.ts`)                    | `ServiceMonitor` & `PodMonitor` (`k8s/base/`)                                 | **`P1-OBS-01`:** Server requires `Bearer VOXEL_METRICS_TOKEN`; K8s monitors send no auth → 100% `401` scrape failures.                                                                    |
+| **GKE Pod → Cloud SQL PostgreSQL**  | `src/db/index.ts` (`SQL_HOST`)                            | `k8s/base/networkpolicy.yaml`                         | `k8s/base/deployment.yaml` + `config-patch.yaml`                              | **`P2-INFRA-01`:** `NetworkPolicy` allows TCP `3307` (Cloud SQL Auth Proxy) and blocks `5432`, but no `cloud-sql-proxy` sidecar exists in `deployment.yaml`.                              |
+| **Firebase Cloud Profile & Saves**  | `src/lib/firestore.ts` (omits `vipRank` on update)        | `firestore.rules`                                     | Cloud Firestore                                                               | **`P2-SEC-01`:** Rules still permit client writes to `castleLevel`, `cultivationRealmIndex`, `garrisonTroopsWire`, and unvalidated middle array entries in `isValidCodexIdList`.          |
+
+### Codebase Hotspots (Churn / Size / Risk)
+
+| File                                     |   LOC   |    Coverage (Lines)    | Primary Risk                                                                |
+| :--------------------------------------- | :-----: | :--------------------: | :-------------------------------------------------------------------------- |
+| `src/App.tsx`                            | `3,939` |     N/A (UI root)      | Massive state hub; high regression blast radius (`P2-QUAL-01`)              |
+| `src/game/omniverse.ts`                  | `3,213` |        `97.9%`         | Monolithic lore/cosmology kernel (`P2-QUAL-01`)                             |
+| `src/game/proceduralWorld.ts`            | `3,114` |        `95.6%`         | Dense terrain/voxel generation module (`P2-QUAL-01`)                        |
+| `src/components/AdminConsoleModal.tsx`   | `2,616` |        N/A (UI)        | Huge admin surface + raw timeout-free `fetch()` (`P2-QUAL-01`)              |
+| `src/server/wsGateway.ts`                |  `662`  |      **`8.15%`**       | Live unauthenticated amplification DoS (`P1-DOS-WS-01`, `P2-TEST-01`)       |
+| `src/db/economyRepository.ts`            |  `303`  |        `91.4%`         | Silent double-credit after 200 rows (`P0-ECON-PG-01`)                       |
+| `src/server/routes/vipRoutes.ts`         |  `551`  |        `84.8%`         | Async TOCTOU + uncaught awaits + partial stipend commit (`P1-RACE-01`)      |
+| `src/server/routes/progressionRoutes.ts` |  `583`  |        `82.3%`         | Async TOCTOU on summons/gather + unbounded map (`P1-RACE-01`, `P1-PERF-01`) |
+| `src/server/routes/dbRoutes.ts`          |  `222`  |      **`13.31%`**      | Thin test coverage across PostgreSQL REST CRUD endpoints (`P2-TEST-01`)     |
+| `src/middleware/auth.ts`                 |  `51`   | **`27.45%`** (`0%` fn) | Untested Firebase ID-token Express middleware (`P2-TEST-01`)                |
+
+### Documentation vs. Reality Drift
+
+| Document                                            | Claimed State                                                              | Verified Codebase Reality                                                                                                                   |
+| :-------------------------------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AGENTS.md` (`lines 274, 281`)                      | "38 Express 5 HTTP operations" across 8 route modules                      | **45** Express 5 HTTP operations across **10** route modules (`progressionRoutes.ts` and `usbGuardRoutes.ts` added since table was written) |
+| Prior `AUDIT_REPORT.md`                             | Header claimed `READY (0 P0 / 0 P1)` while body listed old `P0`/`P1` items | Superseded by this fresh report (`BLOCKED`: `1 P0`, `6 P1`, `6 P2`, `2 P3`)                                                                 |
+| `k8s/overlays/production/patches/config-patch.yaml` | Configures `CLOUD_SQL_INSTANCE_CONNECTION_NAME` for Cloud SQL Proxy        | `k8s/base/deployment.yaml` does not mount a `cloud-sql-proxy` sidecar container (`P2-INFRA-01`)                                             |
+| `src/db/schema.ts` vs. `README.md`                  | Declares `realm_snapshots` table alongside 7 core tables                   | `realm_snapshots` is never read or written by runtime server code (`P2-ARCH-01`)                                                            |
+| `README.md` (`line 33`)                             | "PII export/delete verified across JSON, PostgreSQL & Firestore"           | `DELETE` clears PostgreSQL, but `GET /api/online/account/export` omits PostgreSQL economy data (`P1-PRIV-01`)                               |
+
+---
+
+## 5. Sequenced Remediation Roadmap
+
+### Phase A — Fix Before Launch (`EARLY_MVP` Blockers — All `P0` & `P1`)
+
+1. **Fix `P0-ECON-PG-01`:** Enforce database-level idempotency check (`SELECT` before `mutate()` + verify `INSERT ... ON CONFLICT DO NOTHING` `rowCount === 1`, rolling back and returning replay on `0`) inside `src/db/economyRepository.ts`.
+2. **Fix `P1-DOS-WS-01`:** Guard `ctx.broadcastToSector(...)` in `src/server/wsGateway.ts` behind `if (stateMutated)` so unauthenticated/invalid frames never trigger sector broadcasts.
+3. **Fix `P1-RACE-01`:** Add per-commander async mutex serialization around composite mutations in `vipRoutes.ts` and `progressionRoutes.ts`, wrap all `vipRoutes.ts` `mutateAccount` calls in `try/catch`, and commit stipend state only after all resource credits succeed.
+4. **Fix `P1-PRIV-01`:** Make `GET /api/online/account/export` async and load authoritative economy data via `await ctx.economyService.getAccount(session.commanderId)`.
+5. **Fix `P1-OBS-01`:** Add `authorization.credentials` (`voxel-realms-secrets` / `VOXEL_METRICS_TOKEN`) to `k8s/base/service-monitor.yaml` and `k8s/base/pod-monitor.yaml`, and switch `healthRoutes.ts:26` to `ctx.securityConfig.isProduction`.
+6. **Fix `P1-SUPPLY-01`:** Update `minimatch` override in `package.json`, sync `bun.lock` so `cross-spawn >= 7.1.2` and `ws >= 8.23.2`, and enforce `bun audit --audit-level=high` in CI.
+7. **Fix `P1-PERF-01`:** Add `LIMIT` to `economyService.getAccount()`, bound `issuedGuestIds` and `lastGatherClaimAtByCommander` with LRU/TTL eviction, and paginate `GET /api/online/status`.
+
+### Phase B — First 30 Days (Beta Stability, Security Hardening & Coverage)
+
+1. **Fix `P2-INFRA-01` & `P3-INFRA-01`:** Add `cloud-sql-proxy` sidecar to `k8s/base/deployment.yaml`, pin Docker base images by `@sha256:` digest and `@playwright/cli` by exact version, align Node LTS version across local/CI/Docker, and delete duplicate root `k8s/*.yaml` files.
+2. **Fix `P2-TEST-01`:** Raise test coverage on `wsGateway.ts`, `dbRoutes.ts`, `middleware/auth.ts`, `adminRoutes.ts`, and `onlineRoutes.ts` above `75%`, and run real Firebase Rules Emulator tests in CI.
+3. **Fix `P2-SEC-01` & `P3-SEC-01`:** Lock down client-writable progression stats and `isValidCodexIdList` in `firestore.rules`; upgrade guest IDs to 96-bit `crypto.randomBytes(12).toString('hex')` and align Charge-Safe checks on `/api/online/sync`.
+4. **Fix `P2-DOCS-01`:** Archive legacy root `.md` design notes into `docs/archive/` and update `AGENTS.md` Section 10 to all 45 live HTTP operations.
+
+### Phase C — Post-Traction Hardening (Multi-Pod Scale & Codebase Ergonomics)
+
+1. **Fix `P2-ARCH-01`:** Migrate remaining `online_realm_state.json` domains (`vipSubscriptions`, `heroesByCommander`, `moderatedPlayers`, `supportTickets`, `chargeSafeLocks`, `leaderboardEntries`) to PostgreSQL, resolve/remove unused `realm_snapshots`, and transition Kubernetes from `replicas: 1 / Recreate` to `replicas >= 2 / RollingUpdate` with Redis Pub/Sub WS fan-out.
+2. **Fix `P2-QUAL-01`:** Enable `typescript-eslint` + `eslint-plugin-react-hooks` across `src/`, add timeouts to remaining raw `fetch()` calls, and split `src/App.tsx` and `AdminConsoleModal.tsx` into modular slices.
+
+### Agent-Ready Fix Batches
+
+|                           Batch                            | Findings Covered                                          | Exact Target Files                                                                                                                                                                                                                                                                                                       | Acceptance Criteria / Verification                                                                                                                                                                                              |
+| :--------------------------------------------------------: | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|          **Batch 1 (Economy & Concurrency Core)**          | `P0-ECON-PG-01`, `P1-RACE-01`, `P1-PERF-01`               | `src/db/economyRepository.ts`, `src/server/economyService.ts`, `src/server/createApp.ts`, `src/server/routes/vipRoutes.ts`, `src/server/routes/progressionRoutes.ts`, `src/server/routes/authRoutes.ts`, `src/server/routes/onlineRoutes.ts`, `src/db/economyRepository.test.ts`, `src/server/serverIntegration.test.ts` | Replay of transaction `#1` after 205 entries triggers `ROLLBACK` with zero `UPDATE`; concurrent `Promise.all` VIP/summon/gather tests serialize with zero double-spend; `getAccount()` uses `LIMIT`; `npm run validate` passes. |
+|        **Batch 2 (WS DoS, Privacy & Supply Chain)**        | `P1-DOS-WS-01`, `P1-PRIV-01`, `P1-SUPPLY-01`, `P3-SEC-01` | `src/server/wsGateway.ts`, `src/server/routes/privacyRoutes.ts`, `src/server/routes/healthRoutes.ts`, `src/server/routes/onlineRoutes.ts`, `package.json`, `package-lock.json`, `bun.lock`, `.github/workflows/security_audit.yml`, `src/server/serverIntegration.test.ts`                                               | Unauth `{}` WS frame yields `0` sector broadcasts; Postgres DSAR export returns non-null `economyAccount`; `npm audit` and `bun audit --audit-level=high` exit `0`; `wsGateway.ts` coverage >70%.                               |
+| **Batch 3 (K8s Observability, Cloud SQL Proxy & Hygiene)** | `P1-OBS-01`, `P2-INFRA-01`, `P3-INFRA-01`, `P2-DOCS-01`   | `k8s/base/service-monitor.yaml`, `k8s/base/pod-monitor.yaml`, `k8s/base/deployment.yaml`, `Dockerfile`, `.github/workflows/ci.yml`, `AGENTS.md`, `src/server/infraManifests.test.ts` (delete duplicate `k8s/*.yaml`)                                                                                                     | `ServiceMonitor` & `PodMonitor` authenticate via `VOXEL_METRICS_TOKEN`; `cloud-sql-proxy` sidecar wired; Docker tags digest-pinned; `AGENTS.md` reflects 45 ops; `npm run validate && npm run verify:ops` pass.                 |
+| **Batch 4 (Firestore Rules, ESLint & Coverage Expansion)** | `P2-TEST-01`, `P2-SEC-01`, `P2-QUAL-01`                   | `firestore.rules`, `firestore.rules.test.ts`, `eslint.config.js`, `src/middleware/auth.test.ts`, `src/server/routes/dbRoutes.test.ts`, `src/components/AdminConsoleModal.tsx`, `src/lib/gmail.ts`                                                                                                                        | `wsGateway`/`dbRoutes`/`middleware/auth`/`adminRoutes` >75% coverage; real Firebase Rules Emulator green in CI; TS/React ESLint green; `AbortSignal.timeout` on all client fetches.                                             |
+
+---
+
+## 6. Pre-Launch / Release Sign-Off Gate
+
+- [ ] **`[P0-ECON-PG-01]` Resolved & Proven:** PostgreSQL idempotency check prevents duplicate balance updates after >200 ledger entries, verified by automated regression test.
+- [ ] **`[P1-DOS-WS-01]` Resolved & Proven:** Unauthenticated/invalid `/ws/siege` frames never trigger `S2C_FULL_SIEGE_SNAPSHOT` broadcasts, verified by multi-peer WebSocket test.
+- [ ] **`[P1-RACE-01]` Resolved & Proven:** Per-commander async locking protects VIP activation, VIP stipends, hero summons, and node harvests; all `vipRoutes.ts` awaits handle errors cleanly without partial commits.
+- [ ] **`[P1-OBS-01]` Resolved & Proven:** `ServiceMonitor` and `PodMonitor` authenticate with `VOXEL_METRICS_TOKEN` and return `200 OK` scrapes against production-mode `/metrics`.
+- [ ] **`[P1-PRIV-01]` Resolved & Proven:** `GET /api/online/account/export` returns complete PostgreSQL `economyAccount` balances and ledger entries when `VOXEL_ECONOMY_BACKEND=postgres`.
+- [ ] **`[P1-SUPPLY-01]` Resolved & Proven:** `npm audit --audit-level=high` and `bun audit --audit-level=high` both exit `0` with `package-lock.json` and `bun.lock` synchronized.
+- [ ] **`[P1-PERF-01]` Resolved & Proven:** `economyService.getAccount()` enforces bounded SQL `LIMIT`, in-memory tracking maps have TTL/LRU caps, and `GET /api/online/status` is paginated.
+- [ ] **Infrastructure Connectivity Verified:** Staging GKE rollout passes with `cloud-sql-proxy` sidecar (or explicit private-IP PostgreSQL egress) and real `kustomize build` validation.
+- [ ] **Full Validation Gate Green:** `npm run validate`, `npm run verify:ops`, `npm run verify:e2e`, real Firebase Rules Emulator test suite, and strict C++20 tests all exit `0`.

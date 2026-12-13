@@ -134,7 +134,7 @@ struct alignas(kCacheLineBytes) SoaCohortStore final {
         facingRad.push_back(0.0F);
         moveSpeedMps.push_back(speedMps);
         troopCount.push_back(count);
-        troopTier.push_back(std::clamp<uint8_t>(tier, 1U, 20U));
+        troopTier.push_back(std::clamp<uint8_t>(tier, uint8_t{1U}, uint8_t{20U}));
         branch.push_back(b);
         formation.push_back(fmt);
         posture.push_back(CohortPosture::Marching);
@@ -221,7 +221,8 @@ class AuthoritativeWorldSimulator final {
         cohorts.targetZ[index] = newTargetZ;
         if (cohorts.formation[index] != newFormation) {
             cohorts.formation[index] = newFormation;
-            cohorts.dirtyMask[index] |= static_cast<uint8_t>(1U << 3U); // FORMATION_OR_POSTURE
+            cohorts.dirtyMask[index] =
+                static_cast<uint8_t>(cohorts.dirtyMask[index] | (1U << 3U)); // FORMATION_OR_POSTURE
         }
         cohorts.posture[index] = CohortPosture::Marching;
     }
@@ -251,14 +252,16 @@ class AuthoritativeWorldSimulator final {
                 cohorts.posX[i] += nx * step;
                 cohorts.posZ[i] += nz * step;
                 cohorts.facingRad[i] = std::atan2(nx, nz);
-                cohorts.dirtyMask[i] |= static_cast<uint8_t>((1U << 0U) | (1U << 1U) | (1U << 2U));
+                cohorts.dirtyMask[i] =
+                    static_cast<uint8_t>(cohorts.dirtyMask[i] | (1U << 0U) | (1U << 1U) | (1U << 2U));
 
                 ++movedCount;
                 movingTroops += cohorts.troopCount[i];
             } else if (cohorts.velX[i] != 0.0F || cohorts.velZ[i] != 0.0F) {
                 cohorts.velX[i] = 0.0F;
                 cohorts.velZ[i] = 0.0F;
-                cohorts.dirtyMask[i] |= static_cast<uint8_t>(1U << 1U); // VELOCITY zeroed
+                cohorts.dirtyMask[i] =
+                    static_cast<uint8_t>(cohorts.dirtyMask[i] | (1U << 1U)); // VELOCITY zeroed
             }
 
             aoiGrid.insertEntity(i, cohorts.posX[i], cohorts.posZ[i]);

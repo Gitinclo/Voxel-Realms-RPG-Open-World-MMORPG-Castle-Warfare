@@ -3,7 +3,7 @@
 **Last Updated:** `12/12/2026`  
 **Target Game Launch Date:** `30/03/2030` (`2030-03-30`)  
 **Canonical Maturity Status:** `Pre-Production Prototype` (`v1.5.0`)  
-**Verified Core Stack:** Node.js `v22.23.5` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.9` · Bun `1.4.5` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.3.8` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
+**Verified Core Stack:** Node.js `v22.23.5` (`engines.node >=22.0.0`, CI & Docker `node:26-alpine`) · npm `10.9.9` · Bun `1.4.5` (`bun.lock`) · React `19.3.1` · Three.js `0.187.0` · TypeScript `7.0.2` · Vite `8.4.2` · Tailwind CSS `4.3.5` · Express `5.3.0` · Drizzle ORM `0.45.4` · Firebase `13.4.0`
 
 [![Maturity: Pre-Production / Prototype](https://img.shields.io/badge/Maturity-Pre--Production_%2F_Prototype-f59e0b?style=flat-square)](./docs/README.md)
 [![Launch Date: 30/03/2030](https://img.shields.io/badge/Launch_Date-30%2F03%2F2030-0ea5e9?style=flat-square)](./ROADMAP.md)
@@ -43,7 +43,7 @@ _If you are an AI coding agent or contributor working on this repository, adhere
 - **Strict Constraints:**
   - Never commit `.env` files, private keys, API keys, or Android signing keystores (`*.jks`, `*.keystore`).
   - Always use `npm` (`package-lock.json`), and run `npm run lockfile:regenerate` + `bun install --lockfile-only` whenever [`package.json`](./package.json) changes so `npm run lockfile:verify` stays green.
-  - CI workflows and Docker images run on Node `26` LTS (`node:26-alpine`, `@types/node@26.6.10`, `firebase@13.4.0`), while `engines.node >=22.0.0` remains compatible with local Node 22 development environments.
+  - CI workflows and Docker images run on Node `26` LTS (`node:26-alpine`, `@types/node@26.6.11`, `firebase@13.4.0`), while `engines.node >=22.0.0` remains compatible with local Node 22 development environments.
   - Keep `tsc --noEmit` strict checks (`noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`), `@firebase/eslint-plugin-security-rules`, and Prettier passing across all edits (`npm run validate`).
   - Under Express `5.3.0` (`path-to-regexp` v8), always use named wildcard parameters (`/{*splat}`) rather than bare `*` in [`server.ts`](./server.ts).
 - **Source of Truth:**
@@ -57,12 +57,12 @@ _If you are an AI coding agent or contributor working on this repository, adhere
 Exact locked versions verified against [`package.json`](./package.json), [`package-lock.json`](./package-lock.json), and [`bun.lock`](./bun.lock) as of **`12/12/2026`**:
 
 - **Runtime & Package Managers:** Node.js `v22.23.5` (`engines.node >=22.0.0`; Docker `node:26-alpine`), npm `10.9.9` (`package-lock.json`), Bun `1.4.5` (`bun.lock`), plus native reference guardrails & engine headers in C++20 via [`CMakeLists.txt`](./CMakeLists.txt) & [`vcpkg.json`](./vcpkg.json)
-- **Frontend Framework & Language:** React `19.3.1` (`react-dom@19.3.1`, `@types/react@19.3.3`, `React.lazy` + `Suspense`), TypeScript `7.0.2` (strict), Vite `8.3.8` (`@vitejs/plugin-react@6.3.0`)
+- **Frontend Framework & Language:** React `19.3.1` (`react-dom@19.3.1`, `@types/react@19.3.3`, `React.lazy` + `Suspense`), TypeScript `7.0.2` (strict), Vite `8.4.2` (`@vitejs/plugin-react@6.3.1`)
 - **3D WebGL2 & Data Visualization:** Three.js `0.187.0` (`@types/three@0.187.0`), `three-mesh-bvh@0.10.0`, `cannon-es@0.20.0`, `simplex-noise@4.0.3`, `@tweenjs/tween.js@25.0.0`, D3.js `7.9.2` (`@types/d3@7.4.3`)
-- **Styling & UI Icons/Motion:** Tailwind CSS `4.3.5` (`@tailwindcss/vite@4.3.5`), `autoprefixer@10.7.0`, `lucide-react@1.80.0`, `motion@14.14.0`, `canvas-confetti@1.9.4`
+- **Styling & UI Icons/Motion:** Tailwind CSS `4.3.5` (`@tailwindcss/vite@4.3.5`), `autoprefixer@10.7.0`, `lucide-react@1.89.0`, `motion@14.14.0`, `canvas-confetti@1.9.4`
 - **Backend & Real-Time Networking:** Express `5.3.0` (`@types/express@5.0.6`), Node HTTP + RFC 6455 WebSocket (`/ws/siege` 20Hz tick loop), `dotenv@18.0.10`, `tsx@4.23.15`
 - **Database, Auth & AI SDK:** PostgreSQL (`pg@8.23.1`) + Drizzle ORM `0.45.4` (`drizzle-kit@0.31.11`), Firebase `13.4.0`, Firebase Admin `14.5.1`, `@google/genai@3.6.1`
-- **Testing & Quality Tooling:** `tsx --test` (`308` tests across `57` files), Playwright `1.65.1`, 4-hour `k6`/`Artillery` soak suites (`loadtest/`), ESLint `10.15.0` + `@firebase/eslint-plugin-security-rules@0.0.2`, Prettier `3.10.1`
+- **Testing & Quality Tooling:** `tsx --test` (`308` tests across `57` files), Playwright `1.65.2`, 4-hour `k6`/`Artillery` soak suites (`loadtest/`), ESLint `10.15.0` + `@firebase/eslint-plugin-security-rules@0.0.2`, Prettier `3.10.1`
 - **State Management & Styling Constraints:** React 19 hooks + `AuthContext` (`src/contexts/AuthContext.tsx`) + pure deterministic `src/game/` reducers; Tailwind CSS v4 (`@import "tailwindcss";` in `src/index.css`, no inline style sprawl); `BigInt` (`bigint`) required for all trillion-scale treasury/troop math; do not manually edit generated outputs (`dist/`, `package-lock.json` outside `npm run lockfile:regenerate`, `e2e/baselines/` outside visual baseline updates).
 
 ## 📂 Project Architecture Map
@@ -1115,10 +1115,10 @@ Before tagging or publishing a release, confirm all release gates pass:
 - **Workspace & AI SDK**: Google Workspace Gmail REST v1 API (`src/lib/gmail.ts` + confirmation-gated `GmailModal.tsx`) & `@google/genai@3.6.1`
 - **Styling**: Tailwind CSS v4 (`4.3.5`, `@tailwindcss/vite@4.3.5`, `autoprefixer@10.7.0`)
 - **Language**: TypeScript `7.0.2` (Strict) & C++20 (`vcpkg.json`: `entt`, `fmt`, `glm`, `sdl2`, `bullet3`, `fastnoise2`, `recastnavigation`, `enet`, `lz4`, `gtest`)
-- **Bundler**: Vite `8.3.8` (`@vitejs/plugin-react@6.3.0` Rolldown `codeSplitting.groups` vendor chunk splitting)
-- **Icons**: Lucide React (`1.80.0`)
+- **Bundler**: Vite `8.4.2` (`@vitejs/plugin-react@6.3.1` Rolldown `codeSplitting.groups` vendor chunk splitting)
+- **Icons**: Lucide React (`1.89.0`)
 - **Audio**: Web Audio API Procedural Synthesizer
-- **CI/CD & Security Linting**: GitHub Actions (`build.yml`, `release.yml`, Node `26` LTS), ESLint `10.15.0` (`@firebase/eslint-plugin-security-rules@0.0.2`), Prettier `3.10.1`, Playwright `1.65.1`, `clang-tidy`, `clang-format`
+- **CI/CD & Security Linting**: GitHub Actions (`build.yml`, `release.yml`, Node `26` LTS), ESLint `10.15.0` (`@firebase/eslint-plugin-security-rules@0.0.2`), Prettier `3.10.1`, Playwright `1.65.2`, `clang-tidy`, `clang-format`
 
 ---
 

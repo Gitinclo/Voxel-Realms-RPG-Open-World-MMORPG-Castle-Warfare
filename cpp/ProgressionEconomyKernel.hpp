@@ -81,14 +81,14 @@ enum class HeroRarity : uint8_t {
 
 // T1..T20 single-unit power rating (1.25^(tier-1), floored, min 1)
 [[nodiscard]] inline uint64_t getTroopTierUnitPower(uint8_t tier) noexcept {
-    const uint8_t clamped = std::clamp<uint8_t>(tier, 1U, kMaxTroopTier);
+    const uint8_t clamped = std::clamp<uint8_t>(tier, uint8_t{1U}, kMaxTroopTier);
     const double p = std::pow(1.25, static_cast<double>(clamped - 1U));
     return std::max<uint64_t>(1ULL, static_cast<uint64_t>(std::floor(p)));
 }
 
 // Exact 128-bit power rating avoiding float64 overflow above 2^53
 #if defined(__SIZEOF_INT128__)
-__extension__ using u128 = unsigned __int128;
+__extension__ typedef unsigned __int128 u128;
 #else
 using u128 = uint64_t;
 #endif

@@ -173,8 +173,9 @@ class BinaryReader final {
         if (!hasBytes(2U)) {
             return std::nullopt;
         }
-        const uint16_t v = static_cast<uint16_t>(view[offset]) |
-                           static_cast<uint16_t>(static_cast<uint16_t>(view[offset + 1U]) << 8U);
+        const uint16_t v = static_cast<uint16_t>(
+            static_cast<uint32_t>(view[offset]) |
+            (static_cast<uint32_t>(view[offset + 1U]) << 8U));
         offset += 2U;
         return v;
     }
