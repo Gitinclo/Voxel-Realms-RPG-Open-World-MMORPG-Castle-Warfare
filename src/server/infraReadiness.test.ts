@@ -302,6 +302,11 @@ test('GitHub Actions workflows, CodeQL, Dependabot, and FUNDING enforce least-pr
       false,
       `${file} must use github/codeql-action/*@v4 rather than deprecated @v3`
     );
+    assert.equal(
+      /curl\b[^\n]*\|\s*(?:ba)?sh\b/.test(content),
+      false,
+      `${file} must not pipe curl directly into sh/bash; use pinned checksum-verified downloads`
+    );
   }
 
   const codeql = readText('.github/workflows/codeql.yml');
