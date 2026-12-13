@@ -13,6 +13,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { CharacterAppearance, MonsterTarget, NPC, ResourceNode } from '../types/game';
+import type { TribulationVisualEvent } from '../types/cultivation';
+import {
+  createHeavenlyTribulationVfxRig,
+  createSpiritVeinSanctuaryLandmark,
+} from '../game/cultivation3DVisuals';
 import {
   GraphicsQualityPreset,
   applyCrossPlatformPipeline,
@@ -189,6 +194,8 @@ interface GameCanvasProps {
   } | null;
   domainVisual?: { active: boolean; radiusMeters: number };
   zoneFogTintHex?: number;
+  activePocketRealmId?: string | null;
+  tribulationVisualEvent?: TribulationVisualEvent | null;
 }
 
 export const GameCanvas: React.FC<GameCanvasProps> = ({
@@ -232,6 +239,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   combatVfxCommand = null,
   domainVisual = { active: false, radiusMeters: 12 },
   zoneFogTintHex,
+  activePocketRealmId = null,
+  tribulationVisualEvent = null,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -277,6 +286,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     combatVfxCommand,
     domainVisual,
     zoneFogTintHex,
+    activePocketRealmId,
+    tribulationVisualEvent,
   });
 
   useEffect(() => {
@@ -321,6 +332,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       combatVfxCommand,
       domainVisual,
       zoneFogTintHex,
+      activePocketRealmId,
+      tribulationVisualEvent,
     };
   }, [
     castleLevel,
@@ -363,6 +376,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     combatVfxCommand,
     domainVisual,
     zoneFogTintHex,
+    activePocketRealmId,
+    tribulationVisualEvent,
   ]);
 
   useEffect(() => {
@@ -806,6 +821,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     domainAuraGroup.visible = false;
     scene.add(domainAuraGroup);
 
+    // 7-part Spirit Vein Sanctuary & Pocket Realm Portal Landmark (placed NE of Citadel Dais)
+    const spiritVeinRig = createSpiritVeinSanctuaryLandmark();
+    spiritVeinRig.group.position.set(16, 0, -14);
+    scene.add(spiritVeinRig.group);
+
+    // Pooled zero-GC Heavenly Tribulation Lightning & Qi Barrier Dome Rig
+    const tribulationRig = createHeavenlyTribulationVfxRig();
+    scene.add(tribulationRig.group);
+    let lastHandledTribulationId = 0;
+
     // GPU-Instanced Live /ws/siege Marching Troop Cohorts (supports up to 128 visible battalions in 1 draw call)
     const MAX_LIVE_COHORT_INSTANCES = 128;
     const cohortBannerGeo = new THREE.ConeGeometry(0.42, 1.85, 4);
@@ -1213,15 +1238,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       fireflyMat.opacity = sunY < 0 ? 0.88 : 0.45;
 
       const weatherCfg = WEATHER_CONFIGS[activeWeather] || WEATHER_CONFIGS.clear;
-      bgColor.setHex(sunY < 0 ? 0x090d16 : weatherCfg.skyColorHex);
+      const pocketActive = Boolean(propsRef.current.activePocketRealmId);
+      bgColor.setHex(pocketActive ? 0x1a0b2e : sunY < 0 ? 0x090d16 : weatherCfg.skyColorHex);
       if (scene.fog) {
         scene.fog.color.setHex(skyParams.fogHex);
-        if (typeof propsRef.current.zoneFogTintHex === 'number') {
+        if (pocketActive) {
+          zoneFogColor.setHex(0xc084fc);
+          scene.fog.color.lerp(zoneFogColor, 0.38);
+        } else if (typeof propsRef.current.zoneFogTintHex === 'number') {
           zoneFogColor.setHex(propsRef.current.zoneFogTintHex);
           scene.fog.color.lerp(zoneFogColor, 0.24);
         }
         (scene.fog as THREE.FogExp2).density = lightingStrategy.enableVolumetricFog
-          ? skyParams.fogDensity
+          ? skyParams.fogDensity * (pocketActive ? 1.3 : 1.0)
           : skyParams.fogDensity * 0.45;
       }
 
@@ -1425,6 +1454,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ) > 0.05
       ) {
         propsRef.current.onFlightAltitudeChange?.(Number(kinematics.nextTargetAltitude.toFixed(1)));
+      }
+
+      // Update Spirit Vein Sanctuary & Heavenly Tribulation VFX Rig
+      const zoneCrystalHex = propsRef.current.zoneFogTintHex ?? 0x38bdf8;
+      spiritVeinRig.update(dt, now, zoneCrystalHex, pocketActive);
+      const tribEvent = propsRef.current.tribulationVisualEvent;
+      if (tribEvent && tribEvent.id !== lastHandledTribulationId) {
+        lastHandledTribulationId = tribEvent.id;
+        tribulationRig.trigger(tribEvent.boltCount, tribEvent.survived);
+        cameraTrauma = Math.min(1.0, cameraTrauma + 0.48);
+        sound.playThunder();
+      }
+      const tribStatus = tribulationRig.update(dt, now, playerPos.x, playerPos.y, playerPos.z);
+      if (tribStatus.active) {
+        lightningLight.intensity = Math.max(lightningLight.intensity, tribStatus.flashIntensity);
+        lightningLight.position.set(playerPos.x, playerPos.y + 18, playerPos.z);
+        sunLight.intensity *= 1 - tribStatus.skyDarkenFactor * 0.55;
       }
 
       // Process queued Action Combat VFX bursts, dash lunge, camera trauma & hitstop
@@ -1828,6 +1874,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       domainTorusMat.dispose();
       cohortBannerGeo.dispose();
       cohortBannerMat.dispose();
+      spiritVeinRig.dispose();
+      tribulationRig.dispose();
       if (composer) {
         composer.dispose();
       }

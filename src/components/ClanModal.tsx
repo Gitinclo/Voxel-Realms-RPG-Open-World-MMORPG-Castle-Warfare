@@ -60,6 +60,8 @@ import { sound } from '../game/audio';
 import { ClanEmblemView } from './ClanEmblemView';
 import { ClanTerritoryMap } from './ClanTerritoryMap';
 import { ClanDiplomacyTab } from './ClanDiplomacyTab';
+import { SectHierarchyBondTab } from './SectHierarchyBondTab';
+import { SectHierarchyState, createInitialSectHierarchyState } from '../game/sectHierarchySystem';
 
 interface ClanModalProps {
   clan: Clan;
@@ -112,10 +114,28 @@ interface ClanModalProps {
     targetClanName: string;
     targetClanTag: string;
   }) => DiplomacyMutationResult;
+  sectState?: SectHierarchyState;
+  playerHighestRealmIndex?: number;
+  playerSpiritStones?: bigint;
+  onUpdateSectState?: (
+    next: SectHierarchyState,
+    delta: {
+      spiritStonesDelta?: bigint;
+      materialsDelta?: { spiritHerbs: number; beastCores: number; astralOres: number };
+      dualSessionCompleted?: boolean;
+      feedbackMessage?: string;
+    }
+  ) => void;
+  onSyncSectActionToServer?: (action: {
+    actionType: 'donate' | 'promote' | 'dual_cultivate' | 'claim_vault';
+    amount?: number;
+    companionId?: string;
+  }) => void;
   onClose: () => void;
 }
 
-type TabType = 'hall' | 'roles' | 'vault' | 'war' | 'diplomacy' | 'chat' | 'tech' | 'store';
+type TabType =
+  'hall' | 'sect_dao' | 'roles' | 'vault' | 'war' | 'diplomacy' | 'chat' | 'tech' | 'store';
 
 const COLOR_PALETTE = [
   '#dc2626', // Crimson Red
@@ -183,8 +203,17 @@ export const ClanModal: React.FC<ClanModalProps> = ({
   onRespondDiplomaticProposal,
   onDeclareClanWar,
   onDissolveDiplomaticPact,
+  sectState,
+  playerHighestRealmIndex = 0,
+  playerSpiritStones = 0n,
+  onUpdateSectState,
+  onSyncSectActionToServer,
   onClose,
 }) => {
+  const [fallbackSectState, setFallbackSectState] = useState<SectHierarchyState>(() =>
+    createInitialSectHierarchyState(clan.name)
+  );
+  const effectiveSectState = sectState ?? fallbackSectState;
   const [activeTab, setActiveTab] = useState<TabType>('hall');
   const [showEmblemEditor, setShowEmblemEditor] = useState<boolean>(false);
   const [showCreateClanModal, setShowCreateClanModal] = useState<boolean>(false);
@@ -449,6 +478,7 @@ export const ClanModal: React.FC<ClanModalProps> = ({
         <div className="shrink-0 flex border-b border-slate-800 bg-slate-950/70 px-3 sm:px-5 gap-1 pt-2 overflow-x-auto scrollbar-none">
           {[
             { id: 'hall', label: 'Clan Hall', icon: Shield, badge: 0 },
+            { id: 'sect_dao', label: 'Sect & Dual Bond', icon: Crown, badge: 0 },
             { id: 'roles', label: `Legion (${members.length})`, icon: Users, badge: 0 },
             { id: 'vault', label: 'Treasury & Buffs', icon: Gift, badge: 0 },
             { id: 'war', label: 'Wars & Rift Raid', icon: Swords, badge: 0 },
@@ -1592,6 +1622,23 @@ export const ClanModal: React.FC<ClanModalProps> = ({
               onRespondProposal={onRespondDiplomaticProposal}
               onDeclareWar={onDeclareClanWar}
               onDissolvePact={onDissolveDiplomaticPact}
+            />
+          )}
+
+          {/* TAB 9: SECT HIERARCHY, PAVILION VAULT & DUAL CULTIVATION BONDS */}
+          {activeTab === 'sect_dao' && (
+            <SectHierarchyBondTab
+              sectState={effectiveSectState}
+              playerHighestRealmIndex={playerHighestRealmIndex}
+              playerSpiritStones={playerSpiritStones}
+              onUpdateSectState={(next, delta) => {
+                if (onUpdateSectState) {
+                  onUpdateSectState(next, delta);
+                } else {
+                  setFallbackSectState(next);
+                }
+              }}
+              onSyncSectActionToServer={onSyncSectActionToServer}
             />
           )}
         </div>

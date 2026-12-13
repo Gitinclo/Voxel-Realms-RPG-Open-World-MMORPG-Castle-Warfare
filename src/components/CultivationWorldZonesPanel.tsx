@@ -356,14 +356,41 @@ export const CultivationWorldZonesPanel: React.FC<CultivationWorldZonesPanelProp
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleEnterSecretRealm(sr.id)}
-                  className="w-full py-2 min-h-[40px] rounded-lg text-xs font-bold bg-fuchsia-600 hover:bg-fuchsia-500 text-white transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Flame className="w-3.5 h-3.5" />
-                  Enter Secret Realm
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEnterSecretRealm(sr.id)}
+                    className="flex-1 py-2 min-h-[40px] rounded-lg text-xs font-bold bg-fuchsia-600 hover:bg-fuchsia-500 text-white transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Flame className="w-3.5 h-3.5" />
+                    Expedition
+                  </button>
+                  {onUpdateCultivation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const isInside = cultivation.activePocketRealmId === sr.id;
+                        onUpdateCultivation((prev) => ({
+                          ...prev,
+                          activePocketRealmId: isInside ? null : sr.id,
+                        }));
+                        setStatusNotice(
+                          isInside
+                            ? 'Exited 3D Pocket Realm Grotto back to open-world Ecological Zone.'
+                            : `Entered 3D Pocket Realm Grotto: ${displayName}. World sky, spirit beacons, and lighting shifted.`
+                        );
+                        sound.playSwing();
+                      }}
+                      className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        cultivation.activePocketRealmId === sr.id
+                          ? 'bg-cyan-600 border-cyan-400 text-white'
+                          : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+                      }`}
+                    >
+                      {cultivation.activePocketRealmId === sr.id ? 'Exit 3D Grotto' : '3D Grotto'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

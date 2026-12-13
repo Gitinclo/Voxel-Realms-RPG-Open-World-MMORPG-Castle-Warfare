@@ -17,6 +17,7 @@ import {
   supportTickets,
   users,
 } from './schema';
+import { isTransientPgIdleError } from './index.ts';
 
 test('PostgreSQL Drizzle schema defines all 7 authoritative tables with required unique/FK constraints', () => {
   const tables = [
@@ -71,4 +72,15 @@ test('drizzle.config.ts enforces fail-closed admin credential requirements', () 
   assert.equal(source.includes("dialect: 'postgresql'"), true);
   assert.equal(source.includes('SQL_ADMIN_USER'), true);
   assert.equal(source.includes('SQL_ADMIN_PASSWORD'), true);
+});
+
+test('isTransientPgIdleError detects Cloud SQL idle disconnects while preserving non-transient errors', () => {
+  assert.equal(isTransientPgIdleError(new Error('Connection terminated unexpectedly')), true);
+  assert.equal(isTransientPgIdleError({ code: '57P01', message: 'terminating connection' }), true);
+  assert.equal(isTransientPgIdleError({ code: 'ECONNRESET', message: 'read ECONNRESET' }), true);
+  assert.equal(
+    isTransientPgIdleError({ code: '42P01', message: 'relation does not exist' }),
+    false
+  );
+  assert.equal(isTransientPgIdleError(null), false);
 });

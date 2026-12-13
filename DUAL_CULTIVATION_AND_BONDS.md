@@ -1,25 +1,22 @@
 # Dual Cultivation, Dao Companionship & Lineage Bonds (`DUAL_CULTIVATION_AND_BONDS.md`)
 
-Cooperative cultivation resonance mechanics, Master–Disciple inheritance, and Guild/Alliance pact multipliers in **Voxel Realms RPG (`v1.5.0`)**.
+> **Project:** Voxel Realms RPG (`v1.5.0` · `2026-12-13`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
+
+Cooperative cultivation resonance mechanics, Sect hierarchy integration, Master–Disciple inheritance, and Guild/Alliance pact multipliers implemented across `src/game/sectHierarchySystem.ts`, `src/game/cultivationMath.ts`, `src/components/SectHierarchyBondTab.tsx`, and `POST /api/online/progression/sect-action`.
 
 ---
 
-## 1. Master–Disciple & Sect Transmission (`src/game/cultivationMath.ts`)
+## 1. Dual Cultivation & Dao Companion Resonance (`src/game/sectHierarchySystem.ts`)
 
-- **Proximity Resonance**: Disciples meditating within range of an elder Master receive accelerated Qi & Mind refinement rates scaled by the Master's realm differential.
-- **Spirit Stone Taxation (`5% – 20%`)**: Masters configure Sect tribute rates transparently; collected stones fund communal formation upkeep and disciple protection decals.
-- **Skill Scroll Transmission**: Senior cultivators copy mastered techniques onto jade slips without losing their own comprehension (`Four-Path Cultivation.md`).
+- **Bonded Dao Companions:** Select among **Su Qinghe (`苏清禾`)**, **Lin Xuan (`林玄`)**, and **Ye Ling (`叶灵`)** inside `ClanModal.tsx` (`Sect & Dual Bond` tab).
+- **Resonance Leveling (`Lv. 1–10`):** Completing Dual Cultivation sessions grants affinity XP, Sect Contribution (`+25`), and passive Qi/Soul/Mind resonance bonuses (`calculateSectAndBondBonuses`) wired directly into `src/App.tsx`, capped by the cultivator's current Sect Rank ceiling (`dualBondMaxLevel`).
 
----
+## 2. Master–Disciple & Sect Transmission (`src/game/cultivationMath.ts`)
 
-## 2. Dao Companion Bonds & Alliance Pacts (`src/game/clanMath.ts`)
+- **Proximity Resonance & Taxation (`5%–20%`):** Masters nurture disciples for shared Spirit Stone revenue and passive resonance.
+- **Skill Scroll Transmission:** Senior cultivators imprint learned skills onto tradable Jade Scrolls (`createTransmissionSkillScroll`).
 
-- **Soul Resonance Link**: Paired Dao Companions gain shared elemental Spirit Root harmonization bonuses (`+10%` Yin-Yang breakthrough stability during Heavenly Tribulations).
-- **Co-Op World Boss Synchronization**: Bonded allies attacking the `600M HP` Void Leviathan or contested Territory War Sectors (`A1`–`C3`) combine flanking multipliers without suffering friendly-fire AoE attrition.
+## 3. Consent, Safety & Authoritative Persistence
 
----
-
-## 3. Consent, Safety & Abuse Prevention
-
-- Forming or severing Dao Companion bonds requires mutual explicit opt-in confirmation—never forced by guild rank alone.
-- Grieving or scamming bonded members violates `COMMUNITY_GUIDELINES.md` and may be escalated to Admin review (`creatergame31@gmail.com`).
+- Companion pairing and Sect actions are synchronized via idempotent `POST /api/online/progression/sect-action` calls (`src/server/routes/progressionRoutes.ts`) under HMAC session + Charge-Safe Lockdown enforcement.
+- Harassment or exploitation violates `COMMUNITY_GUIDELINES.md` and escalates to Admin review (`creatergame31@gmail.com`).

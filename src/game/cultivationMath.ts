@@ -78,6 +78,11 @@ import {
   WEAPON_REALMS,
 } from './cultivationRealmsData';
 import { createInitialLifespanState } from './cultivationWorldSystems';
+import {
+  createInitialCraftingState,
+  createInitialHeritageState,
+  createInitialMeridianState,
+} from './cultivationDeepSystems';
 
 export {
   ALCHEMY_REALMS,
@@ -127,6 +132,7 @@ export {
 
 export * from './cultivationWorldSystems';
 export * from './cultivationMiniTrials';
+export * from './cultivationDeepSystems';
 
 /**
  * Backward-compatible alias for core path metadata map.
@@ -2127,8 +2133,12 @@ export function createInitialMortalCultivationState(): PlayerCultivationState {
     nomenclaturePreset: 'bilingual',
     lifespan: createInitialLifespanState(),
     activeEcologicalZoneId: 'zone_mortal_outer_wilds',
+    activePocketRealmId: null,
     secretRealmClears: {},
     completedTrialCount: 0,
+    heritage: createInitialHeritageState('chaos', 100),
+    meridians: createInitialMeridianState(),
+    crafting: createInitialCraftingState(),
   };
 }
 

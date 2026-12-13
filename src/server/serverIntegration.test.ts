@@ -1389,3 +1389,142 @@ test('Phase A audit fixes: WS broadcast amplification blocked, PG DSAR export co
     await cleanup();
   }
 });
+
+test('Authoritative Crafting and Sect Hierarchy endpoints enforce auth, Charge-Safe guard, bounds, and idempotency', async () => {
+  const { baseUrl, cleanup } = await startEphemeralRuntime();
+  try {
+    // 1. Unauthenticated requests fail closed with 401
+    const unauthCraft = await fetch(`${baseUrl}/api/online/progression/craft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipeId: 'craft_pill_qi_condensation', focusDialPct: 80 }),
+    });
+    assert.equal(unauthCraft.status, 401);
+
+    const unauthSect = await fetch(`${baseUrl}/api/online/progression/sect-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actionType: 'dual_cultivate' }),
+    });
+    assert.equal(unauthSect.status, 401);
+
+    // 2. Authenticate player session
+    const authRes = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Daoist Crafter' }),
+    });
+    assert.equal(authRes.status, 200);
+    const cookie = extractSessionCookie(authRes);
+
+    // 3. Unknown recipe rejected with 400
+    const badRecipe = await fetch(`${baseUrl}/api/online/progression/craft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ recipeId: 'non_existent_pill', focusDialPct: 75 }),
+    });
+    assert.equal(badRecipe.status, 400);
+
+    // 4. Authoritative craft succeeds & idempotency key replays cleanly without double deduction
+    const craftIdem = 'craft-idem-test-0001';
+    const craft1 = await fetch(`${baseUrl}/api/online/progression/craft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        recipeId: 'craft_pill_qi_condensation',
+        focusDialPct: 80,
+        idempotencyKey: craftIdem,
+      }),
+    });
+    assert.equal(craft1.status, 200);
+    const craft1Json = (await craft1.json()) as {
+      ok: boolean;
+      replayed: boolean;
+      totalCraftsCompleted: number;
+      materials: { spiritHerbs: number };
+    };
+    assert.equal(craft1Json.ok, true);
+    assert.equal(craft1Json.replayed, false);
+    assert.equal(craft1Json.totalCraftsCompleted, 1);
+
+    const craftReplay = await fetch(`${baseUrl}/api/online/progression/craft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        recipeId: 'craft_pill_qi_condensation',
+        focusDialPct: 80,
+        idempotencyKey: craftIdem,
+      }),
+    });
+    assert.equal(craftReplay.status, 200);
+    const craftReplayJson = (await craftReplay.json()) as {
+      replayed: boolean;
+      totalCraftsCompleted: number;
+    };
+    assert.equal(craftReplayJson.replayed, true);
+    assert.equal(craftReplayJson.totalCraftsCompleted, 1);
+
+    // 5. Sect actions: bounds check + donate + dual_cultivate + claim_vault
+    const badDonation = await fetch(`${baseUrl}/api/online/progression/sect-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ actionType: 'donate', amount: 5 }),
+    });
+    assert.equal(badDonation.status, 400);
+
+    const donateRes = await fetch(`${baseUrl}/api/online/progression/sect-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        actionType: 'donate',
+        amount: 300,
+        idempotencyKey: 'sect-donate-test-0001',
+      }),
+    });
+    assert.equal(donateRes.status, 200);
+    const donateJson = (await donateRes.json()) as {
+      ok: boolean;
+      sectState: { contributionPoints: number; vault: { spiritStones: number } };
+    };
+    assert.equal(donateJson.ok, true);
+    assert.ok(donateJson.sectState.contributionPoints >= 150);
+
+    const dualRes = await fetch(`${baseUrl}/api/online/progression/sect-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        actionType: 'dual_cultivate',
+        companionId: 'companion_su_qingxue',
+        idempotencyKey: 'sect-dual-test-0001',
+      }),
+    });
+    assert.equal(dualRes.status, 200);
+    const dualJson = (await dualRes.json()) as {
+      ok: boolean;
+      sectState: { dualBond: { companionId: string; sessionsCompleted: number } };
+    };
+    assert.equal(dualJson.sectState.dualBond.companionId, 'companion_su_qingxue');
+    assert.equal(dualJson.sectState.dualBond.sessionsCompleted, 1);
+
+    // 6. Charge-Safe Lockdown returns 423 on both craft and sect-action
+    await fetch(`${baseUrl}/api/online/security/usb-guard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ action: 'lock', threatKind: 'manual_charge_safe' }),
+    });
+    const lockedCraft = await fetch(`${baseUrl}/api/online/progression/craft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ recipeId: 'craft_pill_qi_condensation', focusDialPct: 50 }),
+    });
+    assert.equal(lockedCraft.status, 423);
+    const lockedSect = await fetch(`${baseUrl}/api/online/progression/sect-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ actionType: 'claim_vault' }),
+    });
+    assert.equal(lockedSect.status, 423);
+  } finally {
+    await cleanup();
+  }
+});

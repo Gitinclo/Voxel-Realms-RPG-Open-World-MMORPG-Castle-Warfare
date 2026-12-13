@@ -95,6 +95,8 @@ import { CultivationLuoshuMandala } from './CultivationLuoshuMandala';
 import { CultivationRealmAtlas } from './CultivationRealmAtlas';
 import { BreakthroughMiniTrialRunner } from './BreakthroughMiniTrialRunner';
 import { CultivationWorldZonesPanel } from './CultivationWorldZonesPanel';
+import { CultivationLineageMeridianPanel } from './CultivationLineageMeridianPanel';
+import { CultivationCraftingPavilionPanel } from './CultivationCraftingPavilionPanel';
 import confetti from 'canvas-confetti';
 
 interface CultivationModalProps {
@@ -128,6 +130,8 @@ interface CultivationModalProps {
   onDiscoverManual: (freeDeduction?: boolean) => void;
   onUnlockManualDirect: (manualId: string) => void;
   onUpdateCultivation?: (updater: (prev: PlayerCultivationState) => PlayerCultivationState) => void;
+  onSyncCraftToServer?: (recipeId: string, focusDialPct: number) => void;
+  onTriggerTribulationVfx?: (realmCode: string, boltCount: number, survived: boolean) => void;
   isGodImmune?: boolean;
   onClose: () => void;
 }
@@ -283,6 +287,8 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   onDiscoverManual,
   onUnlockManualDirect,
   onUpdateCultivation,
+  onSyncCraftToServer,
+  onTriggerTribulationVfx,
   isGodImmune = false,
   onClose,
 }) => {
@@ -476,6 +482,11 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
       setIsTribulationModalOpen(true);
       setTribulationStrikesDone(0);
       setBreakthroughNotice(evaluation.message);
+      onTriggerTribulationVfx?.(
+        currentRealm.realmCode,
+        Math.max(3, currentRealm.tribulationRounds),
+        true
+      );
       sound.playUpgradeFanfare();
     } else if (evaluation.success) {
       onBreakthrough(
@@ -1697,9 +1708,23 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             />
           )}
 
-          {/* TAB 4: ALCHEMY CAULDRON */}
+          {/* TAB 4: ALCHEMY CAULDRON, TALISMAN DESK & ARTIFACT FORGE */}
           {activeTab === 'alchemy' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
+              {onUpdateCultivation && (
+                <CultivationCraftingPavilionPanel
+                  cultivation={cultivation}
+                  preset={nomenclaturePreset}
+                  zoneDensityMult={activeZonePressure.effectiveEnergyMult}
+                  onUpdateCultivation={(next, msg) => {
+                    onUpdateCultivation(() => next);
+                    if (msg) setBreakthroughNotice(msg);
+                    sound.playUpgradeFanfare();
+                  }}
+                  onSyncCraftToServer={onSyncCraftToServer}
+                />
+              )}
+
               <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700 flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -1790,12 +1815,25 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             </div>
           )}
 
-          {/* TAB 5: SPIRITUAL ROOTS */}
+          {/* TAB 5: SPIRIT ROOTS, PHYSIQUES, BLOODLINES, MERIDIANS & MIND DEMONS */}
           {activeTab === 'meridians' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
+              {onUpdateCultivation && (
+                <CultivationLineageMeridianPanel
+                  cultivation={cultivation}
+                  weather={weather}
+                  preset={nomenclaturePreset}
+                  onUpdateCultivation={(next, msg) => {
+                    onUpdateCultivation(() => next);
+                    if (msg) setBreakthroughNotice(msg);
+                    sound.playUpgradeFanfare();
+                  }}
+                />
+              )}
+
               <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Compass className="w-5 h-5 text-amber-400" /> Five Elements & Primordial
+                  <Compass className="w-5 h-5 text-amber-400" /> Classic Five Elements & Primordial
                   Spiritual Roots
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">

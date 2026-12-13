@@ -239,6 +239,7 @@ import {
   CultivationPill,
   PlayerCultivationState,
   SpecialtyCultivationPath,
+  TribulationVisualEvent,
 } from './types/cultivation';
 import {
   ALL_PATHS_META,
@@ -248,10 +249,15 @@ import {
   SPECIALTY_PATH_LIST,
   advanceLifespanByYears,
   calculateCatchUpAuraMultiplier,
+  calculateEquippedCraftingBonuses,
   calculateEquippedManualsSummary,
   calculateFourPathSynergy,
+  calculateHeritageBonuses,
   calculateManualUpgradeCost,
+  calculateMeridianBonuses,
   calculatePassiveQiRate,
+  createInitialCraftingState,
+  createInitialHeritageState,
   createInitialMortalCultivationState,
   evaluateLifespanStatus,
   evaluateZonePressure,
@@ -262,6 +268,11 @@ import {
   getRealmDef,
   rollManualDiscovery,
 } from './game/cultivationMath';
+import {
+  SectHierarchyState,
+  calculateSectAndBondBonuses,
+  createInitialSectHierarchyState,
+} from './game/sectHierarchySystem';
 import {
   WeatherType,
   WEATHER_CONFIGS,
@@ -525,6 +536,14 @@ export default function App() {
   const [cultivation, setCultivation] = useState<PlayerCultivationState>(() =>
     createInitialMortalCultivationState()
   );
+  const [sectState, setSectState] = useState<SectHierarchyState>(() =>
+    createInitialSectHierarchyState()
+  );
+  const sectStateRef = useRef<SectHierarchyState>(sectState);
+  sectStateRef.current = sectState;
+  const [tribulationVisualEvent, setTribulationVisualEvent] =
+    useState<TribulationVisualEvent | null>(null);
+  const tribulationSeqRef = useRef<number>(0);
 
   // Selected entities for modals
   const [selectedMonster, setSelectedMonster] = useState<MonsterTarget>(INITIAL_MONSTERS[0]);
@@ -769,8 +788,21 @@ export default function App() {
   const veteranScrollBonuses = calculateVeteranScrollBonuses(
     cultivation.veteranScrollsComprehended ?? 0
   );
+  const heritageBonuses = calculateHeritageBonuses(
+    cultivation.heritage ??
+      createInitialHeritageState(cultivation.selectedRoot, cultivation.rootPurityPct),
+    weather
+  );
+  const craftingBonuses = calculateEquippedCraftingBonuses(cultivation.crafting);
+  const deepCombatMultiplier =
+    1 +
+    (heritageBonuses.combatPowerBonusPct +
+      craftingBonuses.combatAttackBonusPct +
+      craftingBonuses.combatDefenseBonusPct) /
+      100;
   const cultivationMultiplier =
     fourPathSynergy.totalCombinedMultiplier *
+    deepCombatMultiplier *
     (1 + veteranScrollBonuses.combatResonanceBonusPct / 100) *
     vipEvaluation.totalEffectiveCombatMultiplier;
   const baseKingdomPower = calculateMultiplicativePowerRating({
@@ -1143,7 +1175,19 @@ export default function App() {
           prev.ownedManuals
         );
         const scrollBonuses = calculateVeteranScrollBonuses(prev.veteranScrollsComprehended ?? 0);
-        const totalExtraBoost = scrollBonuses.passiveSpeedBonusPct + vipCultivationBonusPct;
+        const loopHeritageBonuses = calculateHeritageBonuses(
+          prev.heritage ?? createInitialHeritageState(prev.selectedRoot, prev.rootPurityPct),
+          weather
+        );
+        const loopMeridianBonuses = calculateMeridianBonuses(prev.meridians);
+        const loopCraftingBonuses = calculateEquippedCraftingBonuses(prev.crafting);
+        const loopSectBonuses = calculateSectAndBondBonuses(sectStateRef.current);
+        const totalExtraBoost =
+          scrollBonuses.passiveSpeedBonusPct +
+          vipCultivationBonusPct +
+          loopMeridianBonuses.totalQiRateBonusPct +
+          loopCraftingBonuses.qiRateBonusPct +
+          loopSectBonuses.totalQiBonusPct;
         const highestRealm = Math.max(
           ...CULTIVATION_PATH_LIST.map((p) => prev.paths[p]?.realmIndex ?? 0)
         );
@@ -1161,7 +1205,12 @@ export default function App() {
         const worldRateMultScaled = BigInt(
           Math.max(
             10,
-            Math.round(lifespanEval.passiveRateMultiplier * zonePressure.effectiveEnergyMult * 100)
+            Math.round(
+              lifespanEval.passiveRateMultiplier *
+                zonePressure.effectiveEnergyMult *
+                loopHeritageBonuses.qiAbsorptionMult *
+                100
+            )
           )
         );
         const nextPaths = { ...prev.paths };
@@ -1861,10 +1910,27 @@ export default function App() {
         prev.lifespan,
         prev.specialtyPaths?.alchemy?.realmIndex ?? 0
       );
+      const medHeritageBonuses = calculateHeritageBonuses(
+        prev.heritage ?? createInitialHeritageState(prev.selectedRoot, prev.rootPurityPct),
+        weather
+      );
+      const medMeridianBonuses = calculateMeridianBonuses(prev.meridians);
+      const medCraftingBonuses = calculateEquippedCraftingBonuses(prev.crafting);
+      const medSectBonuses = calculateSectAndBondBonuses(sectStateRef.current);
+      const extraAdditivePct =
+        medMeridianBonuses.totalQiRateBonusPct +
+        medCraftingBonuses.qiRateBonusPct +
+        medSectBonuses.totalQiBonusPct;
       const multScaled = BigInt(
         Math.max(
           25,
-          Math.round(zonePressure.effectiveEnergyMult * lifespanEval.passiveRateMultiplier * 100)
+          Math.round(
+            zonePressure.effectiveEnergyMult *
+              lifespanEval.passiveRateMultiplier *
+              medHeritageBonuses.qiAbsorptionMult *
+              (1 + extraAdditivePct / 100) *
+              100
+          )
         )
       );
       const scaledBurst = (burst * multScaled) / 100n || 1n;
@@ -2065,6 +2131,59 @@ export default function App() {
     }));
   };
 
+  const handleTriggerTribulationVfx = useCallback(
+    (realmCode: string, boltCount: number, survived: boolean) => {
+      tribulationSeqRef.current += 1;
+      setTribulationVisualEvent({
+        id: tribulationSeqRef.current,
+        realmCode,
+        boltCount,
+        survived,
+        triggeredAtMs: Date.now(),
+      });
+    },
+    []
+  );
+
+  const handleSyncCraftToServer = useCallback(
+    (recipeId: string, focusDialPct: number) => {
+      if (!serverSession) return;
+      void authorizedFetch('/api/online/progression/craft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipeId,
+          focusDialPct,
+          idempotencyKey: createDeterministicEventId(`craft_${recipeId}`),
+        }),
+      }).catch(() => {
+        // Authoritative sync best-effort when offline
+      });
+    },
+    [authorizedFetch, serverSession]
+  );
+
+  const handleSyncSectActionToServer = useCallback(
+    (action: {
+      actionType: 'donate' | 'promote' | 'dual_cultivate' | 'claim_vault';
+      amount?: number;
+      companionId?: string;
+    }) => {
+      if (!serverSession) return;
+      void authorizedFetch('/api/online/progression/sect-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...action,
+          idempotencyKey: createDeterministicEventId(`sect_${action.actionType}`),
+        }),
+      }).catch(() => {
+        // Authoritative sync best-effort when offline
+      });
+    },
+    [authorizedFetch, serverSession]
+  );
+
   const handleSurviveTribulation = (
     path: AnyCultivationPath,
     nextRealmIndex: number,
@@ -2072,6 +2191,11 @@ export default function App() {
   ) => {
     const nextRealm = getRealmDef(path, nextRealmIndex);
     const meta = ALL_PATHS_META[path];
+    handleTriggerTribulationVfx(
+      nextRealm.realmCode,
+      Math.max(3, nextRealm.tribulationRounds),
+      true
+    );
     setCultivation((prev) => {
       if (isCoreCultivationPath(path)) {
         const prevProg = prev.paths[path];
@@ -3345,7 +3469,19 @@ export default function App() {
           active: actionCombat.domainActiveSec > 0,
           radiusMeters: activeDomainSpec.radiusMeters,
         }}
-        zoneFogTintHex={activeWorldZone.fogTintHex}
+        zoneFogTintHex={(() => {
+          if (
+            cultivation.activeEcologicalZoneId &&
+            cultivation.activeEcologicalZoneId !== 'zone_azure_mortal'
+          ) {
+            const eco = getEcologicalZoneById(cultivation.activeEcologicalZoneId);
+            const parsed = Number.parseInt(eco.accentColor.replace('#', ''), 16);
+            if (Number.isFinite(parsed)) return parsed;
+          }
+          return activeWorldZone.fogTintHex;
+        })()}
+        activePocketRealmId={cultivation.activePocketRealmId ?? null}
+        tribulationVisualEvent={tribulationVisualEvent}
       />
 
       {/* Floating Notification Toast */}
@@ -3769,6 +3905,48 @@ export default function App() {
             onRespondDiplomaticProposal={handleRespondDiplomaticProposal}
             onDeclareClanWar={handleDeclareClanWar}
             onDissolveDiplomaticPact={handleDissolveDiplomaticPact}
+            sectState={sectState}
+            playerHighestRealmIndex={Math.max(
+              ...CULTIVATION_PATH_LIST.map((p) => cultivation.paths[p]?.realmIndex ?? 0)
+            )}
+            playerSpiritStones={cultivation.spiritStones ?? 0n}
+            onUpdateSectState={(next, delta) => {
+              setSectState(next);
+              if (delta.spiritStonesDelta || delta.materialsDelta || delta.dualSessionCompleted) {
+                setCultivation((prev) => {
+                  const curCrafting = prev.crafting ?? createInitialCraftingState();
+                  const nextStones = (prev.spiritStones ?? 0n) + (delta.spiritStonesDelta ?? 0n);
+                  return {
+                    ...prev,
+                    spiritStones: nextStones < 0n ? 0n : nextStones,
+                    secludedYears: prev.secludedYears + (delta.dualSessionCompleted ? 5 : 0),
+                    crafting: delta.materialsDelta
+                      ? {
+                          ...curCrafting,
+                          materials: {
+                            spiritHerbs: Math.min(
+                              999,
+                              curCrafting.materials.spiritHerbs + delta.materialsDelta.spiritHerbs
+                            ),
+                            beastCores: Math.min(
+                              999,
+                              curCrafting.materials.beastCores + delta.materialsDelta.beastCores
+                            ),
+                            astralOres: Math.min(
+                              999,
+                              curCrafting.materials.astralOres + delta.materialsDelta.astralOres
+                            ),
+                          },
+                        }
+                      : curCrafting,
+                  };
+                });
+              }
+              if (delta.feedbackMessage) {
+                setToastMessage(`🏛️ ${delta.feedbackMessage}`);
+              }
+            }}
+            onSyncSectActionToServer={handleSyncSectActionToServer}
             onClose={() => setActiveModal('none')}
           />
         )}
@@ -3987,6 +4165,8 @@ export default function App() {
             onDiscoverManual={handleDiscoverManual}
             onUnlockManualDirect={handleUnlockManualDirect}
             onUpdateCultivation={setCultivation}
+            onSyncCraftToServer={handleSyncCraftToServer}
+            onTriggerTribulationVfx={handleTriggerTribulationVfx}
             isGodImmune={godImmunity.immuneToAllThings}
             onClose={() => setActiveModal('none')}
           />

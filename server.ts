@@ -13,7 +13,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSafeDataDir } from './src/game/serverPersistence';
-import { createPool, isPostgresConfigured } from './src/db/index.ts';
+import { closePool, createPool, isPostgresConfigured } from './src/db/index.ts';
 import {
   createVoxelServerRuntime,
   resolveRuntimeSecurityOrFailClosed,
@@ -185,10 +185,12 @@ async function startServer() {
     console.info(
       `[Voxel Realms Server] Received ${signal}; draining peers & flushing atomic save...`
     );
-    void shutdown().then(() => {
-      console.info('[Voxel Realms Server] Shutdown complete.');
-      process.exit(0);
-    });
+    void shutdown()
+      .then(() => closePool())
+      .then(() => {
+        console.info('[Voxel Realms Server] Shutdown complete.');
+        process.exit(0);
+      });
   };
 
   process.once('SIGTERM', () => handleSignal('SIGTERM'));

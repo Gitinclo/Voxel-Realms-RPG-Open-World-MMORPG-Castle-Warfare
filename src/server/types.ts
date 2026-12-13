@@ -35,6 +35,7 @@ import type { AntiCheatGuard } from '../game/antiCheat';
 import type { ServerRuntimeSecurityConfig } from '../game/serverAuth';
 import type { ServerCoordinationStore } from './coordinationStore';
 import type { AuthoritativeEconomyService } from './economyService';
+import type { SectHierarchyState } from '../game/sectHierarchySystem';
 
 export interface PersistedHeroRecord {
   id: string;
@@ -59,6 +60,20 @@ export interface PersistedHeroRecord {
 export interface PersistedResourceNodeState {
   remainingCapacityWire: string;
   respawnAtIso: string | null;
+}
+
+export interface PersistedCraftingProgressState {
+  materials: {
+    spiritHerbs: number;
+    beastCores: number;
+    astralOres: number;
+  };
+  totalCraftsCompleted: number;
+  processedIdempotencyKeys?: string[];
+}
+
+export interface PersistedSectProgressState extends SectHierarchyState {
+  processedIdempotencyKeys?: string[];
 }
 
 export interface ServerDecreeRecord {
@@ -87,6 +102,8 @@ export interface PersistedMultiRegionStore {
   resourceNodeStateByCommander?: Record<string, Record<string, PersistedResourceNodeState>>;
   leaderboardEntries?: Record<string, ServerLeaderboardEntry>;
   chargeSafeLocks?: Record<string, CommanderChargeSafeState>;
+  craftingStatesByCommander?: Record<string, PersistedCraftingProgressState>;
+  sectStatesByCommander?: Record<string, PersistedSectProgressState>;
 }
 
 export interface ConnectedSiegePeer {

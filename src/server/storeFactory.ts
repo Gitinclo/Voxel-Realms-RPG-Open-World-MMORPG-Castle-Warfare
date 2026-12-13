@@ -63,6 +63,8 @@ export function createDefaultStore(): PersistedMultiRegionStore {
     heroesByCommander: {},
     resourceNodeStateByCommander: {},
     chargeSafeLocks: {},
+    craftingStatesByCommander: {},
+    sectStatesByCommander: {},
     leaderboardEntries: {
       'sovereign-han-jue': {
         commanderId: 'sovereign-han-jue',

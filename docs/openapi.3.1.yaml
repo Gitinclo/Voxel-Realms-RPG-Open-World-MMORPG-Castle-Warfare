@@ -781,6 +781,38 @@ paths:
           description: Missing or revoked server session
         '409':
           description: Resource node is waiting for respawn
+  /api/online/progression/craft:
+    post:
+      operationId: executeAuthoritativeCraft
+      summary: Execute authoritative Alchemy, Talisman, or Artifact crafting with material deduction and idempotency
+      tags: [economy-progression]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Returns crafted purity percentage, updated material stockpile, and craft counter
+        '400':
+          description: Unknown recipeId
+        '401':
+          description: Missing or revoked server session
+        '409':
+          description: Missing Spirit Herbs, Beast Cores, or Astral Ores
+  /api/online/progression/sect-action:
+    post:
+      operationId: executeAuthoritativeSectAction
+      summary: Execute authoritative Sect Rank promotion, Pavilion Vault donation/requisition, or Dual Cultivation bond session
+      tags: [economy-progression]
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Returns updated authoritative SectHierarchyState and status message
+        '400':
+          description: Invalid actionType, donation bounds, or companionId
+        '401':
+          description: Missing or revoked server session
+        '409':
+          description: Contribution, Realm requirement, or Vault stockpile check failed
   /api/online/leaderboard:
     get:
       operationId: getGlobalLeaderboard

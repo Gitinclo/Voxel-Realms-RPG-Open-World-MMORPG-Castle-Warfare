@@ -26,9 +26,24 @@ import {
 } from '../../game/progressionSystem';
 import { INITIAL_HEROES, INITIAL_RESOURCE_NODES } from '../../game/initialData';
 import { createAuditEntry } from '../../game/serverAuth';
+import { CRAFTING_RECIPES } from '../../game/cultivationDeepSystems';
+import {
+  DAO_COMPANION_CANDIDATES,
+  attemptSectRankPromotion,
+  claimSectVaultMaterials,
+  createInitialSectHierarchyState,
+  donateToSectVault,
+  executeDualCultivationSession,
+  selectDualCultivationCompanion,
+} from '../../game/sectHierarchySystem';
 import type { Hero, ResourceNode, ResourceType } from '../../types/game';
 import { extractNewLedgerEntries } from '../economyService';
-import type { PersistedHeroRecord, ServerContext } from '../types';
+import type {
+  PersistedCraftingProgressState,
+  PersistedHeroRecord,
+  PersistedSectProgressState,
+  ServerContext,
+} from '../types';
 
 const AUTHORITATIVE_WORLD_NODES = new Map<string, ResourceNode>(
   INITIAL_RESOURCE_NODES.map((node) => [node.id, node])
@@ -696,6 +711,293 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       sanitizedFields,
       entry: record,
       topPlayers: ranked.slice(0, 50).map((p, idx) => ({ ...p, rank: idx + 1 })),
+    });
+  });
+
+  // 6. Authoritative Cultivation Crafting (Alchemy, Talisman, Artifact) Sync
+  app.post('/api/online/progression/craft', async (req, res) => {
+    const session = ctx.requireAuthenticatedSession(req, res);
+    if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
+
+    const body = (req.body || {}) as {
+      recipeId?: unknown;
+      focusDialPct?: unknown;
+      idempotencyKey?: unknown;
+    };
+    const recipeId = typeof body.recipeId === 'string' ? body.recipeId.trim() : '';
+    const recipe = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) {
+      res.status(400).json({
+        ok: false,
+        code: 'UNKNOWN_CRAFT_RECIPE',
+        error: 'Unknown crafting recipeId.',
+      });
+      return;
+    }
+
+    const focusDialPct =
+      typeof body.focusDialPct === 'number' && Number.isFinite(body.focusDialPct)
+        ? Math.max(0, Math.min(100, Math.round(body.focusDialPct)))
+        : 50;
+    const idempotencyKey =
+      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
+        ? body.idempotencyKey.trim().slice(0, 96)
+        : `craft_${session.commanderId}_${recipeId}_${crypto.randomUUID()}`;
+
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      if (!ctx.store.craftingStatesByCommander) ctx.store.craftingStatesByCommander = {};
+      const existing: PersistedCraftingProgressState = ctx.store.craftingStatesByCommander[
+        session.commanderId
+      ] ?? {
+        materials: { spiritHerbs: 14, beastCores: 8, astralOres: 8 },
+        totalCraftsCompleted: 0,
+        processedIdempotencyKeys: [],
+      };
+
+      const processedKeys = existing.processedIdempotencyKeys ?? [];
+      if (processedKeys.includes(idempotencyKey)) {
+        res.json({
+          ok: true,
+          replayed: true,
+          recipeId: recipe.id,
+          discipline: recipe.discipline,
+          outputType: recipe.outputType,
+          purityPct: Math.min(100, Math.round(recipe.basePurityPct + focusDialPct * 0.14)),
+          materials: existing.materials,
+          totalCraftsCompleted: existing.totalCraftsCompleted,
+        });
+        return;
+      }
+
+      const bypassCosts = session.permissions.canUseGodmodeAndCheats;
+      const hasMaterials =
+        existing.materials.spiritHerbs >= recipe.materialCosts.spiritHerbs &&
+        existing.materials.beastCores >= recipe.materialCosts.beastCores &&
+        existing.materials.astralOres >= recipe.materialCosts.astralOres;
+
+      if (!bypassCosts && !hasMaterials) {
+        res.status(409).json({
+          ok: false,
+          code: 'INSUFFICIENT_CRAFT_MATERIALS',
+          error: 'Insufficient Spirit Herbs, Beast Cores, or Astral Ores in authoritative store.',
+          materials: existing.materials,
+        });
+        return;
+      }
+
+      const nextMaterials = bypassCosts
+        ? { ...existing.materials }
+        : {
+            spiritHerbs: existing.materials.spiritHerbs - recipe.materialCosts.spiritHerbs,
+            beastCores: existing.materials.beastCores - recipe.materialCosts.beastCores,
+            astralOres: existing.materials.astralOres - recipe.materialCosts.astralOres,
+          };
+      const nextCount = existing.totalCraftsCompleted + 1;
+      const nextState: PersistedCraftingProgressState = {
+        materials: nextMaterials,
+        totalCraftsCompleted: nextCount,
+        processedIdempotencyKeys: [...processedKeys, idempotencyKey].slice(-64),
+      };
+      ctx.store.craftingStatesByCommander[session.commanderId] = nextState;
+      ctx.persistStoreToDisk(ctx.store);
+
+      res.json({
+        ok: true,
+        replayed: false,
+        recipeId: recipe.id,
+        discipline: recipe.discipline,
+        outputType: recipe.outputType,
+        purityPct: Math.min(100, Math.round(recipe.basePurityPct + focusDialPct * 0.14)),
+        materials: nextMaterials,
+        totalCraftsCompleted: nextCount,
+      });
+    });
+  });
+
+  // 7. Authoritative Sect Hierarchy & Dual Cultivation Bond Sync
+  app.post('/api/online/progression/sect-action', async (req, res) => {
+    const session = ctx.requireAuthenticatedSession(req, res);
+    if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
+
+    const body = (req.body || {}) as {
+      actionType?: unknown;
+      amount?: unknown;
+      companionId?: unknown;
+      idempotencyKey?: unknown;
+    };
+    const actionType =
+      body.actionType === 'donate' ||
+      body.actionType === 'promote' ||
+      body.actionType === 'dual_cultivate' ||
+      body.actionType === 'claim_vault'
+        ? body.actionType
+        : null;
+
+    if (!actionType) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_SECT_ACTION',
+        error: 'actionType must be donate, promote, dual_cultivate, or claim_vault.',
+      });
+      return;
+    }
+
+    if (actionType === 'donate') {
+      if (
+        typeof body.amount !== 'number' ||
+        !Number.isFinite(body.amount) ||
+        Math.floor(body.amount) < 10 ||
+        Math.floor(body.amount) > 100_000
+      ) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_DONATION_AMOUNT',
+          error: 'amount must be an integer between 10 and 100000 for Vault donations.',
+        });
+        return;
+      }
+    }
+
+    const companionId =
+      typeof body.companionId === 'string' && body.companionId.trim().length > 0
+        ? body.companionId.trim()
+        : undefined;
+    if (
+      companionId &&
+      !DAO_COMPANION_CANDIDATES.some((candidate) => candidate.id === companionId)
+    ) {
+      res.status(400).json({
+        ok: false,
+        code: 'UNKNOWN_DAO_COMPANION',
+        error: 'Unknown companionId for Dual Cultivation.',
+      });
+      return;
+    }
+
+    const idempotencyKey =
+      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
+        ? body.idempotencyKey.trim().slice(0, 96)
+        : `sect_${session.commanderId}_${actionType}_${crypto.randomUUID()}`;
+
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      if (!ctx.store.sectStatesByCommander) ctx.store.sectStatesByCommander = {};
+      const stored: PersistedSectProgressState = ctx.store.sectStatesByCommander[
+        session.commanderId
+      ] ?? {
+        ...createInitialSectHierarchyState(),
+        processedIdempotencyKeys: [],
+      };
+      const processedKeys = stored.processedIdempotencyKeys ?? [];
+      if (processedKeys.includes(idempotencyKey)) {
+        const { processedIdempotencyKeys: _ignored, ...cleanState } = stored;
+        res.json({
+          ok: true,
+          replayed: true,
+          actionType,
+          message: 'Replayed idempotent Sect action.',
+          sectState: cleanState,
+        });
+        return;
+      }
+
+      const { processedIdempotencyKeys: _prevKeys, ...baseSectState } = stored;
+      const commanderRealm = ctx.store.commanders[session.commanderId]?.cultivationRealmIndex ?? 0;
+
+      if (actionType === 'donate') {
+        const donation = donateToSectVault(baseSectState, Math.floor(body.amount as number));
+        if (!donation.success) {
+          res.status(409).json({
+            ok: false,
+            code: 'SECT_ACTION_REJECTED',
+            error: donation.message,
+          });
+          return;
+        }
+        ctx.store.sectStatesByCommander[session.commanderId] = {
+          ...donation.updatedState,
+          processedIdempotencyKeys: [...processedKeys, idempotencyKey].slice(-64),
+        };
+        ctx.persistStoreToDisk(ctx.store);
+        res.json({
+          ok: true,
+          replayed: false,
+          actionType,
+          message: donation.message,
+          sectState: donation.updatedState,
+        });
+        return;
+      }
+
+      if (actionType === 'claim_vault') {
+        const claim = claimSectVaultMaterials(baseSectState);
+        if (!claim.success) {
+          res.status(409).json({
+            ok: false,
+            code: 'SECT_ACTION_REJECTED',
+            error: claim.message,
+          });
+          return;
+        }
+        ctx.store.sectStatesByCommander[session.commanderId] = {
+          ...claim.updatedState,
+          processedIdempotencyKeys: [...processedKeys, idempotencyKey].slice(-64),
+        };
+        ctx.persistStoreToDisk(ctx.store);
+        res.json({
+          ok: true,
+          replayed: false,
+          actionType,
+          claimedMaterials: claim.claimedMaterials,
+          message: claim.message,
+          sectState: claim.updatedState,
+        });
+        return;
+      }
+
+      if (actionType === 'promote') {
+        const effectiveRealm = session.permissions.canUseGodmodeAndCheats ? 59 : commanderRealm;
+        const promotion = attemptSectRankPromotion(baseSectState, effectiveRealm);
+        if (!promotion.success) {
+          res.status(409).json({
+            ok: false,
+            code: 'SECT_ACTION_REJECTED',
+            error: promotion.message,
+          });
+          return;
+        }
+        ctx.store.sectStatesByCommander[session.commanderId] = {
+          ...promotion.updatedState,
+          processedIdempotencyKeys: [...processedKeys, idempotencyKey].slice(-64),
+        };
+        ctx.persistStoreToDisk(ctx.store);
+        res.json({
+          ok: true,
+          replayed: false,
+          actionType,
+          message: promotion.message,
+          sectState: promotion.updatedState,
+        });
+        return;
+      }
+
+      const prepped = companionId
+        ? selectDualCultivationCompanion(baseSectState, companionId)
+        : baseSectState;
+      const sessionOutcome = executeDualCultivationSession(prepped);
+      ctx.store.sectStatesByCommander[session.commanderId] = {
+        ...sessionOutcome.updatedState,
+        processedIdempotencyKeys: [...processedKeys, idempotencyKey].slice(-64),
+      };
+      ctx.persistStoreToDisk(ctx.store);
+      res.json({
+        ok: true,
+        replayed: false,
+        actionType,
+        message: sessionOutcome.message,
+        sectState: sessionOutcome.updatedState,
+      });
     });
   });
 }

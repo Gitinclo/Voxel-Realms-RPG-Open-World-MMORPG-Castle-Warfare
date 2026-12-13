@@ -350,8 +350,13 @@ export interface PlayerCultivationState {
   nomenclaturePreset?: CultivationNomenclaturePreset;
   lifespan?: CultivationLifespanState;
   activeEcologicalZoneId?: string;
+  activePocketRealmId?: string | null;
   secretRealmClears?: Record<string, number>;
   completedTrialCount?: number;
+  // Deep Cultivation Systems: Spirit Roots/Physiques/Bloodlines, Meridians/Mind Demons, Crafting
+  heritage?: CultivatorHeritageState;
+  meridians?: MeridianSystemState;
+  crafting?: CultivationCraftingState;
 }
 
 export interface CultivationLifespanState {
@@ -481,4 +486,210 @@ export interface CultivationDataPackExport {
     lifespan?: CultivationLifespanState;
     secretRealmClears: Record<string, number>;
   };
+}
+
+// ============================================================================
+// DEEP CULTIVATION SYSTEMS: HERITAGE, MERIDIANS, MIND DEMONS & CRAFTING
+// ============================================================================
+
+export type SpiritRootElement =
+  'lightning' | 'void' | 'fire' | 'water' | 'earth' | 'ice' | 'wood' | 'chaos';
+
+export type SpiritRootGrade =
+  'mortal_mixed' | 'true_element' | 'heavenly_single' | 'mutant_sacred' | 'primordial_chaos';
+
+export interface SpiritRootSpec {
+  element: SpiritRootElement;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  favoredWeather: 'clear' | 'rain' | 'snow' | 'storm';
+  favoredWeatherMult: number;
+  baseQiMult: number;
+  tribulationResistPct: number;
+  accentColor: string;
+  summary: string;
+}
+
+export type InnatePhysiqueId =
+  'iron_meridian_body' | 'vajra_titan_body' | 'azure_lotus_dao_body' | 'starlight_astral_body';
+
+export interface InnatePhysiqueSpec {
+  id: InnatePhysiqueId;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  bodyDefenseBonusPct: number;
+  fortificationHpBonusPct: number;
+  qiFlowBonusPct: number;
+  maxTier: number;
+  summary: string;
+}
+
+export type BloodlineLineageId =
+  'mortal_sovereign' | 'azure_dragon' | 'vermilion_phoenix' | 'void_qilin';
+
+export interface BloodlineLineageSpec {
+  id: BloodlineLineageId;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  maxAwakeningTier: number;
+  combatPowerPerTierPct: number;
+  breakthroughPerTierPct: number;
+  auraColorHex: string;
+  summary: string;
+}
+
+export interface CultivatorHeritageState {
+  rootElement: SpiritRootElement;
+  rootPurityPct: number;
+  rootGrade: SpiritRootGrade;
+  physiqueId: InnatePhysiqueId;
+  physiqueTier: number;
+  bloodlineId: BloodlineLineageId;
+  bloodlineAwakeningTier: number;
+}
+
+export interface HeritageBonusSummary {
+  qiAbsorptionMult: number;
+  weatherMatched: boolean;
+  weatherSynergyLabel: string;
+  bodyDefenseBonusPct: number;
+  fortificationHpBonusPct: number;
+  combatPowerBonusPct: number;
+  breakthroughBonusPct: number;
+  tribulationResistPct: number;
+  alchemyPurityBonusPct: number;
+}
+
+export type MeridianChannelGroup = 'primary_12' | 'extraordinary_8';
+export type MeridianNodeStatus = 'locked' | 'unblocked' | 'perfected';
+
+export interface MeridianNodeSpec {
+  id: string;
+  group: MeridianChannelGroup;
+  index: number;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  x: number;
+  y: number;
+  pathAffinity: CultivationPath;
+  qiRateBonusPct: number;
+  breakthroughStabilityPct: number;
+  spiritStoneCost: bigint;
+}
+
+export interface MeridianSystemState {
+  nodes: Record<string, MeridianNodeStatus>;
+  mindDemonRiskPct: number;
+  mindDemonsBanished: number;
+  daoHeartClarityBuffPct: number;
+}
+
+export interface MeridianBonusSummary {
+  unblockedCount: number;
+  perfectedCount: number;
+  totalNodes: number;
+  totalQiRateBonusPct: number;
+  totalBreakthroughStabilityPct: number;
+  grandCycleCompleted: boolean;
+}
+
+export interface MindDemonStatus {
+  riskPct: number;
+  mindRealmLag: number;
+  activeEncounterRequired: boolean;
+  severity: 'calm' | 'elevated' | 'critical';
+  shadowPowerRatioPct: number;
+  headline: string;
+  advice: string;
+}
+
+export interface MindDemonEncounterResult {
+  victory: boolean;
+  tactic: 'stillness' | 'soul_blade' | 'dao_mantra';
+  playerWillpowerScore: number;
+  demonMimicryScore: number;
+  clarityBonusGainedPct: number;
+  rewardSpiritStones: bigint;
+  summary: string;
+}
+
+export type CraftingDiscipline = 'alchemy' | 'talisman' | 'artifact';
+
+export interface ActiveTalismanBuff {
+  id: string;
+  name: string;
+  chineseName: string;
+  chargesRemaining: number;
+  qiRateBonusPct: number;
+  breakthroughBonusPct: number;
+  combatAttackBonusPct: number;
+}
+
+export interface ForgedArtifactItem {
+  id: string;
+  name: string;
+  chineseName: string;
+  slot: 'weapon' | 'armor' | 'relic';
+  rarity: 'rare' | 'epic' | 'legendary';
+  purityPct: number;
+  attackBonusPct: number;
+  defenseBonusPct: number;
+  qiRateBonusPct: number;
+  socketedStones: number;
+  maxSockets: number;
+}
+
+export interface CraftingRecipeSpec {
+  id: string;
+  discipline: CraftingDiscipline;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  requiredRealmIndex: number;
+  spiritStoneCost: bigint;
+  materialCosts: {
+    spiritHerbs: number;
+    beastCores: number;
+    astralOres: number;
+  };
+  basePurityPct: number;
+  outputType: 'pill' | 'talisman' | 'artifact';
+  outputPillId?: string;
+  talismanBuff?: ActiveTalismanBuff;
+  artifactTemplate?: {
+    name: string;
+    chineseName: string;
+    slot: 'weapon' | 'armor' | 'relic';
+    rarity: 'rare' | 'epic' | 'legendary';
+    attackBonusPct: number;
+    defenseBonusPct: number;
+    qiRateBonusPct: number;
+    maxSockets: number;
+  };
+  outputLabel: string;
+  description: string;
+}
+
+export interface CultivationCraftingState {
+  materials: {
+    spiritHerbs: number;
+    beastCores: number;
+    astralOres: number;
+  };
+  activeTalismans: ActiveTalismanBuff[];
+  artifacts: ForgedArtifactItem[];
+  equippedArtifactIds: string[];
+  totalCraftsCompleted: number;
+}
+
+export interface TribulationVisualEvent {
+  id: number;
+  realmCode: string;
+  boltCount: number;
+  survived: boolean;
+  triggeredAtMs: number;
 }

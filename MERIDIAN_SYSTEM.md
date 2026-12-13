@@ -1,5 +1,9 @@
-# 🌀 Qi Meridian Flow & Four-Path Channels (`MERIDIAN_SYSTEM.md`)
+# 🌀 Qi Meridian Flow, 20 Acupoints & Grand Cycle (`MERIDIAN_SYSTEM.md`)
 
-> **Project:** Voxel Realms RPG (`v1.5.0` · `17/11/2026`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
+> **Project:** Voxel Realms RPG (`v1.5.0` · `2026-12-13`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
 
-Simulates balanced throughput across the Four Paths (**Qi Path 练气**, **Body Path 炼体**, **Soul Path 炼魂**, **Mind Path 炼心**); neglecting Soul or Mind caps breakthrough stability against Heavenly Tribulations.
+Implemented in `src/game/cultivationDeepSystems.ts` (`MERIDIAN_NODES`, `unblockMeridianNode`, `calculateMeridianBonuses`) and visualized with an interactive SVG diagram in `src/components/CultivationLineageMeridianPanel.tsx`:
+
+- **20 Sequential Acupoints:** **12 Primary Meridians** (`正经十二脉`, indices `0–11`) plus **8 Extraordinary Vessels** (`奇经八脉`, `Ren Mai`, `Du Mai`, `Chong Mai`, `Dai Mai`, `Yin/Yang Qiao`, `Yin/Yang Wei`, indices `12–19`).
+- **Two-Stage Awakening:** Each node progresses sequentially from `locked` → `unblocked` → `perfected` (`+50%` node bonus) using Spirit Stones.
+- **Grand Heavenly Cycle Completion:** Unblocking all 20 nodes grants an additional `+40%` Qi generation rate and `+12%` breakthrough stability wired directly into `src/App.tsx`.
