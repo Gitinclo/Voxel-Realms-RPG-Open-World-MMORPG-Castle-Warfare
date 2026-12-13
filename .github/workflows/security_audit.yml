@@ -17,5 +17,6 @@ jobs:
         with:
           node-version: '26'
           cache: 'npm'
+      - uses: oven-sh/setup-bun@v2
       - run: npm ci --no-audit
-      - run: npm audit --audit-level=high && npm run lint:rules && npm run test:rules
+      - run: npm audit --audit-level=high && bun audit --audit-level=high && npm run lint:rules && npm run test:rules

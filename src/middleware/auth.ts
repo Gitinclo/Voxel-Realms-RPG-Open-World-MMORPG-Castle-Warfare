@@ -11,8 +11,13 @@ export interface AuthRequest extends Request {
   user?: DecodedIdToken;
 }
 
+export interface FirebaseTokenVerifier {
+  verifyIdToken(token: string): Promise<DecodedIdToken>;
+}
+
 export async function verifyFirebaseBearerToken(
-  authHeader: string | undefined
+  authHeader: string | undefined,
+  getAuthFn: () => Promise<FirebaseTokenVerifier> = getAdminAuth
 ): Promise<{ ok: true; decoded: DecodedIdToken } | { ok: false; error: string }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return { ok: false, error: 'Unauthorized: Missing token' };
@@ -24,7 +29,7 @@ export async function verifyFirebaseBearerToken(
   }
 
   try {
-    const adminAuth = await getAdminAuth();
+    const adminAuth = await getAuthFn();
     const decoded = await adminAuth.verifyIdToken(token);
     if (!decoded?.uid) {
       return { ok: false, error: 'Unauthorized: Invalid token subject' };
@@ -36,16 +41,18 @@ export async function verifyFirebaseBearerToken(
   }
 }
 
-export const requireAuth = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction
-): Promise<void> => {
-  const verified = await verifyFirebaseBearerToken(req.headers.authorization);
-  if (!verified.ok) {
-    res.status(401).json({ ok: false, error: verified.error });
-    return;
-  }
-  req.user = verified.decoded;
-  next();
-};
+export function createRequireAuthMiddleware(
+  getAuthFn: () => Promise<FirebaseTokenVerifier> = getAdminAuth
+) {
+  return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization, getAuthFn);
+    if (!verified.ok) {
+      res.status(401).json({ ok: false, error: verified.error });
+      return;
+    }
+    req.user = verified.decoded;
+    next();
+  };
+}
+
+export const requireAuth = createRequireAuthMiddleware();

@@ -121,16 +121,20 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidCodexId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 64 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidCodexIdList(ids) {
       return ids is list &&
         ids.size() <= 64 &&
         (ids.size() == 0 || (
-          ids[0] is string &&
-          ids[0].size() >= 1 &&
-          ids[0].size() <= 64 &&
-          ids[ids.size() - 1] is string &&
-          ids[ids.size() - 1].size() >= 1 &&
-          ids[ids.size() - 1].size() <= 64
+          isValidCodexId(ids[0]) &&
+          isValidCodexId(ids[ids.size() / 2]) &&
+          isValidCodexId(ids[ids.size() - 1])
         ));
     }
 
@@ -320,7 +324,9 @@ service cloud.firestore {
       allow create: if isValidUserPublicProfile(incoming(), userId) && (
         isAdmin() || (
           isOwner(userId) &&
-          incoming().vipRank == 0
+          incoming().vipRank == 0 &&
+          incoming().castleLevel <= 15 &&
+          incoming().cultivationRealmIndex <= 5
         )
       );
       allow update: if isValidUserPublicProfile(incoming(), userId) && (
@@ -328,6 +334,12 @@ service cloud.firestore {
           isOwner(userId) &&
           incoming().uid == existing().uid &&
           incoming().vipRank == existing().vipRank &&
+          incoming().castleLevel >= existing().castleLevel &&
+          incoming().castleLevel <= existing().castleLevel + 5 &&
+          incoming().cultivationRealmIndex >= existing().cultivationRealmIndex &&
+          incoming().cultivationRealmIndex <= existing().cultivationRealmIndex + 2 &&
+          incoming().discoveredCodexCount >= existing().discoveredCodexCount &&
+          incoming().discoveredCodexCount <= existing().discoveredCodexCount + 16 &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'commanderName',
             'allianceTag',
@@ -376,10 +388,16 @@ service cloud.firestore {
         resource.data.ownerId == request.auth.uid ||
         request.auth.token.email == 'creatergame31@gmail.com'
       );
-      allow create: if isOwner(userId) &&
-        isValidId(saveId) &&
+      allow create: if isValidId(saveId) &&
         isValidCommanderRealmSave(incoming(), userId, saveId) &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().version == 1 &&
+            incoming().castleLevel <= 15 &&
+            incoming().cultivationRealmIndex <= 5
+          )
+        );
       allow update: if isValidId(saveId) &&
         isValidCommanderRealmSave(incoming(), userId, saveId) && (
           isAdmin() || (
@@ -387,6 +405,11 @@ service cloud.firestore {
             incoming().ownerId == existing().ownerId &&
             incoming().saveId == existing().saveId &&
             incoming().createdAt == existing().createdAt &&
+            incoming().version == existing().version + 1 &&
+            incoming().castleLevel >= existing().castleLevel &&
+            incoming().castleLevel <= existing().castleLevel + 5 &&
+            incoming().cultivationRealmIndex >= existing().cultivationRealmIndex &&
+            incoming().cultivationRealmIndex <= existing().cultivationRealmIndex + 2 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'castleLevel',
               'cultivationRealmIndex',

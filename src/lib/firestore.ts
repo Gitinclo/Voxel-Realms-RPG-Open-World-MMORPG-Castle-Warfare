@@ -103,9 +103,10 @@ function sanitizeCommanderName(raw: string): string {
 
 function sanitizeCodexIds(ids: string[]): string[] {
   return ids
-    .filter((id) => typeof id === 'string' && id.trim().length >= 1)
-    .slice(0, 64)
-    .map((id) => id.trim().slice(0, 64));
+    .filter((id) => typeof id === 'string')
+    .map((id) => id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64))
+    .filter((id) => id.length >= 1)
+    .slice(0, 64);
 }
 
 export interface CommanderSyncPayload {

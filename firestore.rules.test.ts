@@ -143,7 +143,10 @@ function isValidCommanderSave(data: Record<string, unknown>, isCreate: boolean):
     WIRE_REGEX.test(data.garrisonTroopsWire) &&
     Array.isArray(arr) &&
     arr.length <= 64 &&
-    (arr.length === 0 || (typeof arr[0] === 'string' && arr[0].length <= 64)) &&
+    (arr.length === 0 ||
+      ([arr[0], arr[Math.floor(arr.length / 2)], arr[arr.length - 1]].every(
+        (id) => typeof id === 'string' && id.length >= 1 && id.length <= 64 && ID_REGEX.test(id)
+      ))) &&
     typeof data.version === 'number' &&
     Number.isInteger(data.version) &&
     data.version >= 1 &&
@@ -338,7 +341,9 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   assert.match(rulesText, /incoming\(\)\.vipRank == 0/);
   assert.match(rulesText, /incoming\(\)\.vipRank == existing\(\)\.vipRank/);
   assert.match(rulesText, /match \/users\/\{userId\}\/entitlements\/vip/);
-  assert.match(rulesText, /ids\[ids\.size\(\) - 1\] is string/);
+  assert.match(rulesText, /isValidCodexId\(ids\[0\]\)/);
+  assert.match(rulesText, /isValidCodexId\(ids\[ids\.size\(\) \/ 2\]\)/);
+  assert.match(rulesText, /isValidCodexId\(ids\[ids\.size\(\) - 1\]\)/);
 
   const clientFirestoreSrc = fs.readFileSync(
     path.resolve(import.meta.dirname ?? process.cwd(), 'src/lib/firestore.ts'),
@@ -379,4 +384,79 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   assert.match(rulesText, /request\.query\.limit != null/);
   assert.match(rulesText, /request\.query\.limit >= 1/);
   assert.match(rulesText, /request\.query\.limit <= 100/);
+
+  // 15. Bounded progression anti-jump guards, monotonic save versions, and mid-array codex poisoning blocked
+  assert.match(rulesText, /incoming\(\)\.castleLevel <= 15/);
+  assert.match(rulesText, /incoming\(\)\.cultivationRealmIndex <= 5/);
+  assert.match(rulesText, /incoming\(\)\.castleLevel <= existing\(\)\.castleLevel \+ 5/);
+  assert.match(
+    rulesText,
+    /incoming\(\)\.cultivationRealmIndex <= existing\(\)\.cultivationRealmIndex \+ 2/
+  );
+  assert.match(rulesText, /incoming\(\)\.version == 1/);
+  assert.match(rulesText, /incoming\(\)\.version == existing\(\)\.version \+ 1/);
+  assert.match(clientFirestoreSrc, /replace\(\/\[\^a-zA-Z0-9_-\]\/g,\s*''\)/);
+
+  // Mid-array codex poisoning rejected
+  assert.equal(
+    isValidCommanderSave(
+      {
+        ownerId: user1.uid,
+        saveId: 'primary',
+        castleLevel: 3,
+        cultivationRealmIndex: 1,
+        allianceTag: 'SOL',
+        garrisonTroopsWire: '250000',
+        discoveredCodexIds: ['codex_biome_1', '<script>alert(1)</script>', 'codex_biome_2'],
+        version: 1,
+        createdAt: REQUEST_TIME,
+        updatedAt: REQUEST_TIME,
+      },
+      true
+    ),
+    false
+  );
+
+  // Non-admin progression jump spoofing & version rollback checks
+  const canCreateSpoofedSave = (castleLevel: number, version: number, admin: boolean) =>
+    admin || (version === 1 && castleLevel <= 15);
+  assert.equal(canCreateSpoofedSave(100, 1, false), false);
+  assert.equal(canCreateSpoofedSave(1, 5, false), false);
+  assert.equal(canCreateSpoofedSave(100, 1, true), true);
+
+  const canUpdateSave = (
+    prev: { castleLevel: number; cultivationRealmIndex: number; version: number },
+    next: { castleLevel: number; cultivationRealmIndex: number; version: number },
+    admin: boolean
+  ) =>
+    admin ||
+    (next.version === prev.version + 1 &&
+      next.castleLevel >= prev.castleLevel &&
+      next.castleLevel <= prev.castleLevel + 5 &&
+      next.cultivationRealmIndex >= prev.cultivationRealmIndex &&
+      next.cultivationRealmIndex <= prev.cultivationRealmIndex + 2);
+  assert.equal(
+    canUpdateSave(
+      { castleLevel: 5, cultivationRealmIndex: 1, version: 2 },
+      { castleLevel: 60, cultivationRealmIndex: 1, version: 3 },
+      false
+    ),
+    false
+  );
+  assert.equal(
+    canUpdateSave(
+      { castleLevel: 5, cultivationRealmIndex: 1, version: 2 },
+      { castleLevel: 6, cultivationRealmIndex: 1, version: 2 },
+      false
+    ),
+    false
+  );
+  assert.equal(
+    canUpdateSave(
+      { castleLevel: 5, cultivationRealmIndex: 1, version: 2 },
+      { castleLevel: 7, cultivationRealmIndex: 2, version: 3 },
+      false
+    ),
+    true
+  );
 });

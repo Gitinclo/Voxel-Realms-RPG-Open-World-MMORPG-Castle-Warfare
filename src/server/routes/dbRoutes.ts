@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { Express } from 'express';
+import type { Express, RequestHandler } from 'express';
 import { sanitizeCloudProfilePatch } from '../../game/antiCheat';
 import { createAuditEntry } from '../../game/serverAuth';
 import { AuthRequest, requireAuth } from '../../middleware/auth.ts';
@@ -18,6 +18,17 @@ import {
 } from '../../db/users.ts';
 import type { ServerContext } from '../types';
 
+export interface DbRouteDeps {
+  authMiddleware: RequestHandler;
+  getOrCreateUser: typeof getOrCreateUser;
+  getCommanderProfileForUid: typeof getCommanderProfileForUid;
+  upsertCommanderProfileForUid: typeof upsertCommanderProfileForUid;
+  getRealmSaveForUid: typeof getRealmSaveForUid;
+  upsertRealmSaveForUid: typeof upsertRealmSaveForUid;
+  listSupportTicketsForUid: typeof listSupportTicketsForUid;
+  createSupportTicketForUid: typeof createSupportTicketForUid;
+}
+
 function isSqlConnectionUnavailable(error: unknown): boolean {
   if (!process.env.SQL_HOST) return true;
   const msg = error instanceof Error ? error.message : String(error);
@@ -29,8 +40,24 @@ function isPrivilegedCloudRole(role: string | undefined): boolean {
   return normalizedRole === 'owner_admin' || normalizedRole === 'admin';
 }
 
-export function registerDbRoutes(app: Express, ctx: ServerContext): void {
-  app.get('/api/db/profile', requireAuth, async (req: AuthRequest, res) => {
+export function registerDbRoutes(
+  app: Express,
+  ctx: ServerContext,
+  overrides?: Partial<DbRouteDeps>
+): void {
+  const deps: DbRouteDeps = {
+    authMiddleware: overrides?.authMiddleware ?? requireAuth,
+    getOrCreateUser: overrides?.getOrCreateUser ?? getOrCreateUser,
+    getCommanderProfileForUid: overrides?.getCommanderProfileForUid ?? getCommanderProfileForUid,
+    upsertCommanderProfileForUid:
+      overrides?.upsertCommanderProfileForUid ?? upsertCommanderProfileForUid,
+    getRealmSaveForUid: overrides?.getRealmSaveForUid ?? getRealmSaveForUid,
+    upsertRealmSaveForUid: overrides?.upsertRealmSaveForUid ?? upsertRealmSaveForUid,
+    listSupportTicketsForUid: overrides?.listSupportTicketsForUid ?? listSupportTicketsForUid,
+    createSupportTicketForUid: overrides?.createSupportTicketForUid ?? createSupportTicketForUid,
+  };
+
+  app.get('/api/db/profile', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email || `${uid}@voxelrealms.local`;
@@ -39,9 +66,9 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
           ? req.user!.name.trim()
           : 'Sovereign Vanguard';
 
-      const user = await getOrCreateUser(uid, email, displayName);
-      const profileRecord = await getCommanderProfileForUid(uid);
-      const realmSave = await getRealmSaveForUid(uid);
+      const user = await deps.getOrCreateUser(uid, email, displayName);
+      const profileRecord = await deps.getCommanderProfileForUid(uid);
+      const realmSave = await deps.getRealmSaveForUid(uid);
 
       res.json({
         ok: true,
@@ -72,7 +99,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
     }
   });
 
-  app.put('/api/db/profile', requireAuth, async (req: AuthRequest, res) => {
+  app.put('/api/db/profile', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const safeCommanderId = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'firebase-user';
@@ -83,7 +110,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
           ? req.user!.name.trim()
           : undefined;
       const body = (req.body || {}) as Record<string, unknown>;
-      const existingRecord = await getCommanderProfileForUid(uid);
+      const existingRecord = await deps.getCommanderProfileForUid(uid);
       const isPrivilegedStaff = isPrivilegedCloudRole(existingRecord?.user?.role);
 
       const sanitized = sanitizeCloudProfilePatch({
@@ -106,7 +133,12 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
         ctx.persistStoreToDisk(ctx.store);
       }
 
-      const saved = await upsertCommanderProfileForUid(uid, email, displayName, sanitized.patch);
+      const saved = await deps.upsertCommanderProfileForUid(
+        uid,
+        email,
+        displayName,
+        sanitized.patch
+      );
 
       res.json({
         ok: true,
@@ -130,10 +162,10 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
     }
   });
 
-  app.get('/api/db/save', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/db/save', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const save = await getRealmSaveForUid(uid);
+      const save = await deps.getRealmSaveForUid(uid);
       if (!save) {
         res.json({ ok: true, exists: false, snapshot: null, version: 0, updatedAt: null });
         return;
@@ -161,7 +193,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
     }
   });
 
-  app.put('/api/db/save', requireAuth, async (req: AuthRequest, res) => {
+  app.put('/api/db/save', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const safeCommanderId = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'firebase-user';
@@ -177,7 +209,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
         return;
       }
 
-      const existingRecord = await getCommanderProfileForUid(uid);
+      const existingRecord = await deps.getCommanderProfileForUid(uid);
       const isPrivilegedStaff = isPrivilegedCloudRole(existingRecord?.user?.role);
       const snapshotObj = body.snapshot as Record<string, unknown>;
       const sanitized = sanitizeCloudProfilePatch({
@@ -220,7 +252,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
         return;
       }
 
-      const save = await upsertRealmSaveForUid(
+      const save = await deps.upsertRealmSaveForUid(
         uid,
         email,
         displayName,
@@ -250,9 +282,9 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
     }
   });
 
-  app.get('/api/db/tickets', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/db/tickets', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
-      const tickets = await listSupportTicketsForUid(req.user!.uid);
+      const tickets = await deps.listSupportTicketsForUid(req.user!.uid);
       res.json({ ok: true, tickets });
     } catch (error) {
       if (isSqlConnectionUnavailable(error)) {
@@ -270,7 +302,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
     }
   });
 
-  app.post('/api/db/tickets', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/db/tickets', deps.authMiddleware, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email || `${uid}@voxelrealms.local`;
@@ -284,7 +316,7 @@ export function registerDbRoutes(app: Express, ctx: ServerContext): void {
         return;
       }
 
-      const ticket = await createSupportTicketForUid(uid, email, displayName, {
+      const ticket = await deps.createSupportTicketForUid(uid, email, displayName, {
         category: body.category || 'general',
         subject: body.subject,
         message: body.message,

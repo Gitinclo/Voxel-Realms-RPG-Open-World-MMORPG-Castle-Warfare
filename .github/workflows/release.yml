@@ -142,7 +142,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-jetbrains-mono || true
           fc-cache -f
           npx playwright install --with-deps chrome-for-testing
-          npm install -g @playwright/cli
+          npm install -g @playwright/cli@0.1.26
           playwright-cli install-browser chrome-for-testing --with-deps
           npm run verify:e2e
 

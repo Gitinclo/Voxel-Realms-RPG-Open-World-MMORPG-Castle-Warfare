@@ -479,6 +479,10 @@ export function useUsbJuiceJackGuard(options: UseUsbJuiceJackGuardOptions) {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ displayName: 'USB Shield Verifier' }),
+          signal:
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(15_000)
+              : undefined,
         });
         sessionReady = guestRes.ok;
       }

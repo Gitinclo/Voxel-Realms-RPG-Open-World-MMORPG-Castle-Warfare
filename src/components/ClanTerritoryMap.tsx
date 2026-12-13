@@ -169,8 +169,16 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
       setLastRejectedReason(rejectionReason);
       setLastActionBanner(`Authoritative Rollback: ${rejectionReason}`);
     }
+    const fetchTimeoutSignal = (ms = 15_000): AbortSignal | undefined =>
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(ms)
+        : undefined;
+
     try {
-      const r = await fetch(`/api/online/status?sector=${sector}`, { credentials: 'same-origin' });
+      const r = await fetch(`/api/online/status?sector=${sector}`, {
+        credentials: 'same-origin',
+        signal: fetchTimeoutSignal(),
+      });
       if (!r.ok) return;
       const data = await r.json();
       if (data?.ok && data.sectorState) {
@@ -292,8 +300,15 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
     };
 
     const initOnlineSiegeSession = async () => {
+      const timeoutSignal = () =>
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(15_000)
+          : undefined;
       try {
-        const sessionRes = await fetch('/api/auth/session', { credentials: 'same-origin' });
+        const sessionRes = await fetch('/api/auth/session', {
+          credentials: 'same-origin',
+          signal: timeoutSignal(),
+        });
         const sessionData = sessionRes.ok
           ? ((await sessionRes.json()) as { authenticated?: boolean })
           : null;
@@ -307,6 +322,7 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
                 Authorization: `Bearer ${idToken}`,
               },
               credentials: 'same-origin',
+              signal: timeoutSignal(),
             });
           } else {
             await fetch('/api/auth/player-session', {
@@ -316,6 +332,7 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
               body: JSON.stringify({
                 displayName: 'Sovereign Vanguard',
               }),
+              signal: timeoutSignal(),
             });
           }
         }
@@ -327,7 +344,10 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
       openWebSocket();
 
       // Fetch initial multi-region status via REST
-      fetch(`/api/online/status?sector=${selectedSectorCode}`, { credentials: 'same-origin' })
+      fetch(`/api/online/status?sector=${selectedSectorCode}`, {
+        credentials: 'same-origin',
+        signal: timeoutSignal(),
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (!isMounted || !data?.ok) return;
@@ -438,6 +458,10 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ sector: selectedSectorCode, troopCmd }),
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(15_000)
+            : undefined,
       })
         .then(async (resp) => {
           if (!resp.ok) {
@@ -488,6 +512,10 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ sector: selectedSectorCode, rallyCmd }),
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(15_000)
+            : undefined,
       })
         .then(async (resp) => {
           if (!resp.ok) {
@@ -523,6 +551,10 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
           allianceTag: playerClanTag,
           preferredRegion: clusterId,
         }),
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(15_000)
+            : undefined,
       });
       if (resp.ok) {
         const data = await resp.json();

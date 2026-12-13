@@ -252,9 +252,17 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
     setConsoleLogs((prev) => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...prev.slice(0, 30)]);
   };
 
+  const requestTimeoutSignal = (ms = 15_000): AbortSignal | undefined =>
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(ms)
+      : undefined;
+
   const refreshServerSessionAndAdminState = async () => {
     try {
-      const res = await fetch('/api/auth/session', { credentials: 'same-origin' });
+      const res = await fetch('/api/auth/session', {
+        credentials: 'same-origin',
+        signal: requestTimeoutSignal(),
+      });
       if (!res.ok) return;
       const data = (await res.json()) as {
         authenticated: boolean;
@@ -262,7 +270,10 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
       };
       setServerSession(data.session);
       if (data.session?.permissions?.canAccessGmConsole) {
-        const adminRes = await fetch('/api/admin/state', { credentials: 'same-origin' });
+        const adminRes = await fetch('/api/admin/state', {
+          credentials: 'same-origin',
+          signal: requestTimeoutSignal(),
+        });
         if (adminRes.ok) {
           const adminData = (await adminRes.json()) as {
             roster?: ModeratedPlayerRecord[];
@@ -319,6 +330,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
           email: emailInput.trim(),
           passkey: operatorPasskeyInput,
         }),
+        signal: requestTimeoutSignal(),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -390,6 +402,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         await fetch('/api/auth/logout', {
           method: 'POST',
           credentials: 'same-origin',
+          signal: requestTimeoutSignal(),
         });
       }
       setServerSession(null);
@@ -481,6 +494,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
           action,
           reason: moderationReason,
         }),
+        signal: requestTimeoutSignal(),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -531,6 +545,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ message: trimmed }),
+        signal: requestTimeoutSignal(),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -587,6 +602,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
           message: ticketMessage,
           priority: ticketPriority,
         }),
+        signal: requestTimeoutSignal(),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -678,6 +694,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ ticketId, status, resolutionNote: note }),
+        signal: requestTimeoutSignal(),
       });
       const data = (await res.json()) as {
         ok?: boolean;

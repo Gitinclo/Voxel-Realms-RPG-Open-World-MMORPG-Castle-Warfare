@@ -67,7 +67,7 @@ RUN apt-get update \
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit \
     && npx playwright install --with-deps chrome-for-testing \
-    && npm install -g @playwright/cli \
+    && npm install -g @playwright/cli@0.1.26 \
     && playwright-cli install-browser chrome-for-testing --with-deps \
     && npm cache clean --force
 
