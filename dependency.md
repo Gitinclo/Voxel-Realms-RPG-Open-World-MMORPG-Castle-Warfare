@@ -102,15 +102,15 @@ All 10 Android open-source libraries declared in [`android/gradle/libs.versions.
 | Library                         | Maven / Platform Coordinate                 | Version  | License      | Architectural Purpose                                                                                   |
 | :------------------------------ | :------------------------------------------ | :------- | :----------- | :------------------------------------------------------------------------------------------------------ |
 | **AppAuth-Android**             | `net.openid:appauth`                        | `0.11.1` | `Apache-2.0` | RFC 8252 OAuth 2.0 / OpenID Connect (PKCE) sign-in and session bootstrap on Android                     |
-| **Apollo GraphQL Client**       | `com.apollographql.apollo:apollo-runtime`   | `4.1.1`  | `MIT`        | Typed Kotlin GraphQL client and normalized cache for nested RPG inventory, profile, and clan UIs        |
-| **Coil**                        | `io.coil-kt.coil3:coil`                     | `3.0.4`  | `Apache-2.0` | Coroutine-backed Android image loading with OkHttp networking and memory/disk caching                   |
-| **android-gif-drawable**        | `pl.droidsonroids.gif:android-gif-drawable` | `1.2.29` | `MIT`        | JNI-accelerated animated GIF decoding and `Drawable` rendering for emotes, skills, and world alerts     |
+| **Apollo GraphQL Client**       | `com.apollographql.apollo:apollo-runtime`   | `5.2.0`  | `MIT`        | Typed Kotlin GraphQL client and normalized cache for nested RPG inventory, profile, and clan UIs        |
+| **Coil**                        | `io.coil-kt.coil3:coil`                     | `3.7.0`  | `Apache-2.0` | Coroutine-backed Android image loading with OkHttp networking and memory/disk caching                   |
+| **android-gif-drawable**        | `pl.droidsonroids.gif:android-gif-drawable` | `1.2.32` | `MIT`        | JNI-accelerated animated GIF decoding and `Drawable` rendering for emotes, skills, and world alerts     |
 | **AndroidSVG**                  | `com.caverock:androidsvg-aar`               | `1.4`    | `Apache-2.0` | Resolution-independent SVG 1.1 vector rendering for faction crests, clan emblems, and glyphs            |
-| **jsoup: Java HTML Parser**     | `org.jsoup:jsoup`                           | `1.18.3` | `MIT`        | Safe HTML5 DOM parsing and `Safelist` sanitization for patch notes, news, and in-game mail previews     |
-| **PdfViewPager**                | `es.voghdev.pdfviewpager:library`           | `1.1.2`  | `Apache-2.0` | Paged in-app PDF viewer for offline lore codices, legal agreements, and siege strategy guides           |
+| **jsoup: Java HTML Parser**     | `org.jsoup:jsoup`                           | `1.24.1` | `MIT`        | Safe HTML5 DOM parsing and `Safelist` sanitization for patch notes, news, and in-game mail previews     |
+| **PdfViewPager**                | `es.voghdev.pdfviewpager:library`           | `1.1.3`  | `Apache-2.0` | Paged in-app PDF viewer for offline lore codices, legal agreements, and siege strategy guides           |
 | **Lingver**                     | `com.github.YarikSOffice:lingver`           | `1.3.0`  | `Apache-2.0` | Runtime locale persistence and dynamic multi-language switching on Android                              |
-| **OkHttp**                      | `com.squareup.okhttp3:okhttp`               | `4.12.0` | `Apache-2.0` | HTTP/2, TLS 1.3 connection pooling, certificate pinning, and RFC 6455 WebSocket transport (`/ws/siege`) |
-| **Android Open Source Project** | `androidx.core:core-ktx` (`API 31–35`)      | `1.15.0` | `Apache-2.0` | Core Android OS APIs, AndroidX Jetpack libraries, Vulkan/NDK surface lifecycle, and Keystore primitives |
+| **OkHttp**                      | `com.squareup.okhttp3:okhttp`               | `5.5.1`  | `Apache-2.0` | HTTP/2, TLS 1.3 connection pooling, certificate pinning, and RFC 6455 WebSocket transport (`/ws/siege`) |
+| **Android Open Source Project** | `androidx.core:core-ktx` (`API 31–37`)      | `1.19.1` | `Apache-2.0` | Core Android OS APIs, AndroidX Jetpack libraries, Vulkan/NDK surface lifecycle, and Keystore primitives |
 
 ---
 

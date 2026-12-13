@@ -1,6 +1,6 @@
 # 📂 Open-Source Licenses Matrix (`OPEN_SOURCE_LICENSES.md`)
 
-> **Project:** Voxel Realms RPG (`v1.5.0` · `21/11/2026`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
+> **Project:** Voxel Realms RPG (`v1.5.0` · `13/12/2026`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
 
 Project source code is licensed under **Apache-2.0** ([`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE)). All dependencies across [`package.json`](./package.json), [`vcpkg.json`](./vcpkg.json), and [`android/gradle/libs.versions.toml`](./android/gradle/libs.versions.toml) (summarized in [`dependency.md`](./dependency.md)) use permissive **MIT**, **Apache-2.0**, **BSD-3-Clause**, and **ISC** licenses with **zero copyleft conflicts**.
 

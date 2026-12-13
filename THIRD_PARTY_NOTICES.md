@@ -1,6 +1,6 @@
 # 🧾 Third-Party Notices & Attributions (`THIRD_PARTY_NOTICES.md`)
 
-> **Project:** Voxel Realms RPG (`v1.5.0` · `21/11/2026`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
+> **Project:** Voxel Realms RPG (`v1.5.0` · `13/12/2026`) · **Supreme Author:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com)
 
 This document supplements the root [`NOTICE`](./NOTICE) file and enumerates open-source third-party software attributions across the Web/Node.js runtime (`package.json`), C++20 native reference stack (`vcpkg.json`), and Android companion/native client catalog ([`android/gradle/libs.versions.toml`](./android/gradle/libs.versions.toml)).
 
