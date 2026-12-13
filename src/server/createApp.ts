@@ -41,6 +41,10 @@ import { AtomicRealmPersistence } from '../game/serverPersistence';
 import { AntiCheatGuard } from '../game/antiCheat';
 import type { PgTransactionalPool } from '../db/economyRepository';
 import {
+  loadRealmStoreSnapshotFromPg,
+  saveRealmStoreSnapshotToPg,
+} from '../db/realmSnapshotRepository';
+import {
   buildContentSecurityPolicy,
   isHttpsRequest,
   resolveTrustProxySetting,
@@ -82,6 +86,7 @@ export interface VoxelServerRuntime {
   app: Express;
   httpServer: http.Server;
   ctx: ServerContext;
+  hydrateFromPg: () => Promise<{ hydrated: boolean; version: number }>;
   shutdown: () => Promise<void>;
 }
 
@@ -111,6 +116,49 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   });
 
   const store = persistence.loadWithBackupRecovery(createDefaultStore);
+
+  let pgSnapshotInFlight: Promise<void> | null = null;
+  let pgSnapshotDirty = false;
+  const schedulePgRealmSnapshotSync = () => {
+    if (!options.pgPool) return;
+    if (pgSnapshotInFlight) {
+      pgSnapshotDirty = true;
+      return;
+    }
+    const pool = options.pgPool;
+    const runSync = async () => {
+      try {
+        do {
+          pgSnapshotDirty = false;
+          await saveRealmStoreSnapshotToPg(pool, store);
+        } while (pgSnapshotDirty);
+      } catch (err) {
+        logStructured('warn', {
+          event: 'pg_realm_snapshot_sync_failed',
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        pgSnapshotInFlight = null;
+      }
+    };
+    pgSnapshotInFlight = runSync();
+  };
+
+  const hydrateFromPg = async (): Promise<{ hydrated: boolean; version: number }> => {
+    if (!options.pgPool) {
+      return { hydrated: false, version: 0 };
+    }
+    const loaded = await loadRealmStoreSnapshotFromPg(options.pgPool);
+    if (!loaded) {
+      return { hydrated: false, version: 0 };
+    }
+    const preservedEconomy = store.economyAccounts;
+    Object.assign(store, loaded.store, {
+      economyAccounts: preservedEconomy,
+    });
+    return { hydrated: true, version: loaded.version };
+  };
+
   const persistStoreToDisk = (targetStore: PersistedMultiRegionStore) => {
     targetStore.lastDiskFlushIso = new Date().toISOString();
     pruneCommanderMap(targetStore.commanders, OPERATIONAL_LIMITS.MAX_PERSISTED_COMMANDERS);
@@ -118,6 +166,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
       targetStore.supportTickets.length = OPERATIONAL_LIMITS.MAX_SUPPORT_TICKETS;
     }
     persistence.scheduleAsyncSave(targetStore, targetStore.lastDiskFlushIso);
+    schedulePgRealmSnapshotSync();
   };
 
   if (persistence.getHealthMetrics().recoveredFromBackup) {
@@ -584,6 +633,20 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     store.lastDiskFlushIso = new Date().toISOString();
     persistence.saveAtomic(store, store.lastDiskFlushIso);
 
+    if (options.pgPool) {
+      if (pgSnapshotInFlight) {
+        await pgSnapshotInFlight;
+      }
+      try {
+        await saveRealmStoreSnapshotToPg(options.pgPool, store);
+      } catch (err) {
+        logStructured('warn', {
+          event: 'pg_realm_snapshot_shutdown_flush_failed',
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     await new Promise<void>((resolve) => {
       if (!httpServer.listening) {
         resolve();
@@ -613,7 +676,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     }
   };
 
-  return { app, httpServer, ctx, shutdown };
+  return { app, httpServer, ctx, hydrateFromPg, shutdown };
 }
 
 export function resolveRuntimeSecurityOrFailClosed(

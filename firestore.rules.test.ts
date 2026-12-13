@@ -144,9 +144,9 @@ function isValidCommanderSave(data: Record<string, unknown>, isCreate: boolean):
     Array.isArray(arr) &&
     arr.length <= 64 &&
     (arr.length === 0 ||
-      ([arr[0], arr[Math.floor(arr.length / 2)], arr[arr.length - 1]].every(
+      [arr[0], arr[Math.floor(arr.length / 2)], arr[arr.length - 1]].every(
         (id) => typeof id === 'string' && id.length >= 1 && id.length <= 64 && ID_REGEX.test(id)
-      ))) &&
+      )) &&
     typeof data.version === 'number' &&
     Number.isInteger(data.version) &&
     data.version >= 1 &&

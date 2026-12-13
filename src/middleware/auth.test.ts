@@ -7,11 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import {
-  AuthRequest,
-  createRequireAuthMiddleware,
-  verifyFirebaseBearerToken,
-} from './auth.ts';
+import { AuthRequest, createRequireAuthMiddleware, verifyFirebaseBearerToken } from './auth.ts';
 
 function makeMockResponse() {
   let statusCode = 200;

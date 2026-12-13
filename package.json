@@ -26,6 +26,7 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
+    "lint:hygiene": "node scripts/check-code-hygiene.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "tsx --test src/game/*.test.ts src/lib/*.test.ts src/db/*.test.ts src/middleware/*.test.ts src/server/*.test.ts src/server/routes/*.test.ts firestore.rules.test.ts",
@@ -36,7 +37,7 @@
     "verify:ops": "tsx scripts/verify-readiness.ts",
     "verify:e2e": "bash scripts/verify-e2e-browser.sh",
     "release:package": "node scripts/package-release.mjs",
-    "validate": "npm run lockfile:verify && npm run lint && npm run lint:rules && npm run format:check && npm test && npm run build"
+    "validate": "npm run lockfile:verify && npm run lint && npm run lint:rules && npm run lint:hygiene && npm run format:check && npm test && npm run build"
   },
   "dependencies": {
     "@google/genai": "3.6.1",

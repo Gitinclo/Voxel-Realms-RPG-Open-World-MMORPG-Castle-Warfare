@@ -78,13 +78,29 @@ async function startServer() {
   const economyBackendPref = (process.env.VOXEL_ECONOMY_BACKEND || 'auto').trim().toLowerCase();
   const usePostgresEconomy = economyBackendPref !== 'disk' && isPostgresConfigured(process.env);
 
-  const { app, httpServer, shutdown } = createVoxelServerRuntime({
+  const { app, httpServer, hydrateFromPg, shutdown } = createVoxelServerRuntime({
     port: PORT,
     dataDir: DATA_DIR,
     securityConfig,
     env: process.env,
     pgPool: usePostgresEconomy ? createPool() : null,
   });
+
+  if (usePostgresEconomy) {
+    try {
+      const hydration = await hydrateFromPg();
+      if (hydration.hydrated) {
+        console.info(
+          `[Voxel Realms Persistence] Hydrated authoritative realm snapshot v${hydration.version} from PostgreSQL.`
+        );
+      }
+    } catch (err) {
+      console.warn(
+        '[Voxel Realms Persistence] PostgreSQL realm snapshot hydration skipped; continuing with local atomic state:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
 
   // Vite Middleware (Dev) or Static Asset Serving (Production)
   const distPath = path.join(ROOT_DIR, 'dist');
