@@ -31,6 +31,7 @@
     "format:check": "prettier --check .",
     "test": "tsx --test src/game/*.test.ts src/lib/*.test.ts src/db/*.test.ts src/middleware/*.test.ts src/server/*.test.ts src/server/routes/*.test.ts firestore.rules.test.ts",
     "test:rules": "tsx --test firestore.rules.test.ts",
+    "test:rules:emulator": "firebase emulators:exec --only firestore --project demo-voxel-realms \"node scripts/verify-firestore-emulator.mjs\"",
     "test:coverage": "tsx --test --experimental-test-coverage src/game/*.test.ts src/lib/*.test.ts src/db/*.test.ts src/middleware/*.test.ts src/server/*.test.ts src/server/routes/*.test.ts firestore.rules.test.ts",
     "lockfile:regenerate": "node scripts/regenerate-lockfile.mjs",
     "lockfile:verify": "node scripts/regenerate-lockfile.mjs --verify",

@@ -20,3 +20,18 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm ci --no-audit
       - run: npm audit --audit-level=high && bun audit --audit-level=high && npm run lint:rules && npm run test:rules
+
+  firestore-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Run live Firebase Firestore Rules Emulator verification
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-voxel-realms "node scripts/verify-firestore-emulator.mjs"

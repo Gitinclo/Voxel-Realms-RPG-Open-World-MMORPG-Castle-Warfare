@@ -328,3 +328,128 @@ test('GitHub Actions workflows, CodeQL, Dependabot, and FUNDING enforce least-pr
     '.github/FUNDING.yml custom links must use https://, not mailto:'
   );
 });
+
+function parseYamlDocs(yamlText: string): Array<{
+  apiVersion: string | null;
+  kind: string | null;
+  name: string | null;
+  namespace: string | null;
+  isDeletePatch: boolean;
+}> {
+  const chunks = yamlText
+    .split(/^---\s*$/m)
+    .map((chunk) =>
+      chunk
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('#'))
+        .join('\n')
+        .trim()
+    )
+    .filter((chunk) => chunk.length > 0);
+
+  return chunks.map((chunk) => {
+    const apiVersionMatch = chunk.match(/^apiVersion:\s*['"]?([^\s'"#]+)['"]?/m);
+    const kindMatch = chunk.match(/^kind:\s*['"]?([^\s'"#]+)['"]?/m);
+    const metadataBlock = chunk.match(/^metadata:\s*\n((?:[ \t]+.+\n?)*)/m)?.[1] ?? '';
+    const nameMatch = metadataBlock.match(/^[ \t]+name:\s*['"]?([^\s'"#]+)['"]?/m);
+    const namespaceMatch = metadataBlock.match(/^[ \t]+namespace:\s*['"]?([^\s'"#]+)['"]?/m);
+    return {
+      apiVersion: apiVersionMatch?.[1] ?? null,
+      kind: kindMatch?.[1] ?? null,
+      name: nameMatch?.[1] ?? null,
+      namespace: namespaceMatch?.[1] ?? null,
+      isDeletePatch: /^\$patch:\s*delete\b/m.test(chunk),
+    };
+  });
+}
+
+test('Kustomize base resources and staging/production overlay patches resolve every target Kind/name cleanly', () => {
+  const baseDir = path.join(ROOT, 'k8s/base');
+  const baseKust = readText('k8s/base/kustomization.yaml');
+  const resourceFiles = Array.from(baseKust.matchAll(/^\s*-\s+([A-Za-z0-9._/-]+\.yaml)\s*$/gm)).map(
+    (m) => m[1]
+  );
+  assert.ok(
+    resourceFiles.length >= 10,
+    `Expected >=10 base resources, got ${resourceFiles.length}`
+  );
+
+  const baseInventory = new Set<string>();
+  for (const rel of resourceFiles) {
+    const full = path.join(baseDir, rel);
+    assert.ok(fs.existsSync(full), `Missing k8s/base resource referenced in kustomization: ${rel}`);
+    const docs = parseYamlDocs(fs.readFileSync(full, 'utf8'));
+    assert.ok(docs.length >= 1, `Base manifest ${rel} must contain at least one YAML document`);
+    for (const doc of docs) {
+      assert.ok(doc.apiVersion, `${rel} document missing apiVersion`);
+      assert.ok(doc.kind, `${rel} document missing kind`);
+      assert.ok(doc.name, `${rel} document missing metadata.name`);
+      baseInventory.add(`${doc.kind}/${doc.name}`);
+    }
+  }
+
+  for (const envName of ['staging', 'production'] as const) {
+    const overlayDir = path.join(ROOT, 'k8s/overlays', envName);
+    const overlayKust = readText(`k8s/overlays/${envName}/kustomization.yaml`);
+    assert.match(overlayKust, /^\s*-\s+\.\.\/\.\.\/base\s*$/m);
+
+    const patchPaths = Array.from(
+      overlayKust.matchAll(/^\s*-\s+path:\s+([A-Za-z0-9._/-]+\.yaml)\s*$/gm)
+    ).map((m) => m[1]);
+    assert.ok(
+      patchPaths.length >= 5,
+      `Expected >=5 patches in ${envName} overlay, got ${patchPaths.length}`
+    );
+
+    const seenTargets = new Set<string>();
+    for (const patchRel of patchPaths) {
+      const fullPatch = path.join(overlayDir, patchRel);
+      assert.ok(fs.existsSync(fullPatch), `Missing ${envName} overlay patch: ${patchRel}`);
+      const docs = parseYamlDocs(fs.readFileSync(fullPatch, 'utf8'));
+      assert.ok(docs.length >= 1, `${envName} patch ${patchRel} contains no YAML documents`);
+      for (const doc of docs) {
+        assert.ok(doc.apiVersion, `${envName}/${patchRel} missing apiVersion`);
+        assert.ok(doc.kind, `${envName}/${patchRel} missing kind`);
+        assert.ok(doc.name, `${envName}/${patchRel} missing metadata.name`);
+        const targetKey = `${doc.kind}/${doc.name}`;
+        assert.ok(
+          baseInventory.has(targetKey),
+          `${envName}/${patchRel} targets ${targetKey}, which does not exist in k8s/base (${Array.from(baseInventory).join(', ')})`
+        );
+        assert.equal(
+          seenTargets.has(targetKey),
+          false,
+          `${envName} overlay defines duplicate strategic-merge patch for ${targetKey}`
+        );
+        seenTargets.add(targetKey);
+        if (doc.namespace !== null) {
+          assert.equal(
+            doc.namespace,
+            'voxel-realms',
+            `${envName}/${patchRel} (${targetKey}) has unexpected namespace "${doc.namespace}"`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('Firebase Firestore Rules Emulator configuration and CI verification job are wired cleanly', () => {
+  const firebaseConfig = JSON.parse(readText('firebase.json')) as {
+    firestore?: { rules?: string };
+    emulators?: { firestore?: { host?: string; port?: number } };
+  };
+  assert.equal(firebaseConfig.firestore?.rules, 'firestore.rules');
+  assert.equal(firebaseConfig.emulators?.firestore?.port, 8080);
+
+  const emulatorScript = readText('scripts/verify-firestore-emulator.mjs');
+  assert.match(emulatorScript, /REQUEST_TIME/);
+  assert.match(emulatorScript, /creatergame31@gmail\.com/);
+  assert.match(emulatorScript, /AbortSignal\.timeout/);
+
+  const securityAudit = readText('.github/workflows/security_audit.yml');
+  assert.match(securityAudit, /firestore-emulator:/);
+  assert.match(securityAudit, /actions\/setup-java@v5/);
+  assert.match(securityAudit, /emulators:exec --only firestore/);
+  assert.match(securityAudit, /verify-firestore-emulator\.mjs/);
+});
