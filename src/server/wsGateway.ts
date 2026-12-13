@@ -401,9 +401,11 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
           }
 
           const previousSector = peer.subscribedSector;
+          let sectorChanged = false;
           if (parsed.sector && ALL_TERRITORY_SECTORS.includes(parsed.sector)) {
             peer.subscribedSector = parsed.sector;
             if (parsed.sector !== previousSector) {
+              sectorChanged = true;
               ctx.broadcastSectorPresence(previousSector);
               ctx.broadcastSectorPresence(parsed.sector);
             }
@@ -483,6 +485,8 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
             }
           }
 
+          let stateMutated = false;
+
           if (peer.session && parsed.opcode === SiegeNetOpcode.C2S_TROOP_POSITION_CMD) {
             const troopCheck = validateTroopCommandAuthority({
               sectorState,
@@ -540,6 +544,7 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
             peer.lastClientSeq = troopCheck.command.clientSeq;
             sectorState = applyTroopPositionCommand(sectorState, troopCheck.command);
             ctx.store.sectors[targetSector] = sectorState;
+            stateMutated = true;
           } else if (peer.session && parsed.opcode === SiegeNetOpcode.C2S_RALLY_ACTION_CMD) {
             const rallyCheck = validateRallyCommandAuthority({
               sectorState,
@@ -596,16 +601,35 @@ export function attachSiegeWebSocketGateway(httpServer: http.Server, ctx: Server
 
             sectorState = applyRallyActionCommand(sectorState, rallyCheck.command);
             ctx.store.sectors[targetSector] = sectorState;
+            stateMutated = true;
           }
 
-          ctx.broadcastToSector(targetSector, {
-            opcode: SiegeNetOpcode.S2C_FULL_SIEGE_SNAPSHOT,
-            serverTick: sectorState.serverTick,
-            ackClientSeq: sectorState.cohorts[0]?.lastAckClientSeq ?? 0,
-            sector: targetSector,
-            stateHash: sectorState.stateHash,
-            payload: { sectorState },
-          });
+          if (stateMutated) {
+            ctx.broadcastToSector(targetSector, {
+              opcode: SiegeNetOpcode.S2C_FULL_SIEGE_SNAPSHOT,
+              serverTick: sectorState.serverTick,
+              ackClientSeq: sectorState.cohorts[0]?.lastAckClientSeq ?? 0,
+              sector: targetSector,
+              stateHash: sectorState.stateHash,
+              payload: { sectorState },
+            });
+          } else if (sectorChanged) {
+            // Unicast current sector snapshot solely to the peer that switched sectors
+            socket.write(
+              encodeWsTextFrame(
+                JSON.stringify({
+                  opcode: SiegeNetOpcode.S2C_FULL_SIEGE_SNAPSHOT,
+                  serverTick: sectorState.serverTick,
+                  ackClientSeq: sectorState.cohorts[0]?.lastAckClientSeq ?? 0,
+                  sector: targetSector,
+                  stateHash: sectorState.stateHash,
+                  payload: { sectorState },
+                })
+              )
+            );
+          } else {
+            ctx.opsCounters.wsFramesRejected += 1;
+          }
         } catch {
           ctx.opsCounters.wsFramesRejected += 1;
         }

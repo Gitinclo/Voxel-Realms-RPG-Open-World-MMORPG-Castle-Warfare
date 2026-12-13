@@ -40,9 +40,19 @@ export function registerOnlineRoutes(app: Express, ctx: ServerContext): void {
     );
 
     const session = ctx.resolveRequestSession(req);
-    const commandersPublic = Object.values(ctx.store.commanders).map((c) =>
-      session?.permissions.canAccessGmConsole ? c : redactCommanderForPublicStatus(c)
+    const parsedLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+    const parsedOffset = Number.parseInt(String(req.query.offset ?? '0'), 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(200, parsedLimit)) : 50;
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+
+    const allCommanders = Object.values(ctx.store.commanders).sort((a, b) =>
+      String(b.updatedAtIso || '').localeCompare(String(a.updatedAtIso || ''))
     );
+    const commandersPublic = allCommanders
+      .slice(offset, offset + limit)
+      .map((c) =>
+        session?.permissions.canAccessGmConsole ? c : redactCommanderForPublicStatus(c)
+      );
 
     res.json({
       ok: true,
@@ -52,6 +62,8 @@ export function registerOnlineRoutes(app: Express, ctx: ServerContext): void {
       globalActiveSector: ctx.store.activeSector,
       sectorState,
       replication,
+      totalCommanders: allCommanders.length,
+      pagination: { limit, offset, returned: commandersPublic.length },
       commanders: commandersPublic,
     });
   });
@@ -59,6 +71,7 @@ export function registerOnlineRoutes(app: Express, ctx: ServerContext): void {
   app.post('/api/online/sync', (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
+    if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const body = (req.body || {}) as Record<string, unknown>;
     const canMutateGlobalRealmConfig = session.permissions.canAccessGmConsole;

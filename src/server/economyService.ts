@@ -18,9 +18,12 @@ import {
 } from '../db/economyRepository';
 import type { PersistedMultiRegionStore } from './types';
 
+export const DEFAULT_ECONOMY_LEDGER_READ_LIMIT = 200;
+export const MAX_ECONOMY_LEDGER_READ_LIMIT = 500;
+
 export interface AuthoritativeEconomyService {
   readonly backendKind: 'postgres' | 'disk';
-  getAccount(commanderId: string): Promise<CommanderEconomyAccount>;
+  getAccount(commanderId: string, ledgerLimit?: number): Promise<CommanderEconomyAccount>;
   mutateAccount<TResult>(params: {
     commanderId: string;
     mutate: (account: CommanderEconomyAccount) => TransactionalMutationOutcome<TResult>;
@@ -52,7 +55,14 @@ export function createAuthoritativeEconomyService(options: {
     return {
       backendKind: 'postgres',
 
-      async getAccount(commanderId: string): Promise<CommanderEconomyAccount> {
+      async getAccount(
+        commanderId: string,
+        ledgerLimit: number = DEFAULT_ECONOMY_LEDGER_READ_LIMIT
+      ): Promise<CommanderEconomyAccount> {
+        const clampedLimit = Math.max(
+          1,
+          Math.min(MAX_ECONOMY_LEDGER_READ_LIMIT, Math.trunc(ledgerLimit))
+        );
         const client = await pool.connect();
         try {
           const initial = createInitialEconomyAccount(commanderId);
@@ -89,8 +99,9 @@ export function createAuthoritativeEconomyService(options: {
                     amount_wire, balance_after_wire, reason, prev_hash, entry_hash, created_at_iso
                FROM economy_ledger_entries
               WHERE commander_id = $1
-              ORDER BY seq ASC`,
-            [commanderId]
+              ORDER BY seq DESC
+              LIMIT $2`,
+            [commanderId, clampedLimit]
           );
           return hydrateEconomyAccountFromPgRows(accountRes.rows[0], ledgerRes.rows);
         } finally {

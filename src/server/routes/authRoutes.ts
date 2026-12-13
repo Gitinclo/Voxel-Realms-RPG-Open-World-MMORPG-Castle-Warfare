@@ -107,7 +107,18 @@ export function registerAuthRoutes(app: Express, ctx: ServerContext): void {
     });
   });
 
+  const MAX_ISSUED_GUEST_IDS = 50_000;
   const issuedGuestIds = new Set<string>();
+
+  const trackIssuedGuestId = (commanderId: string): void => {
+    if (issuedGuestIds.size >= MAX_ISSUED_GUEST_IDS) {
+      const oldest = issuedGuestIds.values().next().value;
+      if (oldest) {
+        issuedGuestIds.delete(oldest);
+      }
+    }
+    issuedGuestIds.add(commanderId);
+  };
 
   const guestIdAlreadyExists = (candidateId: string): boolean =>
     issuedGuestIds.has(candidateId) ||
@@ -150,8 +161,8 @@ export function registerAuthRoutes(app: Express, ctx: ServerContext): void {
           return;
         }
       }
-      // Always generate a fresh cryptographically random guest commanderId for unauthenticated callers.
-      targetCommanderId = `guest-${crypto.randomUUID().slice(0, 12)}`;
+      // Always generate a fresh cryptographically random 96-bit guest commanderId for unauthenticated callers.
+      targetCommanderId = `guest-${crypto.randomBytes(12).toString('hex')}`;
     }
 
     const issued = issueSessionTokenForPlayer({
@@ -159,7 +170,7 @@ export function registerAuthRoutes(app: Express, ctx: ServerContext): void {
       displayName: body.displayName || 'Guest Vanguard',
       secret: ctx.securityConfig.sessionSecret,
     });
-    issuedGuestIds.add(issued.session.commanderId);
+    trackIssuedGuestId(issued.session.commanderId);
 
     res.setHeader('Set-Cookie', buildSessionSetCookieHeader(issued.token, isHttpsRequest(req)));
 

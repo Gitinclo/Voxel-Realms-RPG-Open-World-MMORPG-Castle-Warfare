@@ -23,7 +23,7 @@ function isAuthorizedOpsViewer(req: Request, ctx: ServerContext): boolean {
   if (session?.permissions.canAccessGmConsole) return true;
   if (hasValidMetricsBearer(req, ctx.metricsToken)) return true;
   if (ctx.metricsToken) return false;
-  return process.env.NODE_ENV !== 'production';
+  return !ctx.securityConfig.isProduction;
 }
 
 export function registerHealthRoutes(app: Express, ctx: ServerContext): void {

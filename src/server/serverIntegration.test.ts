@@ -1096,6 +1096,295 @@ test('Audit remediations: guest takeover blocked, ticket PII isolated across gue
       }),
     });
     assert.equal(lockedGather.status, 423);
+
+    const lockedSync = await fetch(`${baseUrl}/api/online/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({ displayName: 'Locked Sync Attempt' }),
+    });
+    assert.equal(lockedSync.status, 423);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('Phase A audit fixes: WS broadcast amplification blocked, PG DSAR export complete with LIMIT, concurrent gather serialized, VIP stipend retry-safe, pagination & 96-bit guest IDs', async () => {
+  // 1. PostgreSQL DSAR export completeness + bounded LIMIT scan + concurrent gather & VIP stipend failure recovery
+  const accountRows = new Map<string, EconomyAccountRow>();
+  const ledgerRows = new Map<string, EconomyLedgerRow[]>();
+  const executedSql: string[] = [];
+  let delayNextMutationMs = 0;
+  let failStipendResource: string | null = null;
+
+  const mockPgPool: PgTransactionalPool = {
+    async connect() {
+      return {
+        async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+          text: string,
+          values: unknown[] = []
+        ) {
+          const sql = text.replace(/\s+/g, ' ').trim();
+          executedSql.push(sql);
+
+          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+            return { rows: [] as TRow[], rowCount: 0 };
+          }
+          if (sql.startsWith('INSERT INTO economy_accounts')) {
+            const cmdrId = String(values[0]);
+            if (!accountRows.has(cmdrId)) {
+              accountRows.set(cmdrId, {
+                commander_id: cmdrId,
+                castle_level: Number(values[1]),
+                balances_json: JSON.parse(String(values[2])),
+                troops_json: JSON.parse(String(values[3])),
+                total_tax_collected_wire: String(values[4]),
+                last_action_claim_json: JSON.parse(String(values[5])),
+                version: Number(values[6]),
+                updated_at: String(values[7]),
+              });
+              ledgerRows.set(cmdrId, []);
+            }
+            return { rows: [] as TRow[], rowCount: 1 };
+          }
+          if (sql.includes('FROM economy_accounts')) {
+            if (delayNextMutationMs > 0 && sql.includes('FOR UPDATE')) {
+              const delay = delayNextMutationMs;
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+            const row = accountRows.get(String(values[0]));
+            return { rows: (row ? [row] : []) as unknown as TRow[], rowCount: row ? 1 : 0 };
+          }
+          if (sql.includes('FROM economy_ledger_entries')) {
+            const rows = ledgerRows.get(String(values[0])) ?? [];
+            return { rows: rows.slice(-200) as unknown as TRow[], rowCount: rows.length };
+          }
+          if (sql.startsWith('INSERT INTO economy_ledger_entries')) {
+            const cmdrId = String(values[0]);
+            const resource = String(values[5]);
+            if (failStipendResource && resource === failStipendResource) {
+              failStipendResource = null;
+              throw new Error('Simulated transient PostgreSQL blip on stipend credit');
+            }
+            const list = ledgerRows.get(cmdrId) ?? [];
+            const key = String(values[4]);
+            if (list.some((r) => r.idempotency_key === key)) {
+              return { rows: [] as TRow[], rowCount: 0 };
+            }
+            list.push({
+              commander_id: cmdrId,
+              seq: Number(values[1]),
+              tx_id: String(values[2]),
+              event_id: String(values[3]),
+              idempotency_key: key,
+              resource: resource as EconomyLedgerRow['resource'],
+              direction: String(values[6]) as EconomyLedgerRow['direction'],
+              amount_wire: String(values[7]),
+              balance_after_wire: String(values[8]),
+              reason: String(values[9]) as EconomyLedgerRow['reason'],
+              prev_hash: String(values[10]),
+              entry_hash: String(values[11]),
+              created_at_iso: String(values[12]),
+            });
+            ledgerRows.set(cmdrId, list);
+            return { rows: [] as TRow[], rowCount: 1 };
+          }
+          if (sql.startsWith('UPDATE economy_accounts')) {
+            const cmdrId = String(values[0]);
+            const existing = accountRows.get(cmdrId);
+            if (!existing || existing.version !== Number(values[8])) {
+              return { rows: [] as TRow[], rowCount: 0 };
+            }
+            accountRows.set(cmdrId, {
+              commander_id: cmdrId,
+              castle_level: Number(values[1]),
+              balances_json: JSON.parse(String(values[2])),
+              troops_json: JSON.parse(String(values[3])),
+              total_tax_collected_wire: String(values[4]),
+              last_action_claim_json: JSON.parse(String(values[5])),
+              version: Number(values[6]),
+              updated_at: String(values[7]),
+            });
+            return { rows: [] as TRow[], rowCount: 1 };
+          }
+          return { rows: [] as TRow[], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  };
+
+  const { baseUrl, runtime, cleanup } = await startEphemeralRuntime({
+    isProduction: false,
+    pgPool: mockPgPool,
+  });
+
+  try {
+    // 96-bit guest ID entropy check
+    const g1Res = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'PhaseA Commander' }),
+    });
+    assert.equal(g1Res.status, 200);
+    const g1Cookie = extractSessionCookie(g1Res);
+    const g1Data = (await g1Res.json()) as { session: { commanderId: string } };
+    assert.match(
+      g1Data.session.commanderId,
+      /^guest-[0-9a-f]{24}$/,
+      'Guest commanderId should use 96-bit hex entropy'
+    );
+
+    // Execute concurrent gather-claim requests with delayed PG lock -> must serialize so 2nd gets 429 cooldown
+    delayNextMutationMs = 30;
+    const [gatherA, gatherB] = await Promise.all([
+      fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+        body: JSON.stringify({
+          nodeId: 'rn_wood_4',
+          resourceType: 'wood',
+          nodeLevel: 4,
+          durationSec: 10,
+          idempotencyKey: 'race-gather-a',
+        }),
+      }),
+      fetch(`${baseUrl}/api/online/progression/gather-claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+        body: JSON.stringify({
+          nodeId: 'rn_wood_4',
+          resourceType: 'wood',
+          nodeLevel: 4,
+          durationSec: 10,
+          idempotencyKey: 'race-gather-b',
+        }),
+      }),
+    ]);
+    delayNextMutationMs = 0;
+    const statuses = [gatherA.status, gatherB.status].sort((a, b) => a - b);
+    assert.deepEqual(
+      statuses,
+      [200, 429],
+      'Concurrent gather-claim requests must serialize via per-commander lock so cooldown blocks the 2nd'
+    );
+
+    // PostgreSQL DSAR export MUST include authoritative PG economyAccount & query with LIMIT
+    const exportRes = await fetch(`${baseUrl}/api/online/account/export`, {
+      headers: { Cookie: g1Cookie },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as {
+      ok: boolean;
+      economyAccount: { commanderId: string; ledger: Array<{ idempotencyKey: string }> } | null;
+      backingStores: { economyBackend: string };
+    };
+    assert.equal(exportJson.backingStores.economyBackend, 'postgres');
+    assert.ok(
+      exportJson.economyAccount,
+      'DSAR export in Postgres mode must include economyAccount'
+    );
+    assert.equal(exportJson.economyAccount.commanderId, g1Data.session.commanderId);
+    assert.equal(exportJson.economyAccount.ledger.length, 1);
+    assert.ok(
+      executedSql.some((s) => s.includes('FROM economy_ledger_entries') && s.includes('LIMIT $2')),
+      'economyService.getAccount must apply bounded LIMIT $2 on economy_ledger_entries'
+    );
+
+    // Mid-loop VIP stipend failure must return 503 without marking stipend claimed, allowing clean retry
+    failStipendResource = 'steel';
+    const stipendFailRes = await fetch(`${baseUrl}/api/online/vip/stipend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+    });
+    assert.equal(stipendFailRes.status, 503);
+
+    const stipendRetryRes = await fetch(`${baseUrl}/api/online/vip/stipend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+    });
+    assert.equal(
+      stipendRetryRes.status,
+      200,
+      'Retrying VIP stipend after transient DB failure must succeed without forfeiting daily rewards'
+    );
+
+    // Paginated GET /api/online/status
+    await fetch(`${baseUrl}/api/online/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g1Cookie },
+      body: JSON.stringify({ displayName: 'Cmdr One' }),
+    });
+    const g2Res = await fetch(`${baseUrl}/api/auth/player-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Cmdr Two' }),
+    });
+    const g2Cookie = extractSessionCookie(g2Res);
+    await fetch(`${baseUrl}/api/online/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: g2Cookie },
+      body: JSON.stringify({ displayName: 'Cmdr Two' }),
+    });
+
+    const pagedStatusRes = await fetch(`${baseUrl}/api/online/status?limit=1&offset=0`);
+    assert.equal(pagedStatusRes.status, 200);
+    const pagedStatus = (await pagedStatusRes.json()) as {
+      totalCommanders: number;
+      pagination: { limit: number; offset: number; returned: number };
+      commanders: unknown[];
+    };
+    assert.ok(pagedStatus.totalCommanders >= 2);
+    assert.equal(pagedStatus.pagination.limit, 1);
+    assert.equal(pagedStatus.pagination.returned, 1);
+    assert.equal(pagedStatus.commanders.length, 1);
+
+    // WebSocket broadcast amplification DoS guard: unauthenticated `{}` must NOT broadcast snapshots to sector peers
+    const wsUrl = `${baseUrl.replace('http://', 'ws://')}/ws/siege?sector=A1`;
+    const wsPeer1 = new WebSocket(wsUrl);
+    const wsPeer2 = new WebSocket(wsUrl);
+    await Promise.all([
+      new Promise<void>((resolve, reject) => {
+        wsPeer1.addEventListener('open', () => resolve(), { once: true });
+        wsPeer1.addEventListener('error', (e) => reject(e), { once: true });
+      }),
+      new Promise<void>((resolve, reject) => {
+        wsPeer2.addEventListener('open', () => resolve(), { once: true });
+        wsPeer2.addEventListener('error', (e) => reject(e), { once: true });
+      }),
+    ]);
+
+    // Wait briefly for initial connect handshake frames to settle
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    let amplifiedSnapshotsReceived = 0;
+    wsPeer2.addEventListener('message', (event) => {
+      try {
+        const msg = JSON.parse(String(event.data)) as { opcode?: string };
+        if (msg.opcode === 'S2C_FULL_SIEGE_SNAPSHOT') {
+          amplifiedSnapshotsReceived += 1;
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    const rejectedBefore = runtime.ctx.opsCounters.wsFramesRejected;
+    wsPeer1.send('{}');
+    wsPeer1.send(JSON.stringify({ opcode: 'UNKNOWN_OPCODE' }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(
+      amplifiedSnapshotsReceived,
+      0,
+      'Unauthenticated no-op/unknown WS frames must never broadcast S2C_FULL_SIEGE_SNAPSHOT to other peers'
+    );
+    assert.ok(
+      runtime.ctx.opsCounters.wsFramesRejected >= rejectedBefore + 2,
+      'Unknown/no-op WS frames must increment wsFramesRejected counter'
+    );
+
+    wsPeer1.close();
+    wsPeer2.close();
   } finally {
     await cleanup();
   }

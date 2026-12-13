@@ -100,7 +100,11 @@ test('Kustomize base and staging/production overlays enforce Workload Identity, 
   assert.match(baseServiceMonitor, /kind:\s*ServiceMonitor/);
   assert.match(baseServiceMonitor, /kind:\s*PrometheusRule/);
   assert.match(baseServiceMonitor, /Voxel20HzTickOverrunDetected/);
+  assert.match(baseServiceMonitor, /type:\s*Bearer/);
+  assert.match(baseServiceMonitor, /key:\s*VOXEL_METRICS_TOKEN/);
   assert.match(basePodMonitor, /kind:\s*PodMonitor/);
+  assert.match(basePodMonitor, /type:\s*Bearer/);
+  assert.match(basePodMonitor, /key:\s*VOXEL_METRICS_TOKEN/);
 
   // Environment overlays resolve placeholders and enforce HA in production
   const stagingConfig = readText('k8s/overlays/staging/patches/config-patch.yaml');

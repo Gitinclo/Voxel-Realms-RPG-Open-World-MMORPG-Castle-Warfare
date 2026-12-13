@@ -21,6 +21,11 @@ spec:
       interval: 15s
       scrapeTimeout: 10s
       honorLabels: true
+      authorization:
+        type: Bearer
+        credentials:
+          name: voxel-realms-secrets
+          key: VOXEL_METRICS_TOKEN
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

@@ -150,6 +150,7 @@ export interface ServerContext {
     permission: keyof AdminPermissions
   ) => ServerSessionInfo | null;
   requireChargeSafeUnlocked: (req: Request, res: Response, commanderId: string) => boolean;
+  withCommanderLock: <T>(commanderId: string, fn: () => Promise<T>) => Promise<T>;
   getOrCreateEconomyAccount: (commanderId: string) => CommanderEconomyAccount;
   broadcastToSector: <TPayload>(
     sector: TerritorySectorCode,

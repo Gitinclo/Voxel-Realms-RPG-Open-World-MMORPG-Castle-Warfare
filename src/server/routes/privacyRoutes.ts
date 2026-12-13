@@ -27,13 +27,26 @@ function ticketBelongsToSession(
 }
 
 export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
-  app.get('/api/online/account/export', (req, res) => {
+  app.get('/api/online/account/export', async (req, res) => {
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
     if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
     const commander = ctx.store.commanders[session.commanderId] ?? null;
-    const economy = ctx.store.economyAccounts?.[session.commanderId] ?? null;
+    let economy = ctx.store.economyAccounts?.[session.commanderId] ?? null;
+    if (ctx.economyService.backendKind === 'postgres') {
+      try {
+        economy = await ctx.economyService.getAccount(session.commanderId);
+      } catch (error) {
+        console.error('Failed to export PostgreSQL economy account during DSAR export:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error: 'Authoritative PostgreSQL economy store temporarily unavailable for DSAR export.',
+        });
+        return;
+      }
+    }
     const vipSubscription = ctx.store.vipSubscriptions?.[session.commanderId] ?? null;
     const heroes = ctx.store.heroesByCommander?.[session.commanderId] ?? [];
     const heroPity = ctx.store.heroPityByCommander?.[session.commanderId] ?? null;
@@ -62,6 +75,7 @@ export function registerPrivacyRoutes(app: Express, ctx: ServerContext): void {
       supportTickets: tickets,
       backingStores: {
         memoryAndDiskStore: 'included',
+        economyBackend: ctx.economyService.backendKind,
         postgresqlConfigured: isPostgresConfigured(),
         firestoreClientSync: 'client_owned_or_user_scoped',
         gmailOAuthTokens: 'in_memory_browser_only_not_persisted_on_server',

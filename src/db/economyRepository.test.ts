@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyAuthoritativeCastleUpgrade,
+  applyAuthoritativeEconomyTransaction,
   applyAuthoritativeMarketTrade,
   applyAuthoritativeTroopPurchase,
   verifyEconomyLedgerIntegrity,
@@ -92,9 +93,32 @@ function createMockPgPool(state: InMemoryPgState): PgTransactionalPool {
 
           if (normalized.includes('FROM economy_ledger_entries')) {
             const commanderId = String(values[0]);
-            const rows = txLedger
+            if (normalized.includes('AND idempotency_key = $2')) {
+              const targetKey = String(values[1]);
+              const matched = txLedger.filter(
+                (r) => r.commander_id === commanderId && r.idempotency_key === targetKey
+              );
+              const limited = matched.slice(0, 1);
+              return {
+                rows: structuredClone(limited) as unknown as TRow[],
+                rowCount: limited.length,
+              };
+            }
+            const descOrder = normalized.includes('ORDER BY seq DESC');
+            const limitMatch = normalized.match(/LIMIT\s+(\d+|\$2)/i);
+            const limitValue =
+              limitMatch?.[1] === '$2'
+                ? Number(values[1])
+                : limitMatch
+                  ? Number(limitMatch[1])
+                  : undefined;
+            const sorted = txLedger
               .filter((r) => r.commander_id === commanderId)
-              .sort((a, b) => a.seq - b.seq);
+              .sort((a, b) => (descOrder ? b.seq - a.seq : a.seq - b.seq));
+            const rows =
+              typeof limitValue === 'number' && Number.isFinite(limitValue)
+                ? sorted.slice(0, limitValue)
+                : sorted;
             return {
               rows: structuredClone(rows) as unknown as TRow[],
               rowCount: rows.length,
@@ -335,4 +359,89 @@ test('executeEconomyMutationWithPgLock rolls back rejected mutations and retries
     3,
     'Aborted conflicting write must not leak partial ledger rows'
   );
+});
+
+test('executeEconomyMutationWithPgLock prevents silent double-credit when replaying an idempotencyKey older than 200 rows', async () => {
+  const state: InMemoryPgState = {
+    accounts: new Map(),
+    ledger: [],
+    failNextUpdateCount: 0,
+    sqlLog: [],
+  };
+  const pool = createMockPgPool(state);
+
+  // Commit 205 distinct server-authorized diamond credits so entry #1 falls outside the LIMIT 200 window
+  for (let i = 1; i <= 205; i++) {
+    const run = await executeEconomyMutationWithPgLock({
+      pool,
+      commanderId: 'pg-cmdr-205',
+      mutate: (acc) => {
+        const res = applyAuthoritativeEconomyTransaction(acc, {
+          idempotencyKey: `pg-hist-credit-${i}`,
+          resource: 'diamonds',
+          direction: 'credit',
+          amountWire: '10',
+          reason: 'GATHER_REWARD',
+          serverAuthorizedCredit: true,
+        });
+        return {
+          ok: res.ok,
+          replayed: res.ok ? res.replayed : false,
+          account: res.ok ? res.account : undefined,
+          newEntries: res.ok && !res.replayed ? [res.entry] : [],
+          result: res,
+        };
+      },
+    });
+    assert.equal(run.committed, true);
+  }
+
+  assert.equal(state.ledger.length, 205);
+  const balanceBeforeReplay = state.accounts.get('pg-cmdr-205')!.balances_json.diamonds;
+  const versionBeforeReplay = state.accounts.get('pg-cmdr-205')!.version;
+  const sqlCountBeforeReplay = state.sqlLog.length;
+
+  // Replay entry #1 (older than 200 rows) — MUST roll back without updating balances
+  const replay = await executeEconomyMutationWithPgLock({
+    pool,
+    commanderId: 'pg-cmdr-205',
+    mutate: (acc) => {
+      const res = applyAuthoritativeEconomyTransaction(acc, {
+        idempotencyKey: 'pg-hist-credit-1',
+        resource: 'diamonds',
+        direction: 'credit',
+        amountWire: '10',
+        reason: 'GATHER_REWARD',
+        serverAuthorizedCredit: true,
+      });
+      return {
+        ok: res.ok,
+        replayed: res.ok ? res.replayed : false,
+        account: res.ok ? res.account : undefined,
+        newEntries: res.ok && !res.replayed ? [res.entry] : [],
+        result: res,
+      };
+    },
+  });
+
+  const replaySql = state.sqlLog.slice(sqlCountBeforeReplay);
+  assert.equal(replay.committed, false);
+  assert.equal(replay.result.ok, true);
+  if (replay.result.ok) {
+    assert.equal(replay.result.replayed, true);
+    assert.equal(replay.result.entry.idempotencyKey, 'pg-hist-credit-1');
+  }
+  assert.equal(
+    replaySql.some((q) => q.startsWith('UPDATE economy_accounts')),
+    false,
+    'Replay of historical key beyond 200 rows must NEVER execute UPDATE economy_accounts'
+  );
+  assert.equal(
+    replaySql.includes('ROLLBACK'),
+    true,
+    'Replay of historical key must ROLLBACK the transaction'
+  );
+  assert.equal(state.accounts.get('pg-cmdr-205')!.balances_json.diamonds, balanceBeforeReplay);
+  assert.equal(state.accounts.get('pg-cmdr-205')!.version, versionBeforeReplay);
+  assert.equal(state.ledger.length, 205);
 });

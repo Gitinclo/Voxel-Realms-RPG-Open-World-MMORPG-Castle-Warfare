@@ -22,6 +22,11 @@ spec:
       path: /metrics
       interval: 15s
       scrapeTimeout: 10s
+      authorization:
+        type: Bearer
+        credentials:
+          name: voxel-realms-secrets
+          key: VOXEL_METRICS_TOKEN
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_name]
           targetLabel: pod

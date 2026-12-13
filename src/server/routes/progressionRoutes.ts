@@ -94,7 +94,25 @@ function getDefaultNodeGatherRate(type: ResourceType, level: number): bigint {
 }
 
 export function registerProgressionRoutes(app: Express, ctx: ServerContext): void {
+  const MAX_GATHER_COOLDOWN_ENTRIES = 50_000;
   const lastGatherClaimAtByCommander = new Map<string, number>();
+
+  const recordGatherClaimTimestamp = (commanderId: string, nowMs: number): void => {
+    if (lastGatherClaimAtByCommander.size >= MAX_GATHER_COOLDOWN_ENTRIES) {
+      for (const [id, ts] of lastGatherClaimAtByCommander) {
+        if (nowMs - ts >= GATHER_CLAIM_COOLDOWN_MS) {
+          lastGatherClaimAtByCommander.delete(id);
+        }
+      }
+      while (lastGatherClaimAtByCommander.size >= MAX_GATHER_COOLDOWN_ENTRIES) {
+        const oldestKey = lastGatherClaimAtByCommander.keys().next().value;
+        if (!oldestKey) break;
+        lastGatherClaimAtByCommander.delete(oldestKey);
+      }
+    }
+    lastGatherClaimAtByCommander.delete(commanderId);
+    lastGatherClaimAtByCommander.set(commanderId, nowMs);
+  };
 
   // 1. Authoritative Hero Summoning Altar (1x / 10x with 30 Legendary / 80 Divine pity)
   app.post('/api/online/progression/hero-summon', async (req, res) => {
@@ -114,87 +132,89 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
         ? body.idempotencyKey.trim().slice(0, 96)
         : `summon_${session.commanderId}_${crypto.randomUUID()}`;
 
-    if (!ctx.store.heroPityByCommander) ctx.store.heroPityByCommander = {};
-    if (!ctx.store.heroesByCommander) ctx.store.heroesByCommander = {};
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      if (!ctx.store.heroPityByCommander) ctx.store.heroPityByCommander = {};
+      if (!ctx.store.heroesByCommander) ctx.store.heroesByCommander = {};
 
-    const currentPity = ctx.store.heroPityByCommander[session.commanderId] ?? {
-      totalPulls: 0,
-      pullsSinceLegendary: 0,
-      pullsSinceDivine: 0,
-    };
+      const currentPity = ctx.store.heroPityByCommander[session.commanderId] ?? {
+        totalPulls: 0,
+        pullsSinceLegendary: 0,
+        pullsSinceDivine: 0,
+      };
 
-    const previewBatch = executeDeterministicHeroSummonBatch({
-      commanderId: session.commanderId,
-      pity: currentPity,
-      count,
-      salt: 'voxel_altar_2026',
-    });
-
-    try {
-      const tx = await ctx.economyService.mutateAccount({
+      const previewBatch = executeDeterministicHeroSummonBatch({
         commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const debit = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey,
-            resource: 'diamonds',
-            direction: 'debit',
-            amountWire: previewBatch.diamondCost.toString(),
-            reason: 'HERO_SUMMON',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: false,
-          });
-          return {
-            ok: debit.ok,
-            replayed: debit.ok ? debit.replayed : false,
-            account: debit.ok ? debit.account : undefined,
-            newEntries: debit.ok ? extractNewLedgerEntries(prevLen, debit.account) : [],
-            result: debit,
-          };
-        },
+        pity: currentPity,
+        count,
+        salt: 'voxel_altar_2026',
       });
 
-      if (!tx.result.ok) {
-        res.status(tx.result.statusCode).json({
-          ok: false,
-          code: tx.result.code,
-          error: tx.result.error,
+      try {
+        const tx = await ctx.economyService.mutateAccount({
+          commanderId: session.commanderId,
+          mutate: (currentAccount) => {
+            const prevLen = currentAccount.ledger.length;
+            const debit = applyAuthoritativeEconomyTransaction(currentAccount, {
+              idempotencyKey,
+              resource: 'diamonds',
+              direction: 'debit',
+              amountWire: previewBatch.diamondCost.toString(),
+              reason: 'HERO_SUMMON',
+              isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+              serverAuthorizedCredit: false,
+            });
+            return {
+              ok: debit.ok,
+              replayed: debit.ok ? debit.replayed : false,
+              account: debit.ok ? debit.account : undefined,
+              newEntries: debit.ok ? extractNewLedgerEntries(prevLen, debit.account) : [],
+              result: debit,
+            };
+          },
         });
-        return;
-      }
 
-      const persistedSummoned = previewBatch.summoned.map(toPersistedHero);
-      if (!tx.result.replayed) {
-        ctx.store.heroPityByCommander[session.commanderId] = previewBatch.nextPity;
-        const existing = ctx.store.heroesByCommander[session.commanderId] ?? [];
-        ctx.store.heroesByCommander[session.commanderId] = [
-          ...persistedSummoned,
-          ...existing,
-        ].slice(0, 120);
-        ctx.persistStoreToDisk(ctx.store);
-      }
+        if (!tx.result.ok) {
+          res.status(tx.result.statusCode).json({
+            ok: false,
+            code: tx.result.code,
+            error: tx.result.error,
+          });
+          return;
+        }
 
-      res.json({
-        ok: true,
-        replayed: tx.result.replayed,
-        diamondCostWire: previewBatch.diamondCost.toString(),
-        summoned: persistedSummoned,
-        pity: ctx.store.heroPityByCommander[session.commanderId] ?? previewBatch.nextPity,
-        thresholds: {
-          legendary: HERO_LEGENDARY_PITY_THRESHOLD,
-          divine: HERO_DIVINE_PITY_THRESHOLD,
-        },
-        balances: tx.result.account.balances,
-        integrity: verifyEconomyLedgerIntegrity(tx.result.account),
-      });
-    } catch (error) {
-      console.error('Failed to process authoritative hero summon:', error);
-      res.status(503).json({
-        ok: false,
-        code: 'ECONOMY_BACKEND_UNAVAILABLE',
-        error: 'Authoritative progression store temporarily unavailable.',
-      });
-    }
+        const persistedSummoned = previewBatch.summoned.map(toPersistedHero);
+        if (!tx.result.replayed) {
+          ctx.store.heroPityByCommander[session.commanderId] = previewBatch.nextPity;
+          const existing = ctx.store.heroesByCommander[session.commanderId] ?? [];
+          ctx.store.heroesByCommander[session.commanderId] = [
+            ...persistedSummoned,
+            ...existing,
+          ].slice(0, 120);
+          ctx.persistStoreToDisk(ctx.store);
+        }
+
+        res.json({
+          ok: true,
+          replayed: tx.result.replayed,
+          diamondCostWire: previewBatch.diamondCost.toString(),
+          summoned: persistedSummoned,
+          pity: ctx.store.heroPityByCommander[session.commanderId] ?? previewBatch.nextPity,
+          thresholds: {
+            legendary: HERO_LEGENDARY_PITY_THRESHOLD,
+            divine: HERO_DIVINE_PITY_THRESHOLD,
+          },
+          balances: tx.result.account.balances,
+          integrity: verifyEconomyLedgerIntegrity(tx.result.account),
+        });
+      } catch (error) {
+        console.error('Failed to process authoritative hero summon:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error: 'Authoritative progression store temporarily unavailable.',
+        });
+      }
+    });
   });
 
   // 2. Authoritative Hero Star Ascension (1* -> 5*)
@@ -215,103 +235,105 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       return;
     }
 
-    if (!ctx.store.heroesByCommander) ctx.store.heroesByCommander = {};
-    const roster = ctx.store.heroesByCommander[session.commanderId] ?? [];
-    let existingIdx = roster.findIndex((h) => h.id === heroId);
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      if (!ctx.store.heroesByCommander) ctx.store.heroesByCommander = {};
+      const roster = ctx.store.heroesByCommander[session.commanderId] ?? [];
+      let existingIdx = roster.findIndex((h) => h.id === heroId);
 
-    // Seed authoritative starter hero into server roster if ascending a built-in starter hero
-    if (existingIdx < 0) {
-      const starterHero = INITIAL_HEROES.find((h) => h.id === heroId);
-      if (!starterHero) {
-        res.status(404).json({
-          ok: false,
-          code: 'HERO_NOT_FOUND',
-          error: 'Hero not found in authoritative commander roster.',
-        });
-        return;
-      }
-      roster.push(toPersistedHero(starterHero));
-      ctx.store.heroesByCommander[session.commanderId] = roster;
-      existingIdx = roster.length - 1;
-    }
-
-    const targetHero = roster[existingIdx];
-    const rarity = targetHero.rarity;
-    const currentStar = targetHero.star;
-
-    if (currentStar >= HERO_MAX_STAR_RANK) {
-      res
-        .status(400)
-        .json({ ok: false, error: 'Hero has already reached maximum 5-star ascension.' });
-      return;
-    }
-
-    const diamondCost = getHeroAscensionDiamondCost({ rarity, star: currentStar });
-    const idempotencyKey =
-      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
-        ? body.idempotencyKey.trim().slice(0, 96)
-        : `ascend_${session.commanderId}_${heroId}_${currentStar + 1}`;
-
-    try {
-      const tx = await ctx.economyService.mutateAccount({
-        commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const debit = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey,
-            resource: 'diamonds',
-            direction: 'debit',
-            amountWire: diamondCost.toString(),
-            reason: 'HERO_ASCENSION',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: false,
+      // Seed authoritative starter hero into server roster if ascending a built-in starter hero
+      if (existingIdx < 0) {
+        const starterHero = INITIAL_HEROES.find((h) => h.id === heroId);
+        if (!starterHero) {
+          res.status(404).json({
+            ok: false,
+            code: 'HERO_NOT_FOUND',
+            error: 'Hero not found in authoritative commander roster.',
           });
-          return {
-            ok: debit.ok,
-            replayed: debit.ok ? debit.replayed : false,
-            account: debit.ok ? debit.account : undefined,
-            newEntries: debit.ok ? extractNewLedgerEntries(prevLen, debit.account) : [],
-            result: debit,
-          };
-        },
-      });
+          return;
+        }
+        roster.push(toPersistedHero(starterHero));
+        ctx.store.heroesByCommander[session.commanderId] = roster;
+        existingIdx = roster.length - 1;
+      }
 
-      if (!tx.result.ok) {
-        res.status(tx.result.statusCode).json({
-          ok: false,
-          code: tx.result.code,
-          error: tx.result.error,
-        });
+      const targetHero = roster[existingIdx];
+      const rarity = targetHero.rarity;
+      const currentStar = targetHero.star;
+
+      if (currentStar >= HERO_MAX_STAR_RANK) {
+        res
+          .status(400)
+          .json({ ok: false, error: 'Hero has already reached maximum 5-star ascension.' });
         return;
       }
 
-      let updatedRecord: PersistedHeroRecord | null = null;
-      if (existingIdx >= 0 && !tx.result.replayed) {
-        const ascended = computeAscendedHero(fromPersistedHero(roster[existingIdx]));
-        updatedRecord = toPersistedHero(ascended);
-        roster[existingIdx] = updatedRecord;
-        ctx.store.heroesByCommander[session.commanderId] = roster;
-        ctx.persistStoreToDisk(ctx.store);
-      }
+      const diamondCost = getHeroAscensionDiamondCost({ rarity, star: currentStar });
+      const idempotencyKey =
+        typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
+          ? body.idempotencyKey.trim().slice(0, 96)
+          : `ascend_${session.commanderId}_${heroId}_${currentStar + 1}`;
 
-      res.json({
-        ok: true,
-        replayed: tx.result.replayed,
-        heroId,
-        newStar: Math.min(HERO_MAX_STAR_RANK, currentStar + 1),
-        diamondCostWire: diamondCost.toString(),
-        hero: updatedRecord,
-        balances: tx.result.account.balances,
-        integrity: verifyEconomyLedgerIntegrity(tx.result.account),
-      });
-    } catch (error) {
-      console.error('Failed to process authoritative hero ascension:', error);
-      res.status(503).json({
-        ok: false,
-        code: 'ECONOMY_BACKEND_UNAVAILABLE',
-        error: 'Authoritative progression store temporarily unavailable.',
-      });
-    }
+      try {
+        const tx = await ctx.economyService.mutateAccount({
+          commanderId: session.commanderId,
+          mutate: (currentAccount) => {
+            const prevLen = currentAccount.ledger.length;
+            const debit = applyAuthoritativeEconomyTransaction(currentAccount, {
+              idempotencyKey,
+              resource: 'diamonds',
+              direction: 'debit',
+              amountWire: diamondCost.toString(),
+              reason: 'HERO_ASCENSION',
+              isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+              serverAuthorizedCredit: false,
+            });
+            return {
+              ok: debit.ok,
+              replayed: debit.ok ? debit.replayed : false,
+              account: debit.ok ? debit.account : undefined,
+              newEntries: debit.ok ? extractNewLedgerEntries(prevLen, debit.account) : [],
+              result: debit,
+            };
+          },
+        });
+
+        if (!tx.result.ok) {
+          res.status(tx.result.statusCode).json({
+            ok: false,
+            code: tx.result.code,
+            error: tx.result.error,
+          });
+          return;
+        }
+
+        let updatedRecord: PersistedHeroRecord | null = null;
+        if (existingIdx >= 0 && !tx.result.replayed) {
+          const ascended = computeAscendedHero(fromPersistedHero(roster[existingIdx]));
+          updatedRecord = toPersistedHero(ascended);
+          roster[existingIdx] = updatedRecord;
+          ctx.store.heroesByCommander[session.commanderId] = roster;
+          ctx.persistStoreToDisk(ctx.store);
+        }
+
+        res.json({
+          ok: true,
+          replayed: tx.result.replayed,
+          heroId,
+          newStar: Math.min(HERO_MAX_STAR_RANK, currentStar + 1),
+          diamondCostWire: diamondCost.toString(),
+          hero: updatedRecord,
+          balances: tx.result.account.balances,
+          integrity: verifyEconomyLedgerIntegrity(tx.result.account),
+        });
+      } catch (error) {
+        console.error('Failed to process authoritative hero ascension:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error: 'Authoritative progression store temporarily unavailable.',
+        });
+      }
+    });
   });
 
   // 3. Authoritative Resource Gathering Node Harvest & Depletion Claim
@@ -393,165 +415,167 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
       return;
     }
 
-    const nowMs = Date.now();
-    const lastClaimAt = lastGatherClaimAtByCommander.get(session.commanderId) ?? 0;
-    if (
-      !session.permissions.canUseGodmodeAndCheats &&
-      lastClaimAt > 0 &&
-      nowMs - lastClaimAt < GATHER_CLAIM_COOLDOWN_MS
-    ) {
-      const retryAfterSec = Math.max(
-        1,
-        Math.ceil((GATHER_CLAIM_COOLDOWN_MS - (nowMs - lastClaimAt)) / 1_000)
-      );
-      res.setHeader('Retry-After', String(retryAfterSec));
-      res.status(429).json({
-        ok: false,
-        code: 'GATHER_COOLDOWN_ACTIVE',
-        error: `Gather cooldown active. Retry after ${retryAfterSec}s.`,
-      });
-      return;
-    }
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      const nowMs = Date.now();
+      const lastClaimAt = lastGatherClaimAtByCommander.get(session.commanderId) ?? 0;
+      if (
+        !session.permissions.canUseGodmodeAndCheats &&
+        lastClaimAt > 0 &&
+        nowMs - lastClaimAt < GATHER_CLAIM_COOLDOWN_MS
+      ) {
+        const retryAfterSec = Math.max(
+          1,
+          Math.ceil((GATHER_CLAIM_COOLDOWN_MS - (nowMs - lastClaimAt)) / 1_000)
+        );
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          code: 'GATHER_COOLDOWN_ACTIVE',
+          error: `Gather cooldown active. Retry after ${retryAfterSec}s.`,
+        });
+        return;
+      }
 
-    const resourceType = catalogNode.type;
-    const nodeLevel = catalogNode.level;
-    const totalCapacity =
-      catalogNode.totalCapacity ?? getDefaultNodeTotalCapacity(resourceType, nodeLevel);
-    const gatherRatePerSec =
-      catalogNode.gatherRatePerSec ?? getDefaultNodeGatherRate(resourceType, nodeLevel);
+      const resourceType = catalogNode.type;
+      const nodeLevel = catalogNode.level;
+      const totalCapacity =
+        catalogNode.totalCapacity ?? getDefaultNodeTotalCapacity(resourceType, nodeLevel);
+      const gatherRatePerSec =
+        catalogNode.gatherRatePerSec ?? getDefaultNodeGatherRate(resourceType, nodeLevel);
 
-    if (!ctx.store.resourceNodeStateByCommander) ctx.store.resourceNodeStateByCommander = {};
-    if (!ctx.store.resourceNodeStateByCommander[session.commanderId]) {
-      ctx.store.resourceNodeStateByCommander[session.commanderId] = {};
-    }
+      if (!ctx.store.resourceNodeStateByCommander) ctx.store.resourceNodeStateByCommander = {};
+      if (!ctx.store.resourceNodeStateByCommander[session.commanderId]) {
+        ctx.store.resourceNodeStateByCommander[session.commanderId] = {};
+      }
 
-    const commanderNodes = ctx.store.resourceNodeStateByCommander[session.commanderId];
-    const trackedKeys = Object.keys(commanderNodes);
-    if (trackedKeys.length > MAX_TRACKED_NODES_PER_COMMANDER) {
-      for (const staleKey of trackedKeys) {
-        if (!AUTHORITATIVE_WORLD_NODES.has(staleKey)) {
-          delete commanderNodes[staleKey];
+      const commanderNodes = ctx.store.resourceNodeStateByCommander[session.commanderId];
+      const trackedKeys = Object.keys(commanderNodes);
+      if (trackedKeys.length > MAX_TRACKED_NODES_PER_COMMANDER) {
+        for (const staleKey of trackedKeys) {
+          if (!AUTHORITATIVE_WORLD_NODES.has(staleKey)) {
+            delete commanderNodes[staleKey];
+          }
         }
       }
-    }
 
-    const existingNodeState = commanderNodes[nodeId];
+      const existingNodeState = commanderNodes[nodeId];
 
-    let remainingCapacity = totalCapacity;
-    if (existingNodeState) {
-      if (existingNodeState.respawnAtIso && Date.parse(existingNodeState.respawnAtIso) <= nowMs) {
-        remainingCapacity = totalCapacity;
-      } else if (
-        existingNodeState.respawnAtIso &&
-        Date.parse(existingNodeState.respawnAtIso) > nowMs
-      ) {
+      let remainingCapacity = totalCapacity;
+      if (existingNodeState) {
+        if (existingNodeState.respawnAtIso && Date.parse(existingNodeState.respawnAtIso) <= nowMs) {
+          remainingCapacity = totalCapacity;
+        } else if (
+          existingNodeState.respawnAtIso &&
+          Date.parse(existingNodeState.respawnAtIso) > nowMs
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'NODE_DEPLETED_RESPAWNING',
+            respawnAtIso: existingNodeState.respawnAtIso,
+            error: 'Resource node is currently depleted and regenerating.',
+          });
+          return;
+        } else {
+          remainingCapacity = parseBigIntWireSafe(existingNodeState.remainingCapacityWire);
+          if (remainingCapacity <= 0n || remainingCapacity > totalCapacity) {
+            remainingCapacity = totalCapacity;
+          }
+        }
+      }
+
+      const harvest = computeResourceNodeHarvest({
+        node: {
+          id: nodeId,
+          type: resourceType,
+          level: nodeLevel,
+          totalCapacity,
+          remainingCapacity,
+          gatherRatePerSec,
+        },
+        durationSec: Math.max(1, Math.min(60, durationSec)),
+        weatherYieldMultiplier: weatherMult,
+        nowMs,
+      });
+
+      if (harvest.harvestedAmount <= 0n) {
         res.status(409).json({
           ok: false,
-          code: 'NODE_DEPLETED_RESPAWNING',
-          respawnAtIso: existingNodeState.respawnAtIso,
-          error: 'Resource node is currently depleted and regenerating.',
+          code: 'NODE_DEPLETED',
+          error: 'Resource node has no remaining yield.',
         });
         return;
-      } else {
-        remainingCapacity = parseBigIntWireSafe(existingNodeState.remainingCapacityWire);
-        if (remainingCapacity <= 0n || remainingCapacity > totalCapacity) {
-          remainingCapacity = totalCapacity;
-        }
       }
-    }
 
-    const harvest = computeResourceNodeHarvest({
-      node: {
-        id: nodeId,
-        type: resourceType,
-        level: nodeLevel,
-        totalCapacity,
-        remainingCapacity,
-        gatherRatePerSec,
-      },
-      durationSec: Math.max(1, Math.min(60, durationSec)),
-      weatherYieldMultiplier: weatherMult,
-      nowMs,
-    });
+      const ledgerKey = RESOURCE_TYPE_TO_LEDGER[resourceType];
+      const idempotencyKey =
+        typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
+          ? body.idempotencyKey.trim().slice(0, 96)
+          : `gather_${session.commanderId}_${nodeId}_${nowMs}`;
 
-    if (harvest.harvestedAmount <= 0n) {
-      res.status(409).json({
-        ok: false,
-        code: 'NODE_DEPLETED',
-        error: 'Resource node has no remaining yield.',
-      });
-      return;
-    }
+      try {
+        const tx = await ctx.economyService.mutateAccount({
+          commanderId: session.commanderId,
+          mutate: (currentAccount) => {
+            const prevLen = currentAccount.ledger.length;
+            const credit = applyAuthoritativeEconomyTransaction(currentAccount, {
+              idempotencyKey,
+              resource: ledgerKey,
+              direction: 'credit',
+              amountWire: harvest.harvestedAmount.toString(),
+              reason: 'GATHER_REWARD',
+              isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+              serverAuthorizedCredit: true,
+            });
+            return {
+              ok: credit.ok,
+              replayed: credit.ok ? credit.replayed : false,
+              account: credit.ok ? credit.account : undefined,
+              newEntries: credit.ok ? extractNewLedgerEntries(prevLen, credit.account) : [],
+              result: credit,
+            };
+          },
+        });
 
-    const ledgerKey = RESOURCE_TYPE_TO_LEDGER[resourceType];
-    const idempotencyKey =
-      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
-        ? body.idempotencyKey.trim().slice(0, 96)
-        : `gather_${session.commanderId}_${nodeId}_${nowMs}`;
-
-    try {
-      const tx = await ctx.economyService.mutateAccount({
-        commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const credit = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey,
-            resource: ledgerKey,
-            direction: 'credit',
-            amountWire: harvest.harvestedAmount.toString(),
-            reason: 'GATHER_REWARD',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: true,
+        if (!tx.result.ok) {
+          res.status(tx.result.statusCode).json({
+            ok: false,
+            code: tx.result.code,
+            error: tx.result.error,
           });
-          return {
-            ok: credit.ok,
-            replayed: credit.ok ? credit.replayed : false,
-            account: credit.ok ? credit.account : undefined,
-            newEntries: credit.ok ? extractNewLedgerEntries(prevLen, credit.account) : [],
-            result: credit,
+          return;
+        }
+
+        if (!tx.result.replayed) {
+          recordGatherClaimTimestamp(session.commanderId, nowMs);
+          commanderNodes[nodeId] = {
+            remainingCapacityWire: harvest.remainingCapacity.toString(),
+            respawnAtIso: harvest.respawnAtIso,
           };
-        },
-      });
+          ctx.persistStoreToDisk(ctx.store);
+        }
 
-      if (!tx.result.ok) {
-        res.status(tx.result.statusCode).json({
-          ok: false,
-          code: tx.result.code,
-          error: tx.result.error,
-        });
-        return;
-      }
-
-      if (!tx.result.replayed) {
-        lastGatherClaimAtByCommander.set(session.commanderId, nowMs);
-        commanderNodes[nodeId] = {
+        res.json({
+          ok: true,
+          replayed: tx.result.replayed,
+          nodeId,
+          resourceType,
+          harvestedAmountWire: harvest.harvestedAmount.toString(),
           remainingCapacityWire: harvest.remainingCapacity.toString(),
+          totalCapacityWire: totalCapacity.toString(),
+          depleted: harvest.depleted,
           respawnAtIso: harvest.respawnAtIso,
-        };
-        ctx.persistStoreToDisk(ctx.store);
+          balances: tx.result.account.balances,
+          integrity: verifyEconomyLedgerIntegrity(tx.result.account),
+        });
+      } catch (error) {
+        console.error('Failed to process authoritative resource node harvest:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error: 'Authoritative progression store temporarily unavailable.',
+        });
       }
-
-      res.json({
-        ok: true,
-        replayed: tx.result.replayed,
-        nodeId,
-        resourceType,
-        harvestedAmountWire: harvest.harvestedAmount.toString(),
-        remainingCapacityWire: harvest.remainingCapacity.toString(),
-        totalCapacityWire: totalCapacity.toString(),
-        depleted: harvest.depleted,
-        respawnAtIso: harvest.respawnAtIso,
-        balances: tx.result.account.balances,
-        integrity: verifyEconomyLedgerIntegrity(tx.result.account),
-      });
-    } catch (error) {
-      console.error('Failed to process authoritative resource node harvest:', error);
-      res.status(503).json({
-        ok: false,
-        code: 'ECONOMY_BACKEND_UNAVAILABLE',
-        error: 'Authoritative progression store temporarily unavailable.',
-      });
-    }
+    });
   });
 
   // 4. Global Leaderboard Query (Players + Aggregated Clans)

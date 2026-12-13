@@ -367,6 +367,26 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     }
   };
 
+  const commanderLocks = new Map<string, Promise<void>>();
+  const withCommanderLock = async <T>(commanderId: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = commanderLocks.get(commanderId) ?? Promise.resolve();
+    let releaseCurrent!: () => void;
+    const current = new Promise<void>((resolve) => {
+      releaseCurrent = resolve;
+    });
+    const tail = previous.then(() => current);
+    commanderLocks.set(commanderId, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      releaseCurrent();
+      if (commanderLocks.get(commanderId) === tail) {
+        commanderLocks.delete(commanderId);
+      }
+    }
+  };
+
   const ctx: ServerContext = {
     port: options.port,
     trustProxy,
@@ -392,6 +412,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     requireAuthenticatedSession,
     requireStaffPermission,
     requireChargeSafeUnlocked,
+    withCommanderLock,
     getOrCreateEconomyAccount,
     broadcastToSector,
     broadcastSectorPresence,

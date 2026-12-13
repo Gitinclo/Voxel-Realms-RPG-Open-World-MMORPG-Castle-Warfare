@@ -75,6 +75,38 @@ export class OptimisticConcurrencyError extends Error {
   }
 }
 
+export class IdempotencyConflictError extends Error {
+  public readonly commanderId: string;
+  public readonly idempotencyKey: string;
+
+  constructor(commanderId: string, idempotencyKey: string) {
+    super(
+      `Idempotency conflict persisting economy ledger entry for ${commanderId} (key=${idempotencyKey}).`
+    );
+    this.name = 'IdempotencyConflictError';
+    this.commanderId = commanderId;
+    this.idempotencyKey = idempotencyKey;
+  }
+}
+
+function mapPgLedgerRowToEntry(row: EconomyLedgerRow): EconomyLedgerEntry {
+  return {
+    seq: row.seq,
+    txId: row.tx_id,
+    eventId: row.event_id,
+    idempotencyKey: row.idempotency_key,
+    commanderId: row.commander_id,
+    resource: row.resource,
+    direction: row.direction,
+    amountWire: row.amount_wire,
+    balanceAfterWire: row.balance_after_wire,
+    reason: row.reason,
+    createdAtIso: row.created_at_iso,
+    prevHash: row.prev_hash,
+    entryHash: row.entry_hash,
+  };
+}
+
 export function hydrateEconomyAccountFromPgRows(
   accountRow: EconomyAccountRow,
   ledgerRows: EconomyLedgerRow[]
@@ -82,21 +114,7 @@ export function hydrateEconomyAccountFromPgRows(
   const ledger: EconomyLedgerEntry[] = ledgerRows
     .slice()
     .sort((a, b) => a.seq - b.seq)
-    .map((row) => ({
-      seq: row.seq,
-      txId: row.tx_id,
-      eventId: row.event_id,
-      idempotencyKey: row.idempotency_key,
-      commanderId: row.commander_id,
-      resource: row.resource,
-      direction: row.direction,
-      amountWire: row.amount_wire,
-      balanceAfterWire: row.balance_after_wire,
-      reason: row.reason,
-      createdAtIso: row.created_at_iso,
-      prevHash: row.prev_hash,
-      entryHash: row.entry_hash,
-    }));
+    .map(mapPgLedgerRowToEntry);
 
   const idempotencyIndex: Record<string, string> = {};
   for (const entry of ledger) {
@@ -130,8 +148,11 @@ export function hydrateEconomyAccountFromPgRows(
  * 4. Hydrate recent hash-chained ledger entries & run pure mutation callback
  * 5. On rejection or idempotent replay, `ROLLBACK` (no writes) and return deterministic result
  * 6. On new mutation, insert ledger entries (`ON CONFLICT (commander_id, idempotency_key) DO NOTHING`)
- *    and update `economy_accounts` guarded by `WHERE commander_id = $1 AND version = $expectedVersion`
- * 7. `COMMIT` (or retry cleanly up to `maxRetries` on optimistic concurrency conflict)
+ *    and verify `rowCount === 1`; if any key already exists beyond the 200-row hydration window,
+ *    hydrate the historical ledger entries, `ROLLBACK` (never updating balances), and return the
+ *    authoritative idempotent replay result
+ * 7. Update `economy_accounts` guarded by `WHERE commander_id = $1 AND version = $expectedVersion`
+ * 8. `COMMIT` (or retry cleanly up to `maxRetries` on optimistic concurrency conflict)
  */
 export async function executeEconomyMutationWithPgLock<TResult>(params: {
   pool: PgTransactionalPool;
@@ -204,7 +225,7 @@ export async function executeEconomyMutationWithPgLock<TResult>(params: {
 
       const entriesToInsert = outcome.newEntries ?? [];
       for (const entry of entriesToInsert) {
-        await client.query(
+        const insertRes = await client.query(
           `INSERT INTO economy_ledger_entries (
             commander_id, seq, tx_id, event_id, idempotency_key,
             resource, direction, amount_wire, balance_after_wire,
@@ -227,6 +248,53 @@ export async function executeEconomyMutationWithPgLock<TResult>(params: {
             entry.createdAtIso,
           ]
         );
+
+        if ((insertRes.rowCount ?? 0) === 0) {
+          // Historical idempotency key already committed beyond the 200-row hydration window.
+          // Hydrate all matching historical rows BEFORE rolling back so we never double-apply
+          // balance mutations and still return the exact idempotent replay response.
+          const historicalRows: EconomyLedgerRow[] = [];
+          const uniqueKeys = Array.from(new Set(entriesToInsert.map((e) => e.idempotencyKey)));
+          for (const key of uniqueKeys) {
+            const existingRes = await client.query<EconomyLedgerRow>(
+              `SELECT seq, tx_id, event_id, idempotency_key, commander_id, resource, direction,
+                      amount_wire, balance_after_wire, reason, prev_hash, entry_hash, created_at_iso
+                 FROM economy_ledger_entries
+                WHERE commander_id = $1 AND idempotency_key = $2
+                LIMIT 1`,
+              [params.commanderId, key]
+            );
+            if (existingRes.rows.length > 0) {
+              historicalRows.push(existingRes.rows[0]);
+            }
+          }
+
+          await client.query('ROLLBACK');
+
+          if (historicalRows.length > 0) {
+            const mergedByTxId = new Map<string, EconomyLedgerRow>();
+            for (const row of ledgerRes.rows) {
+              mergedByTxId.set(row.tx_id, row);
+            }
+            for (const row of historicalRows) {
+              mergedByTxId.set(row.tx_id, row);
+            }
+            const replayAccount = hydrateEconomyAccountFromPgRows(
+              lockedRow,
+              Array.from(mergedByTxId.values())
+            );
+            const replayedOutcome = params.mutate(replayAccount);
+            if (replayedOutcome.replayed || !replayedOutcome.ok) {
+              return {
+                result: replayedOutcome.result,
+                attempts: attempt,
+                committed: false,
+              };
+            }
+          }
+
+          throw new IdempotencyConflictError(params.commanderId, entry.idempotencyKey);
+        }
       }
 
       const updateRes = await client.query(

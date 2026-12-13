@@ -194,126 +194,149 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
       return;
     }
 
-    const nowMs = Date.now();
-    const dateKey = new Date(nowMs).toISOString().slice(0, 10);
-    const prevState = getOrCreateCommanderVipState(ctx, session.commanderId);
-    const config = VIP_TIER_CONFIGS[tierId];
-    const diamondCost =
-      billingCycle === 'annual' ? config.annualDiamondCost : config.monthlyDiamondCost;
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      const nowMs = Date.now();
+      const dateKey = new Date(nowMs).toISOString().slice(0, 10);
+      const prevState = getOrCreateCommanderVipState(ctx, session.commanderId);
+      const config = VIP_TIER_CONFIGS[tierId];
+      const diamondCost =
+        billingCycle === 'annual' ? config.annualDiamondCost : config.monthlyDiamondCost;
 
-    // Replay check before mutating economy
-    if ((prevState.processedEventIds ?? []).includes(idempotencyKey)) {
-      res.json({
-        ok: true,
-        idempotentReplay: true,
-        commanderId: session.commanderId,
-        ...serializeVipResponse(prevState, dateKey),
-      });
-      return;
-    }
-
-    // Validate VIP lifecycle transition BEFORE debiting diamonds to guarantee zero currency loss on 409
-    const transition = applyVipLifecycleEvent(prevState, {
-      eventId: idempotencyKey,
-      eventTimestampMs: Math.max(nowMs, (prevState.lastEventTimestampMs ?? 0) + 1),
-      eventType: tierId === 'free' ? 'SUBSCRIPTION_CANCELED' : 'SUBSCRIPTION_ACTIVATED',
-      targetTier: tierId,
-      billingCycle,
-      dateKey,
-    });
-
-    if (!transition.applied && !transition.idempotentReplay) {
-      res.status(409).json({
-        ok: false,
-        error: transition.rejectedReason || 'VIP lifecycle transition rejected.',
-      });
-      return;
-    }
-
-    // Debit diamond cost authoritatively via the economy ledger for paid tiers
-    if (tierId !== 'free' && diamondCost > 0n) {
-      const debit = await ctx.economyService.mutateAccount({
-        commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey: `vip-debit:${idempotencyKey}`,
-            resource: 'diamonds',
-            direction: 'debit',
-            amountWire: diamondCost.toString(),
-            reason: 'VIP_DIAMOND_COVENANT',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: false,
-          });
-          return {
-            ok: txResult.ok,
-            replayed: txResult.ok ? txResult.replayed : false,
-            account: txResult.ok ? txResult.account : undefined,
-            newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
-            result: txResult,
-          };
-        },
-      });
-      if (!debit.result.ok) {
-        res.status(409).json({
-          ok: false,
-          error: debit.result.error || 'Insufficient Diamonds in authoritative economy ledger.',
+      // Replay check before mutating economy
+      if ((prevState.processedEventIds ?? []).includes(idempotencyKey)) {
+        res.json({
+          ok: true,
+          idempotentReplay: true,
+          commanderId: session.commanderId,
+          ...serializeVipResponse(prevState, dateKey),
         });
         return;
       }
-    }
 
-    ctx.store.vipSubscriptions![session.commanderId] = transition.nextState;
-    if (ctx.store.commanders[session.commanderId]) {
-      const evaluated = evaluateVipSubscription(transition.nextState, dateKey);
-      ctx.store.commanders[session.commanderId].vipTier = evaluated.tierConfig.rank;
-      ctx.store.commanders[session.commanderId].updatedAtIso = new Date(nowMs).toISOString();
-    }
-
-    // Credit instant activation bonus diamonds if applicable
-    if (transition.instantBonusDiamonds > 0n) {
-      await ctx.economyService.mutateAccount({
-        commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey: `vip-bonus:${idempotencyKey}`,
-            resource: 'diamonds',
-            direction: 'credit',
-            amountWire: transition.instantBonusDiamonds.toString(),
-            reason: 'VIP_DIAMOND_COVENANT',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: true,
-          });
-          return {
-            ok: txResult.ok,
-            replayed: txResult.ok ? txResult.replayed : false,
-            account: txResult.ok ? txResult.account : undefined,
-            newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
-            result: txResult,
-          };
-        },
+      // Validate VIP lifecycle transition BEFORE debiting diamonds to guarantee zero currency loss on 409
+      const transition = applyVipLifecycleEvent(prevState, {
+        eventId: idempotencyKey,
+        eventTimestampMs: Math.max(nowMs, (prevState.lastEventTimestampMs ?? 0) + 1),
+        eventType: tierId === 'free' ? 'SUBSCRIPTION_CANCELED' : 'SUBSCRIPTION_ACTIVATED',
+        targetTier: tierId,
+        billingCycle,
+        dateKey,
       });
-    }
 
-    ctx.appendAuditEntry(
-      createAuditEntry({
-        eventType: 'VIP_ENTITLEMENT_UPDATED',
-        actorEmail: session.email,
-        actorRole: session.role,
-        outcome: 'allowed',
-        detail: `Commander ${session.commanderId} transitioned VIP ${transition.previousStatus}->${transition.nextStatus} (tier=${tierId}, cycle=${billingCycle})`,
-      })
-    );
-    ctx.persistStoreToDisk(ctx.store);
+      if (!transition.applied && !transition.idempotentReplay) {
+        res.status(409).json({
+          ok: false,
+          error: transition.rejectedReason || 'VIP lifecycle transition rejected.',
+        });
+        return;
+      }
 
-    res.json({
-      ok: true,
-      idempotentReplay: transition.idempotentReplay,
-      commanderId: session.commanderId,
-      instantBonusDiamondsWire: transition.instantBonusDiamonds.toString(),
-      pointsAdded: transition.pointsAdded,
-      ...serializeVipResponse(transition.nextState, dateKey),
+      try {
+        // Debit diamond cost authoritatively via the economy ledger for paid tiers
+        if (tierId !== 'free' && diamondCost > 0n) {
+          const debit = await ctx.economyService.mutateAccount({
+            commanderId: session.commanderId,
+            mutate: (currentAccount) => {
+              const prevLen = currentAccount.ledger.length;
+              const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
+                idempotencyKey: `vip-debit:${idempotencyKey}`,
+                resource: 'diamonds',
+                direction: 'debit',
+                amountWire: diamondCost.toString(),
+                reason: 'VIP_DIAMOND_COVENANT',
+                isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+                serverAuthorizedCredit: false,
+              });
+              return {
+                ok: txResult.ok,
+                replayed: txResult.ok ? txResult.replayed : false,
+                account: txResult.ok ? txResult.account : undefined,
+                newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
+                result: txResult,
+              };
+            },
+          });
+          if (!debit.result.ok) {
+            res.status(409).json({
+              ok: false,
+              error: debit.result.error || 'Insufficient Diamonds in authoritative economy ledger.',
+            });
+            return;
+          }
+        }
+
+        // Credit instant activation bonus diamonds BEFORE committing processedEventIds
+        // so a transient DB error remains safely retryable via deterministic idempotency keys.
+        if (transition.instantBonusDiamonds > 0n) {
+          const bonusCredit = await ctx.economyService.mutateAccount({
+            commanderId: session.commanderId,
+            mutate: (currentAccount) => {
+              const prevLen = currentAccount.ledger.length;
+              const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
+                idempotencyKey: `vip-bonus:${idempotencyKey}`,
+                resource: 'diamonds',
+                direction: 'credit',
+                amountWire: transition.instantBonusDiamonds.toString(),
+                reason: 'VIP_DIAMOND_COVENANT',
+                isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+                serverAuthorizedCredit: true,
+              });
+              return {
+                ok: txResult.ok,
+                replayed: txResult.ok ? txResult.replayed : false,
+                account: txResult.ok ? txResult.account : undefined,
+                newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
+                result: txResult,
+              };
+            },
+          });
+          if (!bonusCredit.result.ok) {
+            res.status(503).json({
+              ok: false,
+              code: 'ECONOMY_BACKEND_UNAVAILABLE',
+              error:
+                'Failed to credit VIP instant activation bonus. Retry safely with the same idempotencyKey.',
+            });
+            return;
+          }
+        }
+      } catch (error) {
+        console.error('Failed to process authoritative VIP activation:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error:
+            'Authoritative economy ledger temporarily unavailable. Retry safely with the same idempotencyKey.',
+        });
+        return;
+      }
+
+      ctx.store.vipSubscriptions![session.commanderId] = transition.nextState;
+      if (ctx.store.commanders[session.commanderId]) {
+        const evaluated = evaluateVipSubscription(transition.nextState, dateKey);
+        ctx.store.commanders[session.commanderId].vipTier = evaluated.tierConfig.rank;
+        ctx.store.commanders[session.commanderId].updatedAtIso = new Date(nowMs).toISOString();
+      }
+
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'VIP_ENTITLEMENT_UPDATED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'allowed',
+          detail: `Commander ${session.commanderId} transitioned VIP ${transition.previousStatus}->${transition.nextStatus} (tier=${tierId}, cycle=${billingCycle})`,
+        })
+      );
+      ctx.persistStoreToDisk(ctx.store);
+
+      res.json({
+        ok: true,
+        idempotentReplay: transition.idempotentReplay,
+        commanderId: session.commanderId,
+        instantBonusDiamondsWire: transition.instantBonusDiamonds.toString(),
+        pointsAdded: transition.pointsAdded,
+        ...serializeVipResponse(transition.nextState, dateKey),
+      });
     });
   });
 
@@ -322,74 +345,96 @@ export function registerVipRoutes(app: Express, ctx: ServerContext): void {
     if (!session) return;
     if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
 
-    const nowIso = new Date().toISOString();
-    const dateKey = nowIso.slice(0, 10);
-    const prevState = getOrCreateCommanderVipState(ctx, session.commanderId);
-    const claim = claimVipDailyStipend(prevState, dateKey);
+    await ctx.withCommanderLock(session.commanderId, async () => {
+      const nowIso = new Date().toISOString();
+      const dateKey = nowIso.slice(0, 10);
+      const prevState = getOrCreateCommanderVipState(ctx, session.commanderId);
+      const claim = claimVipDailyStipend(prevState, dateKey);
 
-    if (!claim.claimed) {
-      res.status(409).json({
-        ok: false,
-        error: `Daily VIP stipend already claimed for ${dateKey}.`,
-        ...serializeVipResponse(prevState, dateKey),
-      });
-      return;
-    }
+      if (!claim.claimed) {
+        res.status(409).json({
+          ok: false,
+          error: `Daily VIP stipend already claimed for ${dateKey}.`,
+          ...serializeVipResponse(prevState, dateKey),
+        });
+        return;
+      }
 
-    ctx.store.vipSubscriptions![session.commanderId] = claim.nextState;
+      const stipendDeltas: Array<[LedgerResourceKey, bigint]> = [
+        ['diamonds', claim.stipend.diamonds],
+        ['wood', claim.stipend.resources.wood],
+        ['steel', claim.stipend.resources.steel],
+        ['copper', claim.stipend.resources.copper],
+        ['grain', claim.stipend.resources.grain],
+        ['oil', claim.stipend.resources.oil],
+      ];
 
-    const stipendDeltas: Array<[LedgerResourceKey, bigint]> = [
-      ['diamonds', claim.stipend.diamonds],
-      ['wood', claim.stipend.resources.wood],
-      ['steel', claim.stipend.resources.steel],
-      ['copper', claim.stipend.resources.copper],
-      ['grain', claim.stipend.resources.grain],
-      ['oil', claim.stipend.resources.oil],
-    ];
-    for (const [resource, amount] of stipendDeltas) {
-      if (amount <= 0n) continue;
-      await ctx.economyService.mutateAccount({
-        commanderId: session.commanderId,
-        mutate: (currentAccount) => {
-          const prevLen = currentAccount.ledger.length;
-          const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
-            idempotencyKey: `vip-stipend:${session.commanderId}:${dateKey}:${resource}`,
-            resource,
-            direction: 'credit',
-            amountWire: amount.toString(),
-            reason: 'VIP_DAILY_STIPEND',
-            isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
-            serverAuthorizedCredit: true,
+      try {
+        for (const [resource, amount] of stipendDeltas) {
+          if (amount <= 0n) continue;
+          const credit = await ctx.economyService.mutateAccount({
+            commanderId: session.commanderId,
+            mutate: (currentAccount) => {
+              const prevLen = currentAccount.ledger.length;
+              const txResult = applyAuthoritativeEconomyTransaction(currentAccount, {
+                idempotencyKey: `vip-stipend:${session.commanderId}:${dateKey}:${resource}`,
+                resource,
+                direction: 'credit',
+                amountWire: amount.toString(),
+                reason: 'VIP_DAILY_STIPEND',
+                isPrivilegedStaff: session.permissions.canUseGodmodeAndCheats,
+                serverAuthorizedCredit: true,
+              });
+              return {
+                ok: txResult.ok,
+                replayed: txResult.ok ? txResult.replayed : false,
+                account: txResult.ok ? txResult.account : undefined,
+                newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
+                result: txResult,
+              };
+            },
           });
-          return {
-            ok: txResult.ok,
-            replayed: txResult.ok ? txResult.replayed : false,
-            account: txResult.ok ? txResult.account : undefined,
-            newEntries: txResult.ok ? extractNewLedgerEntries(prevLen, txResult.account) : [],
-            result: txResult,
-          };
-        },
+          if (!credit.result.ok) {
+            res.status(503).json({
+              ok: false,
+              code: 'ECONOMY_BACKEND_UNAVAILABLE',
+              error: 'Failed to credit daily VIP stipend. Please retry.',
+            });
+            return;
+          }
+        }
+      } catch (error) {
+        console.error('Failed to process authoritative VIP stipend:', error);
+        res.status(503).json({
+          ok: false,
+          code: 'ECONOMY_BACKEND_UNAVAILABLE',
+          error: 'Authoritative economy ledger temporarily unavailable. Please retry.',
+        });
+        return;
+      }
+
+      // Commit claimed date only after every stipend resource credit succeeded
+      ctx.store.vipSubscriptions![session.commanderId] = claim.nextState;
+
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'VIP_ENTITLEMENT_UPDATED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'allowed',
+          detail: `Commander ${session.commanderId} claimed daily VIP stipend for ${dateKey} (+${claim.pointsEarned} loyalty pts)`,
+        })
+      );
+      ctx.persistStoreToDisk(ctx.store);
+
+      res.json({
+        ok: true,
+        claimed: true,
+        dateKey,
+        pointsEarned: claim.pointsEarned,
+        stipendDiamondsWire: claim.stipend.diamonds.toString(),
+        ...serializeVipResponse(claim.nextState, dateKey),
       });
-    }
-
-    ctx.appendAuditEntry(
-      createAuditEntry({
-        eventType: 'VIP_ENTITLEMENT_UPDATED',
-        actorEmail: session.email,
-        actorRole: session.role,
-        outcome: 'allowed',
-        detail: `Commander ${session.commanderId} claimed daily VIP stipend for ${dateKey} (+${claim.pointsEarned} loyalty pts)`,
-      })
-    );
-    ctx.persistStoreToDisk(ctx.store);
-
-    res.json({
-      ok: true,
-      claimed: true,
-      dateKey,
-      pointsEarned: claim.pointsEarned,
-      stipendDiamondsWire: claim.stipend.diamonds.toString(),
-      ...serializeVipResponse(claim.nextState, dateKey),
     });
   });
 
