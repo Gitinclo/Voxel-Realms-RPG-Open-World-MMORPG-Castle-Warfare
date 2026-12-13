@@ -474,7 +474,13 @@ export function applyVeteranScrollToCultivation(
 } {
   const currentOwned = cultivation.veteranScrolls ?? 0;
   const count = Math.max(1, Math.floor(scrollsToUse));
-  const emptyGains: Record<CultivationPath, bigint> = { qi: 0n, body: 0n, soul: 0n, mind: 0n };
+  const emptyGains: Record<CultivationPath, bigint> = {
+    qi: 0n,
+    body: 0n,
+    soul: 0n,
+    mind: 0n,
+    weapon: 0n,
+  };
 
   if (currentOwned < count) {
     return {
@@ -494,13 +500,14 @@ export function applyVeteranScrollToCultivation(
     body: 0n,
     soul: 0n,
     mind: 0n,
+    weapon: 0n,
   };
 
   if (targetPath === 'all') {
     for (const p of CULTIVATION_PATH_LIST) {
       const prog = nextPaths[p];
       const req = calculateQiRequired(prog.realmIndex, prog.layer, p);
-      // 35% of required layer energy across ALL 4 paths per scroll
+      // 35% of required layer energy across ALL 5 core paths per scroll
       const gain = ((req * 35n) / 100n + 25_000n) * BigInt(count);
       energyGainedByPath[p] = gain;
       nextPaths[p] = {

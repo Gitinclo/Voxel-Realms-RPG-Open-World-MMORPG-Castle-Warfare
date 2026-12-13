@@ -101,10 +101,9 @@ export interface CultivationLevelSummary {
 }
 
 const ERA_LABELS: Record<CultivationEra, string> = {
-  mortal: 'Mortal Era',
-  immortal_sage: 'Immortal Sage Era',
-  chaos_dao: 'Chaos Dao Era',
-  ultimate_origin: 'Ultimate Origin Era',
+  mortal: 'Mortal Realm (M01–M20)',
+  immortal: 'Immortal Realm (I01–I20)',
+  dao: 'Dao Realm (D01–D20)',
 };
 
 const RESOURCE_LABELS: Record<ResourceType, string> = {
@@ -150,9 +149,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Secluded Meridian Circulation',
-      immortal_sage: 'Celestial Leyline Absorption',
-      chaos_dao: 'Primordial Dao Breath Tempering',
-      ultimate_origin: 'White Page Origin Meditation',
+      immortal: 'Celestial Leyline Absorption',
+      dao: 'Primordial Dao Breath Tempering',
     },
     buildDescription: ({ targetCount, realmName, path }) => {
       const meta = CULTIVATION_PATH_META[path ?? 'qi'];
@@ -171,9 +169,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: true,
     eraTitles: {
       mortal: 'Frontier Vein Extraction',
-      immortal_sage: 'Spirit Mineral Requisition',
-      chaos_dao: 'Chaos Rift Material Harvest',
-      ultimate_origin: 'Omniverse Vault Collection',
+      immortal: 'Spirit Mineral Requisition',
+      dao: 'Chaos Rift Material Harvest',
     },
     buildDescription: ({ targetCount, realmName, resource }) => {
       const resLabel = RESOURCE_LABELS[resource ?? 'wood'];
@@ -192,9 +189,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Spirit Furnace Elixir Trial',
-      immortal_sage: 'Nine-Turn Immortal Alchemy',
-      chaos_dao: 'Chaos Core Cauldron Forging',
-      ultimate_origin: 'Origin Essence Elixir Synthesis',
+      immortal: 'Nine-Turn Immortal Alchemy',
+      dao: 'Chaos Core Cauldron Forging',
     },
     buildDescription: ({ targetCount, realmName, path }) => {
       const meta = CULTIVATION_PATH_META[path ?? 'qi'];
@@ -213,9 +209,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Jade Slip Scripture Study',
-      immortal_sage: 'Immortal Pavilion Deduction',
-      chaos_dao: 'Great Dao Manual Comprehension',
-      ultimate_origin: 'House of Ideas Canon Study',
+      immortal: 'Immortal Pavilion Deduction',
+      dao: 'Great Dao Manual Comprehension',
     },
     buildDescription: ({ targetCount, realmName }) =>
       `Deduce or upgrade ${targetCount} cultivation manuals to deepen ${realmName} insights.`,
@@ -232,9 +227,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Citadel Garrison Muster',
-      immortal_sage: 'Immortal Legion Conscription',
-      chaos_dao: 'Chaos Banner Mobilization',
-      ultimate_origin: 'Sovereign Vanguard Enlistment',
+      immortal: 'Immortal Legion Conscription',
+      dao: 'Chaos Banner Mobilization',
     },
     buildDescription: ({ targetCount, realmName }) =>
       `Enlist or drill ${targetCount} troop cohorts equipped for ${realmName} campaigns.`,
@@ -251,9 +245,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Wilderness Beast Suppression',
-      immortal_sage: 'Abyssal Sovereign Hunt',
-      chaos_dao: 'Chaos Behemoth Subjugation',
-      ultimate_origin: 'Apex World Titan Strike',
+      immortal: 'Abyssal Sovereign Hunt',
+      dao: 'Chaos Behemoth Subjugation',
     },
     buildDescription: ({ targetCount, realmName }) =>
       `Engage and strike hostile monsters or world bosses ${targetCount} times at ${realmName} tier.`,
@@ -270,9 +263,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: false,
     eraTitles: {
       mortal: 'Keep Bastion Fortification',
-      immortal_sage: 'Immortal Array Reinforcement',
-      chaos_dao: 'Void-Warded Citadel Construction',
-      ultimate_origin: 'Eternal Sovereign Bastion Works',
+      immortal: 'Immortal Array Reinforcement',
+      dao: 'Void-Warded Citadel Construction',
     },
     buildDescription: ({ targetCount, realmName }) =>
       `Complete ${targetCount} citadel fortification or clan vault contributions supporting ${realmName}.`,
@@ -289,9 +281,8 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     usesResource: true,
     eraTitles: {
       mortal: 'Merchant Guild Supply Order',
-      immortal_sage: 'Celestial Caravan Arbitration',
-      chaos_dao: 'Inter-Realm Material Exchange',
-      ultimate_origin: 'Grand Imperial Treasury Contract',
+      immortal: 'Celestial Caravan Arbitration',
+      dao: 'Inter-Realm Material Exchange',
     },
     buildDescription: ({ targetCount, resource }) => {
       const resLabel = RESOURCE_LABELS[resource ?? 'copper'];
@@ -344,16 +335,16 @@ function scaleBigInt(base: bigint, mult: number): bigint {
 export function summarizeCultivationLevel(
   cultivation: PlayerCultivationState
 ): CultivationLevelSummary {
-  let highestRealmIndex = Math.max(0, Math.min(22, cultivation.currentRealmIndex ?? 0));
-  let highestLayer = Math.max(1, Math.min(9, cultivation.currentLayer ?? 1));
+  let highestRealmIndex = Math.max(0, Math.min(59, cultivation.currentRealmIndex ?? 0));
+  let highestLayer = Math.max(1, Math.min(15, cultivation.currentLayer ?? 1));
   let dominantPath: CultivationPath = 'qi';
   let sumRealm = 0;
 
   for (const path of CULTIVATION_PATH_LIST) {
     const prog = cultivation.paths?.[path];
     if (!prog) continue;
-    const clampedRealm = Math.max(0, Math.min(22, prog.realmIndex));
-    const clampedLayer = Math.max(1, Math.min(9, prog.layer));
+    const clampedRealm = Math.max(0, Math.min(59, prog.realmIndex));
+    const clampedLayer = Math.max(1, Math.min(15, prog.layer));
     sumRealm += clampedRealm;
     if (
       clampedRealm > highestRealmIndex ||
@@ -367,9 +358,9 @@ export function summarizeCultivationLevel(
 
   const averageRealmIndex = Number((sumRealm / CULTIVATION_PATH_LIST.length).toFixed(2));
   const realmDef = getRealmDef(dominantPath, highestRealmIndex);
-  // Smooth monotonic scaling curve: 1.0x at Realm 0 L1 up to ~12.4x at Realm 22 L9
-  const realmFactor = 1 + highestRealmIndex * 0.45 + averageRealmIndex * 0.06;
-  const layerFactor = 1 + (highestLayer - 1) * 0.035;
+  // Smooth monotonic scaling curve: 1.0x at M01 L1 up to ~18.5x at D20 L15
+  const realmFactor = 1 + highestRealmIndex * 0.24 + averageRealmIndex * 0.04;
+  const layerFactor = 1 + (highestLayer - 1) * 0.025;
   const powerScaleMultiplier = Number((realmFactor * layerFactor).toFixed(2));
 
   return {
@@ -499,14 +490,7 @@ export function generateDailyMissionBoard(params: {
     rng
   );
 
-  const eraTargetBonus =
-    summary.era === 'ultimate_origin'
-      ? 2
-      : summary.era === 'chaos_dao'
-        ? 1
-        : summary.era === 'immortal_sage'
-          ? 1
-          : 0;
+  const eraTargetBonus = summary.era === 'dao' ? 2 : summary.era === 'immortal' ? 1 : 0;
 
   const missions: DailyMissionTask[] = pickedTemplates.map((tpl, idx) => {
     const difficulty = difficultySlots[idx] ?? 'standard';

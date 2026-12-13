@@ -974,8 +974,8 @@ export function buildMaxedGodCharacterBundle(params?: {
 }): MaxedGodCharacterBundle {
   const accountEmail = 'creatergame31@gmail.com';
   const currentDateKey = params?.currentDateKey || '2026-11-17';
-  const maxRealmIndex = CULTIVATION_REALMS.length - 1; // 22 (Ultimate Origin Supreme Realm)
-  const maxLayer = 9;
+  const maxRealmIndex = CULTIVATION_REALMS.length - 1; // 59 (D20 Limitless Grandmist Supreme)
+  const maxLayer = 15;
   const infiniteScaleEnergy = 999_999_999_999_999_999_999_999_999_999n;
 
   const ownedManuals: Record<string, OwnedManualState> = {};
@@ -992,6 +992,8 @@ export function buildMaxedGodCharacterBundle(params?: {
       realmIndex: maxRealmIndex,
       layer: maxLayer,
       currentEnergy: infiniteScaleEnergy,
+      daoFoundationMult: 4.0,
+      extremeLayersCleared: 360,
     };
   }
 
@@ -1051,12 +1053,36 @@ export function buildMaxedGodCharacterBundle(params?: {
     currentQi: infiniteScaleEnergy,
     passiveQiPerSec: 999_999_999_999n,
     paths,
+    specialtyPaths: {
+      bloodline: {
+        realmIndex: maxRealmIndex,
+        layer: maxLayer,
+        currentEnergy: infiniteScaleEnergy,
+        daoFoundationMult: 4.0,
+        extremeLayersCleared: 360,
+      },
+      array: {
+        realmIndex: maxRealmIndex,
+        layer: maxLayer,
+        currentEnergy: infiniteScaleEnergy,
+        daoFoundationMult: 4.0,
+        extremeLayersCleared: 360,
+      },
+      karma: {
+        realmIndex: maxRealmIndex,
+        layer: maxLayer,
+        currentEnergy: infiniteScaleEnergy,
+        daoFoundationMult: 4.0,
+        extremeLayersCleared: 360,
+      },
+    },
     ownedManuals,
     equippedManuals: {
       qi: 'manual_qi_ultimate_origin',
       body: 'manual_body_chaos_fiendcelestial',
       soul: 'manual_soul_omniscient_eye',
       mind: 'manual_mind_supreme_detachment',
+      weapon: 'manual_weapon_origin_severance',
     },
     scriptureFragments: 999_999,
     secludedYears: 9_999_999,
@@ -1070,6 +1096,9 @@ export function buildMaxedGodCharacterBundle(params?: {
       pill_core_condense: 999,
       pill_nascent_soul: 999,
       pill_bodhi_heart: 999,
+      pill_sword_intent_temper: 999,
+      pill_celestial_immortal: 999,
+      pill_chaos_origin: 999,
     },
     selectedRoot: 'chaos',
     rootPurityPct: 100,

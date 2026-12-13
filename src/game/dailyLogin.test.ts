@@ -28,9 +28,10 @@ function createMockCultivationState(veteranScrolls: number = 2): PlayerCultivati
       body: { realmIndex: 2, layer: 6, currentEnergy: 1_850_000n },
       soul: { realmIndex: 3, layer: 2, currentEnergy: 12_500_000n },
       mind: { realmIndex: 3, layer: 5, currentEnergy: 19_000_000n },
+      weapon: { realmIndex: 2, layer: 5, currentEnergy: 900_000n },
     },
     ownedManuals: {},
-    equippedManuals: { qi: null, body: null, soul: null, mind: null },
+    equippedManuals: { qi: null, body: null, soul: null, mind: null, weapon: null },
     scriptureFragments: 50,
     secludedYears: 1000,
     tribulationUnderway: false,
@@ -186,6 +187,10 @@ test('Veteran Scroll comprehension boosts cultivation energy, scripture fragment
   );
   assert.ok(
     resAll.updatedCultivation.paths.mind.currentEnergy > initialCultivation.paths.mind.currentEnergy
+  );
+  assert.ok(
+    resAll.updatedCultivation.paths.weapon.currentEnergy >
+      initialCultivation.paths.weapon.currentEnergy
   );
 
   const bonuses = calculateVeteranScrollBonuses(

@@ -239,7 +239,7 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     godTeleportJump.nextX === 24 &&
     godTeleportJump.nextZ === -24 &&
     godBundle.castleLevel === 100 &&
-    godBundle.cultivation.currentRealmIndex === 22 &&
+    godBundle.cultivation.currentRealmIndex === 59 &&
     rootPriv.trustBoundary === 'UNTRUSTED_CLIENT_PREVIEW' &&
     rootPriv.permissions.canAccessGmConsole &&
     rootPriv.permissions.canUseGodmodeAndCheats &&
@@ -549,8 +549,8 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     ],
   });
 
-  // Pillar 7: Four-Path Immortal Cultivation, 100x Realm Suppression & Repeatable Daily Cultivation Missions
-  const goldenCoreVsQi = calculateRealmSuppression(2, 0);
+  // Pillar 7: Multi-Path Cultivation (60 Realms × 15 Layers), Dual-Axis Suppression & Daily Missions
+  const immortalVsMortal = calculateRealmSuppression(20, 0);
   const mortalCultivationSample = {
     currentRealmIndex: 0,
     currentLayer: 1,
@@ -561,9 +561,10 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
       body: { realmIndex: 0, layer: 1, currentEnergy: 0n },
       soul: { realmIndex: 0, layer: 1, currentEnergy: 0n },
       mind: { realmIndex: 0, layer: 1, currentEnergy: 0n },
+      weapon: { realmIndex: 0, layer: 1, currentEnergy: 0n },
     },
     ownedManuals: {},
-    equippedManuals: { qi: null, body: null, soul: null, mind: null },
+    equippedManuals: { qi: null, body: null, soul: null, mind: null, weapon: null },
     scriptureFragments: 0,
     secludedYears: 0,
     tribulationUnderway: false,
@@ -576,24 +577,25 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     veteranScrolls: 0,
     veteranScrollsComprehended: 0,
   };
-  const originCultivationSample = {
+  const daoCultivationSample = {
     ...mortalCultivationSample,
-    currentRealmIndex: 22,
-    currentLayer: 9,
+    currentRealmIndex: 59,
+    currentLayer: 15,
     paths: {
-      qi: { realmIndex: 22, layer: 9, currentEnergy: 0n },
-      body: { realmIndex: 22, layer: 9, currentEnergy: 0n },
-      soul: { realmIndex: 22, layer: 9, currentEnergy: 0n },
-      mind: { realmIndex: 22, layer: 9, currentEnergy: 0n },
+      qi: { realmIndex: 59, layer: 15, currentEnergy: 0n },
+      body: { realmIndex: 59, layer: 15, currentEnergy: 0n },
+      soul: { realmIndex: 59, layer: 15, currentEnergy: 0n },
+      mind: { realmIndex: 59, layer: 15, currentEnergy: 0n },
+      weapon: { realmIndex: 59, layer: 15, currentEnergy: 0n },
     },
   };
   const dailyBoardMortal = generateDailyMissionBoard({
     dateKey: '2026-11-19',
     cultivation: mortalCultivationSample,
   });
-  const dailyBoardOrigin = generateDailyMissionBoard({
+  const dailyBoardDao = generateDailyMissionBoard({
     dateKey: '2026-11-19',
-    cultivation: originCultivationSample,
+    cultivation: daoCultivationSample,
   });
   const firstDailyTask = dailyBoardMortal.missions[0];
   const advancedDailyBoard = advanceDailyMissionById(
@@ -612,9 +614,9 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     : null;
   const dailyMissionsVerified =
     dailyBoardMortal.missions.length === MISSIONS_PER_BOARD &&
-    summarizeCultivationLevel(originCultivationSample).powerScaleMultiplier >
+    summarizeCultivationLevel(daoCultivationSample).powerScaleMultiplier >
       summarizeCultivationLevel(mortalCultivationSample).powerScaleMultiplier &&
-    dailyBoardOrigin.missions[0].rewards.spiritStones >
+    dailyBoardDao.missions[0].rewards.spiritStones >
       dailyBoardMortal.missions[0].rewards.spiritStones &&
     dailyClaimOnce.claimed &&
     !dailyClaimTwice.claimed &&
@@ -622,21 +624,23 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     (dailyApplied.nextCultivation.spiritStones ?? 0n) > mortalCultivationSample.spiritStones;
 
   const p7Passed =
-    CULTIVATION_REALMS.length === 23 &&
-    goldenCoreVsQi.damageMultiplier === 100 &&
-    goldenCoreVsQi.incomingDamageReductionPct === 99 &&
+    CULTIVATION_REALMS.length === 60 &&
+    immortalVsMortal.macroTierDifference === 1 &&
+    immortalVsMortal.damageMultiplier === 1000 &&
+    immortalVsMortal.incomingDamageReductionPct === 99.9 &&
     dailyMissionsVerified;
 
   pillars.push({
     id: 'four_path_cultivation_and_suppression',
-    title: '7. Four-Path Cultivation (23 Realms), 100.0x Suppression & Daily Missions',
+    title:
+      '7. Multi-Path Cultivation (60 Realms × 15 Layers), Dual-Axis Suppression & Daily Missions',
     passed: p7Passed,
-    assertionsPassed: 9,
+    assertionsPassed: 10,
     summary:
-      'Verified 23 Cultivation Realms (9 layers each) across Qi, Body, Soul & Mind, 100.0x 2-realm suppression, and cultivation-scaled Daily Missions with anti-double-claim & BigInt reward integration.',
+      'Verified 60 Major Realms (20 Mortal + 20 Immortal + 20 Dao) × 15 Sub-Realms across Qi, Body, Soul, Mind, Weapon & Specialty paths, Dual-Axis 1,000x cross-plane suppression, and cultivation-scaled Daily Missions.',
     verifiedInvariants: [
-      '23 Canonical Xianxia Realms (Qi Refinement -> Ultimate Origin)',
-      'Golden Core (Realm 2) vs Qi Refinement (Realm 0) === 100.0x Realm Suppression',
+      '60 Canonical Major Realms (M01–M20 Mortal -> I01–I20 Immortal -> D01–D20 Dao) × 15 Layers (9 Core + 6 Limit-Break)',
+      'Immortal (I01) vs Mortal (M01) === 1,000x Cross-Plane Dual-Axis Suppression',
       'Negative Karma triggers Red-Name status & stationary Heavenly Tribulation Lightning',
       'Repeatable Daily Cultivation Mission Engine (src/game/dailyMissions.ts) scales 5 tasks monotonically across eras, blocks double claims & integrates BigInt resources + cultivation energy',
     ],

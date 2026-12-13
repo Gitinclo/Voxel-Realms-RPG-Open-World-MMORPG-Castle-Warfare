@@ -3,12 +3,58 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type CultivationEra = 'mortal' | 'immortal_sage' | 'chaos_dao' | 'ultimate_origin';
+/**
+ * 3-Macro-Realm Architecture:
+ * - 'mortal'   (Macro-Tier 0): 20 Major Realms (M01–M20) × 15 Sub-Realms = 300 stages
+ * - 'immortal' (Macro-Tier 1): 20 Major Realms (I01–I20) × 15 Sub-Realms = 300 stages
+ * - 'dao'      (Macro-Tier 2): 20 Major Realms (D01–D20) × 15 Sub-Realms = 300 stages
+ */
+export type CultivationEra = 'mortal' | 'immortal' | 'dao';
 
-export type CultivationPath = 'qi' | 'body' | 'soul' | 'mind';
+export type MacroTierIndex = 0 | 1 | 2;
+
+/**
+ * 5 Core Playable Cultivation Paths (each with 60 Major Realms × 15 Sub-Realms = 900 stages).
+ */
+export type CultivationPath = 'qi' | 'body' | 'soul' | 'mind' | 'weapon';
+
+/**
+ * 3 Extensible Specialty ("Etc.") Cultivation Paths built on the same 60 × 15 engine.
+ */
+export type SpecialtyCultivationPath = 'bloodline' | 'array' | 'karma';
+
+export type AnyCultivationPath = CultivationPath | SpecialtyCultivationPath;
+
+export type BreakthroughMode = 'next_layer' | 'ascend_major';
+
+export interface MacroTierMeta {
+  id: CultivationEra;
+  macroTier: MacroTierIndex;
+  name: string;
+  chineseName: string;
+  energyUnit: string;
+  chineseEnergyUnit: string;
+  realmPrefix: 'M' | 'I' | 'D';
+  startRealmIndex: number;
+  endRealmIndex: number;
+  ascensionGateName: string;
+  description: string;
+  accentColor: string;
+}
+
+export interface LuoshuLayerMeta {
+  layer: number; // 1 to 15
+  phase: 'early' | 'mid' | 'late' | 'peak' | 'limit_break';
+  isLimitBreak: boolean;
+  stepStatBonusPct: number; // +3% for core L2-L9, +4% for limit-break L10-L15
+  permanentFoundationBonusPct: number; // +5% Dao Foundation per Limit-Break layer cleared
+  title: string;
+  chineseTitle: string;
+}
 
 export interface CultivationPathMeta {
-  id: CultivationPath;
+  id: AnyCultivationPath;
+  isSpecialty?: boolean;
   name: string;
   chineseName: string;
   energyName: string;
@@ -22,24 +68,57 @@ export interface CultivationPathMeta {
 
 export interface CultivationRealmDef {
   id: string;
-  path?: CultivationPath;
+  path?: AnyCultivationPath;
   name: string;
   chineseName: string;
   era: CultivationEra;
-  index: number; // 0 to 22
-  totalLayers: 9;
+  macroTier: MacroTierIndex; // 0 = Mortal, 1 = Immortal, 2 = Dao
+  majorRealmNumber: number; // 1 to 20 within Macro-Tier
+  realmCode: string; // M01..M20, I01..I20, D01..D20
+  subArc: string; // 12 Sub-Arcs (4 per Macro-Tier, 5 Major Realms each)
+  lifespanOrEraLabel: string;
+  worldUnlock: string;
+  index: number; // 0 to 59
+  totalLayers: 15;
+  coreLayers: 9;
+  limitBreakLayers: 6;
   description: string;
   lore: string;
   basePowerMultiplier: number;
   baseQiPerLayer: bigint;
-  tribulationRounds: number; // 0 for minor, 3 to 9 for major breakthrough
+  tribulationRounds: number; // 0 for minor, 3 to 9 for major/ascension breakthroughs
   icon: string;
+}
+
+export interface RenormalizedLocalStatSpec {
+  macroTier: MacroTierIndex;
+  era: CultivationEra;
+  majorRealm: number; // 1..20
+  subRealm: number; // 1..15
+  energyUnit: string;
+  baseLocalStat: number; // Capped cleanly ~100 .. 44,320 per Macro-Tier
+  effectiveLocalStat: number; // baseLocalStat * daoFoundationMult
+  daoFoundationMult: number;
+  isLimitBreakLayer: boolean;
+  layerBonusPct: number;
+}
+
+export interface DualAxisCombatResult {
+  attackerMacroTier: MacroTierIndex;
+  defenderMacroTier: MacroTierIndex;
+  macroTierDelta: number;
+  majorRealmDelta: number;
+  macroMultiplier: number;
+  majorMultiplier: number;
+  hyperbolicBaseDamage: number;
+  finalDamage: number;
+  suppressionTierLabel: string;
 }
 
 export interface CultivationPill {
   id: string;
   name: string;
-  targetPath: CultivationPath | 'all';
+  targetPath: AnyCultivationPath | 'all';
   tier: CultivationEra;
   requiredRealmIndex: number;
   successRateBoostPct: number;
@@ -75,9 +154,11 @@ export interface OwnedManualState {
 }
 
 export interface CultivationPathProgress {
-  realmIndex: number; // 0 to 22
-  layer: number; // 1 to 9
+  realmIndex: number; // 0 to 59
+  layer: number; // 1 to 15 (1..9 Core + 10..15 Optional Limit-Break)
   currentEnergy: bigint;
+  daoFoundationMult?: number; // Permanent +5% (+0.05) per Limit-Break layer cleared
+  extremeLayersCleared?: number; // Lifetime Limit-Break layers pushed on this path
 }
 
 export type KarmaAlignment = 'green_innocent' | 'white_neutral' | 'gold_justice' | 'red_fiend';
@@ -156,7 +237,7 @@ export interface CultivationAuraVisualSpec {
   primaryColorHex: string;
   secondaryColorHex: string;
   hdrPeakLuminanceNits: number; // HDR10+ nits (100 to 4000 nits)
-  haloCount: number; // For Dao Creator: number of Great Dao rules mastered
+  haloCount: number; // For Dao Realm: number of Great Dao rules mastered
   hasTranslucentChestCore: boolean;
   hasFloatingBabyAvatar: boolean;
   suppressOverheadLevelTag: boolean;
@@ -164,31 +245,33 @@ export interface CultivationAuraVisualSpec {
 
 export interface PlayerCultivationState {
   // Primary Qi path fields kept in sync for backward compatibility
-  currentRealmIndex: number; // 0 to 22
-  currentLayer: number; // 1 to 9
+  currentRealmIndex: number; // 0 to 59
+  currentLayer: number; // 1 to 15
   currentQi: bigint;
   passiveQiPerSec: bigint;
-  // All 4 cultivation paths: Qi, Body, Soul, Mind
+  // All 5 core cultivation paths: Qi, Body, Soul, Mind, Weapon
   paths: Record<CultivationPath, CultivationPathProgress>;
+  // Optional Specialty ("Etc.") cultivation paths: Bloodline, Array, Karma
+  specialtyPaths?: Partial<Record<SpecialtyCultivationPath, CultivationPathProgress>>;
   // Cultivation Manuals Inventory & Equipped Slots
   ownedManuals: Record<string, OwnedManualState>;
   equippedManuals: Record<CultivationPath, string | null>;
   scriptureFragments: number;
-  secludedYears: number; // Han Jue secluded cultivation duration in realm years
+  secludedYears: number; // Secluded cultivation duration in realm years
   tribulationUnderway: boolean;
   tribulationStrikesLeft: number;
   tribulationDamageRating: bigint;
   inventoryPills: Record<string, number>;
   selectedRoot: 'lightning' | 'void' | 'fire' | 'water' | 'earth' | 'chaos';
   rootPurityPct: number;
-  // New Systems: Karma, Master & Disciple Social Hierarchy, and Great Dao Aura Cues
+  // Karma, Master & Disciple Social Hierarchy, and Great Dao Aura Cues
   karma?: PlayerKarmaState;
   disciples?: Disciple[];
   masterTaxRatePct?: number; // % of disciple loot/spirit stones funneled to Master (e.g., 20%)
   learnedMysticalSkills?: string[];
   skillScrollInventory?: SkillScrollItem[];
   spiritStones?: bigint;
-  masteredGreatDaos?: number; // Number of Great Dao rules mastered (determines Dao Creator Halo count)
+  masteredGreatDaos?: number; // Number of Great Dao rules mastered (determines Dao Realm Halo count)
   auraOverrideRealmIndex?: number | null; // Optional preview override for 3D & HDR10+ visualizer
   veteranScrolls?: number; // Special 'Veteran Scroll' inventory for cultivation
   veteranScrollsComprehended?: number; // Total Veteran Scrolls activated for permanent cultivation bonuses

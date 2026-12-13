@@ -22,38 +22,48 @@ import {
   Crown,
 } from 'lucide-react';
 import {
-  CULTIVATION_REALMS,
-  CULTIVATION_PATHS_REALMS,
+  ALL_PATHS_META,
+  CORE_SUB_REALMS,
+  CULTIVATION_MANUALS,
   CULTIVATION_PATH_LIST,
   CULTIVATION_PATH_META,
   CULTIVATION_PILLS,
-  CULTIVATION_MANUALS,
-  INITIAL_KARMA_STATE,
+  CULTIVATION_REALMS,
   INITIAL_DISCIPLES,
+  INITIAL_KARMA_STATE,
   MYSTICAL_POWER_SKILLS,
-  getRealmDef,
-  calculateQiRequired,
-  calculateCultivationMultiplier,
-  calculatePassiveQiRate,
-  calculateMindCultivationBonuses,
+  SPECIALTY_PATH_LIST,
+  TOTAL_SUB_REALMS,
+  calculateCatchUpAuraMultiplier,
+  calculateEquippedManualsSummary,
   calculateFourPathSynergy,
   calculateManualEffects,
   calculateManualUpgradeCost,
-  calculateEquippedManualsSummary,
-  evaluateBreakthroughAttempt,
-  calculateRealmSuppression,
-  evaluatePvPKillKarma,
-  tickRedNameStationaryLightning,
-  resolveRedNameDeathLootDrop,
   calculateMasterDiscipleEconomy,
+  calculateMindCultivationBonuses,
+  calculatePassiveQiRate,
+  calculateQiRequired,
+  calculateRealmSuppression,
+  calculateRenormalizedLocalStats,
   createTransmissionSkillScroll,
+  evaluateBreakthroughAttempt,
+  evaluatePvPKillKarma,
   getCultivationAuraVisualSpec,
+  getLayerNameForPath,
+  getRealmDef,
+  getRealmsForPath,
+  resolveRedNameDeathLootDrop,
+  tickRedNameStationaryLightning,
 } from '../game/cultivationMath';
 import {
-  PlayerCultivationState,
+  AnyCultivationPath,
+  BreakthroughMode,
   CultivationEra,
-  CultivationPill,
   CultivationPath,
+  CultivationPathProgress,
+  CultivationPill,
+  PlayerCultivationState,
+  SpecialtyCultivationPath,
 } from '../types/cultivation';
 import { GameResources } from '../types/game';
 import { WeatherType, WEATHER_CONFIGS } from '../game/weather';
@@ -65,6 +75,8 @@ import {
   PersistedVipSubscriptionState,
   checkVipFeatureAccess,
 } from '../game/vipSubscription';
+import { CultivationLuoshuMandala } from './CultivationLuoshuMandala';
+import { CultivationRealmAtlas } from './CultivationRealmAtlas';
 import confetti from 'canvas-confetti';
 
 interface CultivationModalProps {
@@ -76,11 +88,20 @@ interface CultivationModalProps {
   vipState?: PersistedVipSubscriptionState;
   vipEffectiveDateKey?: string;
   onOpenVipSubscription?: () => void;
-  onMeditate: (path: CultivationPath, energyGained: bigint) => void;
-  onBreakthrough: (path: CultivationPath, nextRealmIndex: number, nextLayer: number) => void;
-  onCraftPill: (pill: CultivationPill, activePath: CultivationPath) => void;
+  onMeditate: (path: AnyCultivationPath, energyGained: bigint) => void;
+  onBreakthrough: (
+    path: AnyCultivationPath,
+    nextRealmIndex: number,
+    nextLayer: number,
+    daoFoundationGainPct?: number
+  ) => void;
+  onCraftPill: (pill: CultivationPill, activePath: AnyCultivationPath) => void;
   onConsumePill: (pillId: string) => void;
-  onSurviveTribulation: (path: CultivationPath, nextRealmIndex: number, nextLayer: number) => void;
+  onSurviveTribulation: (
+    path: AnyCultivationPath,
+    nextRealmIndex: number,
+    nextLayer: number
+  ) => void;
   onChangeRoot: (root: PlayerCultivationState['selectedRoot']) => void;
   onEquipManual: (path: CultivationPath, manualId: string) => void;
   onUpgradeManual: (manualId: string) => void;
@@ -99,33 +120,27 @@ const ERA_THEMES: Record<
   { label: string; bg: string; border: string; text: string }
 > = {
   mortal: {
-    label: '1. Mortal Era (Jade Pure Sacred Sect)',
-    bg: 'from-amber-950/70 via-slate-900 to-emerald-950/70',
-    border: 'border-amber-500/40',
+    label: 'Plane I · Mortal Realm (M01–M20 · 20 Major × 15 Sub-Realms)',
+    bg: 'from-sky-950/75 via-slate-900 to-emerald-950/70',
+    border: 'border-sky-500/40',
+    text: 'text-sky-300',
+  },
+  immortal: {
+    label: 'Plane II · Immortal Realm (I01–I20 · 20 Major × 15 Sub-Realms)',
+    bg: 'from-amber-950/75 via-slate-900 to-indigo-950/75',
+    border: 'border-amber-400/50',
     text: 'text-amber-300',
   },
-  immortal_sage: {
-    label: '2. Immortal & Sage Era (Heavenly Court & Immortal World)',
-    bg: 'from-indigo-950/70 via-slate-900 to-purple-950/70',
-    border: 'border-indigo-500/40',
-    text: 'text-indigo-300',
-  },
-  chaos_dao: {
-    label: '3. Great Dao & Cosmic Era (The Chaos)',
-    bg: 'from-purple-950/70 via-slate-900 to-rose-950/70',
-    border: 'border-purple-500/40',
-    text: 'text-purple-300',
-  },
-  ultimate_origin: {
-    label: '4. The Peak: Ultimate Origin Supreme (Han Jue Exclusivity)',
-    bg: 'from-amber-950/90 via-purple-950/90 to-blue-950/90',
-    border: 'border-amber-400',
-    text: 'text-amber-200',
+  dao: {
+    label: 'Plane III · Dao Realm (D01–D20 · 20 Major × 15 Sub-Realms)',
+    bg: 'from-fuchsia-950/80 via-purple-950/85 to-slate-950',
+    border: 'border-fuchsia-400/60',
+    text: 'text-fuchsia-200',
   },
 };
 
 const PATH_STYLES: Record<
-  CultivationPath,
+  AnyCultivationPath,
   {
     activeCard: string;
     badge: string;
@@ -135,32 +150,61 @@ const PATH_STYLES: Record<
   }
 > = {
   qi: {
-    activeCard: 'bg-amber-950/45 border-amber-400 text-amber-100 shadow-md shadow-amber-500/15',
-    badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
-    bar: 'from-amber-500 via-emerald-400 to-cyan-400',
-    button: 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20',
-    sphereBorder: 'border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.35)]',
+    activeCard: 'bg-sky-950/45 border-sky-400 text-sky-100 shadow-md shadow-sky-500/15',
+    badge: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
+    bar: 'from-sky-500 via-cyan-400 to-emerald-400',
+    button: 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-sky-500/20',
+    sphereBorder: 'border-sky-400 shadow-[0_0_30px_rgba(56,189,248,0.35)]',
   },
   body: {
+    activeCard: 'bg-orange-950/45 border-orange-400 text-orange-100 shadow-md shadow-orange-500/15',
+    badge: 'bg-orange-500/20 text-orange-300 border-orange-400/40',
+    bar: 'from-rose-500 via-orange-400 to-amber-400',
+    button: 'bg-orange-500 hover:bg-orange-400 text-white shadow-orange-500/20',
+    sphereBorder: 'border-orange-400 shadow-[0_0_30px_rgba(249,115,22,0.35)]',
+  },
+  soul: {
+    activeCard: 'bg-purple-950/45 border-purple-400 text-purple-100 shadow-md shadow-purple-500/15',
+    badge: 'bg-purple-500/20 text-purple-300 border-purple-400/40',
+    bar: 'from-purple-500 via-violet-400 to-cyan-400',
+    button: 'bg-purple-500 hover:bg-purple-400 text-white shadow-purple-500/20',
+    sphereBorder: 'border-purple-400 shadow-[0_0_30px_rgba(192,132,252,0.35)]',
+  },
+  mind: {
+    activeCard:
+      'bg-emerald-950/45 border-emerald-400 text-emerald-100 shadow-md shadow-emerald-500/15',
+    badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+    bar: 'from-emerald-500 via-teal-400 to-amber-300',
+    button: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20',
+    sphereBorder: 'border-emerald-400 shadow-[0_0_30px_rgba(16,185,129,0.35)]',
+  },
+  weapon: {
     activeCard: 'bg-rose-950/45 border-rose-400 text-rose-100 shadow-md shadow-rose-500/15',
     badge: 'bg-rose-500/20 text-rose-300 border-rose-400/40',
-    bar: 'from-rose-500 via-orange-400 to-amber-400',
+    bar: 'from-rose-600 via-red-400 to-amber-400',
     button: 'bg-rose-500 hover:bg-rose-400 text-white shadow-rose-500/20',
     sphereBorder: 'border-rose-400 shadow-[0_0_30px_rgba(244,63,94,0.35)]',
   },
-  soul: {
+  bloodline: {
+    activeCard: 'bg-red-950/45 border-red-400 text-red-100 shadow-md shadow-red-500/15',
+    badge: 'bg-red-500/20 text-red-300 border-red-400/40',
+    bar: 'from-red-600 via-rose-500 to-amber-400',
+    button: 'bg-red-500 hover:bg-red-400 text-white shadow-red-500/20',
+    sphereBorder: 'border-red-400 shadow-[0_0_30px_rgba(239,68,68,0.35)]',
+  },
+  array: {
     activeCard: 'bg-cyan-950/45 border-cyan-400 text-cyan-100 shadow-md shadow-cyan-500/15',
     badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
     bar: 'from-cyan-500 via-sky-400 to-indigo-400',
-    button: 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20',
-    sphereBorder: 'border-cyan-400 shadow-[0_0_30px_rgba(34,211,238,0.35)]',
+    button: 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 shadow-cyan-500/20',
+    sphereBorder: 'border-cyan-400 shadow-[0_0_30px_rgba(6,182,212,0.35)]',
   },
-  mind: {
-    activeCard: 'bg-purple-950/45 border-purple-400 text-purple-100 shadow-md shadow-purple-500/15',
-    badge: 'bg-purple-500/20 text-purple-300 border-purple-400/40',
-    bar: 'from-purple-500 via-fuchsia-400 to-amber-300',
-    button: 'bg-purple-500 hover:bg-purple-400 text-white shadow-purple-500/20',
-    sphereBorder: 'border-purple-400 shadow-[0_0_30px_rgba(192,132,252,0.35)]',
+  karma: {
+    activeCard: 'bg-amber-950/45 border-amber-400 text-amber-100 shadow-md shadow-amber-500/15',
+    badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+    bar: 'from-amber-500 via-yellow-400 to-emerald-400',
+    button: 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-amber-500/20',
+    sphereBorder: 'border-amber-400 shadow-[0_0_30px_rgba(234,179,8,0.35)]',
   },
 };
 
@@ -187,7 +231,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   isGodImmune = false,
   onClose,
 }) => {
-  const [selectedPath, setSelectedPath] = useState<CultivationPath>('qi');
+  const [selectedPath, setSelectedPath] = useState<AnyCultivationPath>('qi');
   const [activeTab, setActiveTab] = useState<TabType>('dantian');
   const [selectedPillForBreakthrough, setSelectedPillForBreakthrough] = useState<string | null>(
     null
@@ -195,10 +239,36 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   const [breakthroughNotice, setBreakthroughNotice] = useState<string | null>(null);
   const [isTribulationModalOpen, setIsTribulationModalOpen] = useState<boolean>(false);
   const [tribulationStrikesDone, setTribulationStrikesDone] = useState<number>(0);
-  const [codexEraFilter, setCodexEraFilter] = useState<CultivationEra | 'all'>('all');
+  const [codexEraFilter, setCodexEraFilter] = useState<CultivationEra | 'all'>('mortal');
   const [manualPathFilter, setManualPathFilter] = useState<CultivationPath | 'all'>('all');
-  const [suppressionTargetRealm, setSuppressionTargetRealm] = useState<number>(0); // Default Qi Refinement
+  const [suppressionTargetRealm, setSuppressionTargetRealm] = useState<number>(0);
   const [lineageNotice, setLineageNotice] = useState<string | null>(null);
+
+  const isCorePath = (p: AnyCultivationPath): p is CultivationPath =>
+    CULTIVATION_PATH_LIST.includes(p as CultivationPath);
+
+  const getPathProgress = (p: AnyCultivationPath): CultivationPathProgress => {
+    if (isCorePath(p)) {
+      return (
+        cultivation.paths[p] ?? {
+          realmIndex: 0,
+          layer: 1,
+          currentEnergy: 0n,
+          daoFoundationMult: 1,
+          extremeLayersCleared: 0,
+        }
+      );
+    }
+    return (
+      cultivation.specialtyPaths?.[p as SpecialtyCultivationPath] ?? {
+        realmIndex: 0,
+        layer: 1,
+        currentEnergy: 0n,
+        daoFoundationMult: 1,
+        extremeLayersCleared: 0,
+      }
+    );
+  };
 
   // Evaluate VIP access control for premium Cultivation privileges
   const auraCrownAccess = checkVipFeatureAccess(vipState, vipEffectiveDateKey, 'custom_aura_crown');
@@ -211,10 +281,10 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   const karmaState = cultivation.karma || INITIAL_KARMA_STATE;
   const disciplesList = cultivation.disciples || INITIAL_DISCIPLES;
   const masterTaxRatePct = cultivation.masterTaxRatePct ?? 20;
-  const learnedMysticalSkills = cultivation.learnedMysticalSkills || ['skill_heaven_earth_sleeve'];
+  const learnedMysticalSkills = cultivation.learnedMysticalSkills || [];
   const skillScrollInventory = cultivation.skillScrollInventory || [];
-  const spiritStones = cultivation.spiritStones ?? 48_000n;
-  const masteredGreatDaos = cultivation.masteredGreatDaos ?? 4;
+  const spiritStones = cultivation.spiritStones ?? 5_000n;
+  const masteredGreatDaos = cultivation.masteredGreatDaos ?? 0;
   const activeAuraRealmIndex =
     auraCrownAccess.allowed && typeof cultivation.auraOverrideRealmIndex === 'number'
       ? cultivation.auraOverrideRealmIndex
@@ -232,30 +302,39 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
     isGodImmune
   );
 
-  const pathProgress = cultivation.paths[selectedPath];
-  const pathMeta = CULTIVATION_PATH_META[selectedPath];
+  const pathProgress = getPathProgress(selectedPath);
+  const pathMeta = ALL_PATHS_META[selectedPath];
   const pathStyle = PATH_STYLES[selectedPath];
-  const pathRealms = CULTIVATION_PATHS_REALMS[selectedPath];
+  const pathRealms = getRealmsForPath(selectedPath);
   const currentRealm = getRealmDef(selectedPath, pathProgress.realmIndex);
+  const currentLayerName = getLayerNameForPath(selectedPath, pathProgress.layer);
+  const daoFoundationMult = pathProgress.daoFoundationMult ?? 1.0;
+  const extremeLayersCleared = pathProgress.extremeLayersCleared ?? 0;
+  const localStatSpec = calculateRenormalizedLocalStats(
+    pathProgress.realmIndex,
+    pathProgress.layer,
+    daoFoundationMult
+  );
 
   const mindProgress = cultivation.paths.mind;
   const mindBonuses = calculateMindCultivationBonuses(mindProgress.realmIndex, mindProgress.layer);
-  const fourPathSynergy = calculateFourPathSynergy(cultivation.paths);
+  const fourPathSynergy = calculateFourPathSynergy(cultivation.paths, cultivation.specialtyPaths);
+  const catchUpAuraMult = calculateCatchUpAuraMultiplier(
+    pathProgress.realmIndex,
+    fourPathSynergy.highestRealmIndex
+  );
   const manualsSummary = calculateEquippedManualsSummary(
     cultivation.equippedManuals,
     cultivation.ownedManuals
   );
-  const activeManualSummary = manualsSummary.byPath[selectedPath];
+  const activeManualSummary = isCorePath(selectedPath)
+    ? manualsSummary.byPath[selectedPath]
+    : { passiveRateBoostPct: 0, breakthroughBoostPct: 0, manual: undefined, level: 1 };
   const veteranScrollBonuses = calculateVeteranScrollBonuses(
     cultivation.veteranScrollsComprehended ?? 0
   );
 
   const requiredEnergy = calculateQiRequired(
-    pathProgress.realmIndex,
-    pathProgress.layer,
-    selectedPath
-  );
-  const pathMultiplier = calculateCultivationMultiplier(
     pathProgress.realmIndex,
     pathProgress.layer,
     selectedPath
@@ -271,9 +350,19 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
     selectedPath,
     mindProgress.realmIndex,
     mindProgress.layer,
-    activeManualSummary.passiveRateBoostPct + veteranScrollBonuses.passiveSpeedBonusPct
+    activeManualSummary.passiveRateBoostPct + veteranScrollBonuses.passiveSpeedBonusPct,
+    catchUpAuraMult
   );
   const eraTheme = ERA_THEMES[currentRealm.era];
+
+  const canAscendMajor =
+    pathProgress.layer >= CORE_SUB_REALMS && pathProgress.realmIndex < pathRealms.length - 1;
+  const canPushLimitBreak =
+    pathProgress.layer >= CORE_SUB_REALMS && pathProgress.layer < TOTAL_SUB_REALMS;
+  const nextMajorRealmDef =
+    pathProgress.realmIndex < pathRealms.length - 1
+      ? getRealmDef(selectedPath, pathProgress.realmIndex + 1)
+      : null;
 
   // Manual cultivation channeling for the active path
   const handleManualChannel = () => {
@@ -282,8 +371,8 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
     sound.playSwing();
   };
 
-  // Attempt breakthrough on the active path
-  const handleAttemptBreakthrough = () => {
+  // Attempt breakthrough (supports 9+6 Luoshu dual-action: 'next_layer' or 'ascend_major')
+  const handleAttemptBreakthrough = (mode: BreakthroughMode = 'next_layer') => {
     let pillBonus = 0;
     if (selectedPillForBreakthrough) {
       const pill = CULTIVATION_PILLS.find((p) => p.id === selectedPillForBreakthrough);
@@ -304,6 +393,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
       manualBonusPct:
         activeManualSummary.breakthroughBoostPct + veteranScrollBonuses.breakthroughSuccessBonusPct,
       path: selectedPath,
+      mode,
       isGodImmune,
     });
 
@@ -313,7 +403,12 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
       setBreakthroughNotice(evaluation.message);
       sound.playUpgradeFanfare();
     } else if (evaluation.success) {
-      onBreakthrough(selectedPath, evaluation.newRealmIndex, evaluation.newLayer);
+      onBreakthrough(
+        selectedPath,
+        evaluation.newRealmIndex,
+        evaluation.newLayer,
+        evaluation.daoFoundationGainPct
+      );
       setBreakthroughNotice(evaluation.message);
       confetti({ particleCount: 70, spread: 80 });
       sound.playUpgradeFanfare();
@@ -344,35 +439,41 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   {pathMeta.name}
                 </span>
                 <h2 className="text-base sm:text-xl font-bold font-cinzel text-amber-100 flex items-center gap-2">
+                  <span className="font-mono text-amber-400 text-sm">{currentRealm.realmCode}</span>
                   <span>{currentRealm.name}</span>
+                  <span className="text-xs font-mono text-slate-300">
+                    ({currentRealm.chineseName})
+                  </span>
                 </h2>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono font-bold border border-amber-400/40">
-                  Layer {pathProgress.layer} / 9
+                <span className="text-xs font-mono font-bold text-amber-300 tabular-nums">
+                  · L{pathProgress.layer}/15 ({currentLayerName})
                 </span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono border border-indigo-400/30">
+                <span className="text-xs font-mono text-indigo-300 tabular-nums">
+                  ·{' '}
                   {fourPathSynergy.totalCombinedMultiplier.toLocaleString(undefined, {
                     maximumFractionDigits: 1,
                   })}
-                  x Total 4-Path Multiplier
+                  x Multi-Path Power
                 </span>
               </div>
-              <p className="text-xs text-amber-200/80 mt-0.5">
-                {eraTheme.label} ·{' '}
-                <span className="font-mono text-emerald-300">
-                  Secluded {cultivation.secludedYears} Years
+              <p className="text-xs text-amber-200/80 mt-0.5 tabular-nums">
+                {eraTheme.label} · {localStatSpec.energyUnit}:{' '}
+                <span className="font-mono text-emerald-300 font-semibold">
+                  {localStatSpec.effectiveLocalStat.toLocaleString()}
                 </span>{' '}
-                ·{' '}
-                <span className="font-mono text-purple-300">
-                  Dao Heart Speed {mindBonuses.cultivationSpeedMult}x
-                </span>
+                · Secluded{' '}
+                <span className="font-mono text-sky-300">{cultivation.secludedYears}y</span>
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <div className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-700 text-xs font-mono text-emerald-300">
+            <div className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-700 text-xs font-mono text-emerald-300 tabular-nums">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />+{formatBigInt(passiveRate)}{' '}
               {pathMeta.energyName}/s
+              {catchUpAuraMult > 1 && (
+                <span className="text-amber-300 ml-1">({catchUpAuraMult}x Catch-Up)</span>
+              )}
             </div>
             <button
               onClick={onClose}
@@ -384,48 +485,82 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
           </div>
         </div>
 
-        {/* FOUR SUPREME CULTIVATION PATHS SELECTOR (Qi / Body / Soul / Mind) */}
-        <div className="shrink-0 bg-slate-950/90 border-b border-slate-800 px-4 sm:px-6 py-2.5">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {/* MULTI-PATH SELECTOR: 5 CORE PATHS (Qi / Body / Soul / Mind / Weapon) + 3 SPECIALTY PATHS */}
+        <div className="shrink-0 bg-slate-950/90 border-b border-slate-800 px-4 sm:px-6 py-2.5 space-y-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {CULTIVATION_PATH_LIST.map((pathKey) => {
               const meta = CULTIVATION_PATH_META[pathKey];
-              const prog = cultivation.paths[pathKey];
+              const prog = getPathProgress(pathKey);
               const realmDef = getRealmDef(pathKey, prog.realmIndex);
               const isSelected = selectedPath === pathKey;
               const style = PATH_STYLES[pathKey];
 
               return (
                 <button
+                  type="button"
                   key={pathKey}
                   onClick={() => {
                     setSelectedPath(pathKey);
                     setBreakthroughNotice(null);
                     sound.playSwing();
                   }}
-                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${
+                  className={`p-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
                     isSelected
                       ? style.activeCard
                       : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-2xl shrink-0">{meta.icon}</span>
+                    <span className="text-xl shrink-0">{meta.icon}</span>
                     <div className="min-w-0">
-                      <div className="text-xs font-bold font-cinzel truncate flex items-center gap-1">
-                        <span>{meta.name}</span>
-                      </div>
+                      <div className="text-xs font-bold font-cinzel truncate">{meta.name}</div>
                       <div className="text-[11px] font-mono text-slate-300 truncate">
-                        {realmDef.name}
+                        {realmDef.realmCode} {realmDef.name}
                       </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border ${style.badge}`}
-                    >
-                      L{prog.layer}/9
-                    </span>
-                  </div>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border shrink-0 tabular-nums ${style.badge}`}
+                  >
+                    L{prog.layer}/15
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Specialty Paths Strip (Bloodline / Array & Formation / Karma & Destiny) */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+              Specialty Paths:
+            </span>
+            {SPECIALTY_PATH_LIST.map((spKey) => {
+              const meta = ALL_PATHS_META[spKey];
+              const awakened = Boolean(cultivation.specialtyPaths?.[spKey]);
+              const prog = getPathProgress(spKey);
+              const realmDef = getRealmDef(spKey, prog.realmIndex);
+              const isSelected = selectedPath === spKey;
+
+              return (
+                <button
+                  type="button"
+                  key={spKey}
+                  onClick={() => {
+                    setSelectedPath(spKey);
+                    setBreakthroughNotice(null);
+                    sound.playSwing();
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${
+                    isSelected
+                      ? PATH_STYLES[spKey].activeCard
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <span>{meta.icon}</span>
+                  <span className="font-semibold">{meta.name}</span>
+                  <span className="text-[10px] text-slate-300">
+                    {awakened ? `${realmDef.realmCode} L${prog.layer}/15` : 'M01 · Awaken'}
+                  </span>
                 </button>
               );
             })}
@@ -435,15 +570,19 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
         {/* Tab Navigation */}
         <div className="shrink-0 flex border-b border-slate-800 bg-slate-950/70 px-4 sm:px-6 gap-1 sm:gap-2 pt-2 overflow-x-auto scrollbar-none">
           {[
-            { id: 'dantian', label: `${pathMeta.vesselName} & 4-Path Resonance`, icon: Flame },
-            { id: 'breakthrough', label: `Breakthrough (${pathProgress.layer}/9)`, icon: Zap },
+            { id: 'dantian', label: `${pathMeta.vesselName} & Resonance`, icon: Flame },
+            {
+              id: 'breakthrough',
+              label: `Luoshu 15-Layer (L${pathProgress.layer}/15)`,
+              icon: Zap,
+            },
             {
               id: 'manuals',
-              label: `Ancient Manuals (${Object.keys(cultivation.ownedManuals).length}/${CULTIVATION_MANUALS.length})`,
+              label: `Manuals (${Object.keys(cultivation.ownedManuals).length}/${CULTIVATION_MANUALS.length})`,
               icon: ScrollText,
             },
             { id: 'lineage_karma', label: 'Master/Disciple, Karma & Aura', icon: Eye },
-            { id: 'codex', label: `23 ${pathMeta.name} Realms`, icon: BookOpen },
+            { id: 'codex', label: `60 ${pathMeta.name} Realms`, icon: BookOpen },
             { id: 'alchemy', label: 'Alchemy Cauldron', icon: ShoppingBag },
             { id: 'meridians', label: 'Spiritual Roots', icon: Compass },
           ].map((tab) => {
@@ -451,12 +590,13 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             const active = activeTab === tab.id;
             return (
               <button
+                type="button"
                 key={tab.id}
                 onClick={() => {
                   setActiveTab(tab.id as TabType);
                   sound.playSwing();
                 }}
-                className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-t-xl flex items-center gap-1.5 border-t-2 shrink-0 transition-all ${
+                className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-t-xl flex items-center gap-1.5 border-t-2 shrink-0 transition-all cursor-pointer ${
                   active
                     ? 'bg-slate-900 border-amber-400 text-amber-200 shadow-inner'
                     : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
@@ -471,7 +611,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
 
         {/* Body Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 text-slate-200 space-y-5">
-          {/* TAB 1: CAVE ABODE, ACTIVE PATH VESSEL & 4-PATH RESONANCE */}
+          {/* TAB 1: CAVE ABODE, ACTIVE PATH VESSEL & MULTI-PATH RESONANCE */}
           {activeTab === 'dantian' && (
             <div className="space-y-5">
               {/* Active Path Cultivation Visualizer Card */}
@@ -488,26 +628,30 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
 
                   <div>
                     <div className="text-xs font-mono uppercase tracking-wider text-amber-300/90">
-                      {pathMeta.name} — {pathMeta.vesselName}
+                      {pathMeta.name} ({pathMeta.chineseName}) — {currentRealm.subArc}
                     </div>
                     <h3 className="text-xl font-bold font-cinzel text-white flex items-center justify-center gap-2 mt-0.5 flex-wrap">
+                      <span className="font-mono text-amber-400 text-base">
+                        {currentRealm.realmCode}
+                      </span>
                       <span>{currentRealm.name}</span>
-                      <span className="text-amber-400 font-mono">
-                        Layer {pathProgress.layer} / 9
+                      <span className="text-amber-300 font-mono text-base tabular-nums">
+                        L{pathProgress.layer}/15 · {currentLayerName}
                       </span>
                     </h3>
                     <p className="text-xs text-slate-300 mt-1 max-w-md mx-auto">
                       {currentRealm.description}
                     </p>
-                    <p className="text-[11px] text-emerald-300 font-mono mt-1">
-                      Path Bonus: {pathMeta.combatBonusDesc} (
-                      {pathMultiplier.toLocaleString(undefined, { maximumFractionDigits: 1 })}x)
+                    <p className="text-[11px] text-emerald-300 font-mono mt-1 tabular-nums">
+                      {localStatSpec.energyUnit}:{' '}
+                      {localStatSpec.effectiveLocalStat.toLocaleString()} · Foundation{' '}
+                      {daoFoundationMult.toFixed(2)}x · World Unlock: {currentRealm.worldUnlock}
                     </p>
                   </div>
 
                   {/* Energy Progress Gauge */}
                   <div className="space-y-1.5 w-full">
-                    <div className="flex justify-between text-xs font-mono font-bold">
+                    <div className="flex justify-between text-xs font-mono font-bold tabular-nums">
                       <span className="text-amber-300">
                         {pathMeta.vesselName} {pathMeta.energyName} Accumulation
                       </span>
@@ -527,63 +671,67 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   {/* Actions */}
                   <div className="flex items-center justify-center gap-3 pt-1 flex-wrap">
                     <button
+                      type="button"
                       onClick={handleManualChannel}
-                      className={`px-5 py-2.5 rounded-xl text-xs font-bold font-mono shadow-md active:scale-95 transition-all flex items-center gap-2 ${pathStyle.button}`}
+                      className={`px-5 py-2.5 rounded-xl text-xs font-bold font-mono shadow-md active:scale-95 transition-all flex items-center gap-2 cursor-pointer ${pathStyle.button}`}
                     >
                       <Sparkles className="w-4 h-4" />
                       {pathMeta.actionVerb} (+{formatBigInt(passiveRate * 12n + 150n)}{' '}
                       {pathMeta.energyName})
                     </button>
                     <button
+                      type="button"
                       onClick={() => setActiveTab('breakthrough')}
-                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold font-mono shadow-md shadow-indigo-600/30 active:scale-95 transition-all flex items-center gap-2"
+                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold font-mono shadow-md shadow-indigo-600/30 active:scale-95 transition-all flex items-center gap-2 cursor-pointer tabular-nums"
                     >
                       <Zap className="w-4 h-4 text-amber-300" />
-                      Breakthrough Layer ({pathProgress.layer}/9)
+                      Luoshu Breakthrough (L{pathProgress.layer}/15)
                     </button>
-                    <button
-                      disabled={(cultivation.veteranScrolls ?? 0) <= 0}
-                      onClick={() => {
-                        if (!onUpdateCultivation) return;
-                        onUpdateCultivation((prev) => {
-                          const res = applyVeteranScrollToCultivation(prev, selectedPath, 1);
-                          if (res.success) {
-                            confetti({ particleCount: 55, spread: 70 });
-                            sound.playUpgradeFanfare();
-                          }
-                          return res.updatedCultivation;
-                        });
-                      }}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-bold font-mono border transition-all flex items-center gap-1.5 ${
-                        (cultivation.veteranScrolls ?? 0) > 0
-                          ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-400 text-amber-200 shadow-md active:scale-95 cursor-pointer'
-                          : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                      title="Comprehend 1 Veteran Scroll (earned from Daily Login Rewards) for +80% Layer Energy, +30 Scripture Fragments, and Permanent +18% Cultivation Speed"
-                    >
-                      <ScrollText className="w-4 h-4 text-amber-400" />
-                      Veteran Scroll ({cultivation.veteranScrolls ?? 0} Owned · +
-                      {veteranScrollBonuses.passiveSpeedBonusPct}% Speed)
-                    </button>
+                    {isCorePath(selectedPath) && (
+                      <button
+                        type="button"
+                        disabled={(cultivation.veteranScrolls ?? 0) <= 0}
+                        onClick={() => {
+                          if (!onUpdateCultivation) return;
+                          onUpdateCultivation((prev) => {
+                            const res = applyVeteranScrollToCultivation(prev, selectedPath, 1);
+                            if (res.success) {
+                              confetti({ particleCount: 55, spread: 70 });
+                              sound.playUpgradeFanfare();
+                            }
+                            return res.updatedCultivation;
+                          });
+                        }}
+                        className={`px-4 py-2.5 rounded-xl text-xs font-bold font-mono border transition-all flex items-center gap-1.5 tabular-nums ${
+                          (cultivation.veteranScrolls ?? 0) > 0
+                            ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-400 text-amber-200 shadow-md active:scale-95 cursor-pointer'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                        title="Comprehend 1 Veteran Scroll for +80% Layer Energy, +30 Scripture Fragments, and Permanent +18% Cultivation Speed"
+                      >
+                        <ScrollText className="w-4 h-4 text-amber-400" />
+                        Veteran Scroll ({cultivation.veteranScrolls ?? 0} Owned)
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Four-Path Harmony & Combat Resonance Overview */}
+              {/* Five-Core + Specialty Multi-Path Resonance Overview */}
               <div className="p-4 rounded-xl bg-slate-950/80 border border-amber-500/30 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
                   <div>
                     <h4 className="text-sm font-bold font-cinzel text-amber-300 flex items-center gap-2">
                       <Activity className="w-4 h-4 text-amber-400" />
-                      Four-Pillar Supreme Cultivation Resonance (Qi · Body · Soul · Mind)
+                      Multi-Path Resonance ({fourPathSynergy.syncedPathCount}/5 Core Paths Synced)
                     </h4>
                     <p className="text-xs text-slate-400">
-                      Cultivating Qi, Body, Soul, and Mind in harmony multiplies your Kingdom Might
-                      and eliminates all weaknesses.
+                      {fourPathSynergy.resonanceTierLabel} · Lagging paths automatically gain 2x–4x
+                      Passive Catch-Up Aura.
                     </p>
                   </div>
-                  <div className="text-right font-mono">
-                    <div className="text-[11px] text-slate-400">Harmony Resonance</div>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-[11px] text-slate-400">Combined Harmony</div>
                     <div className="text-sm font-bold text-emerald-400">
                       {fourPathSynergy.resonanceBonusMult}x Resonance ·{' '}
                       {fourPathSynergy.totalCombinedMultiplier.toLocaleString(undefined, {
@@ -594,63 +742,90 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                  <div className="p-3 rounded-xl bg-slate-900/90 border border-amber-500/30 space-y-1">
-                    <div className="text-xs font-bold text-amber-300 flex items-center justify-between">
-                      <span>🧘 Qi Cultivation</span>
-                      <span className="font-mono">{fourPathSynergy.qiMult.toFixed(1)}x</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-sky-500/30 space-y-1">
+                    <div className="text-xs font-bold text-sky-300 flex items-center justify-between">
+                      <span>🌀 Qi</span>
+                      <span className="font-mono tabular-nums">
+                        {fourPathSynergy.qiMult.toFixed(1)}x
+                      </span>
                     </div>
-                    <div className="text-[11px] text-slate-300">
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {getRealmDef('qi', cultivation.paths.qi.realmIndex).realmCode}{' '}
                       {getRealmDef('qi', cultivation.paths.qi.realmIndex).name} (L
-                      {cultivation.paths.qi.layer})
+                      {cultivation.paths.qi.layer}/15)
                     </div>
-                    <div className="text-[10px] font-mono text-amber-200/80">
-                      Primary Spiritual Might & Spell Base
+                    <div className="text-[10px] font-mono text-sky-200/80">
+                      Spell Base & Energy Pool
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-900/90 border border-rose-500/30 space-y-1">
-                    <div className="text-xs font-bold text-rose-300 flex items-center justify-between">
-                      <span>🛡️ Body Cultivation</span>
-                      <span className="font-mono">+{fourPathSynergy.troopHpDefenseBonusPct}%</span>
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-orange-500/30 space-y-1">
+                    <div className="text-xs font-bold text-orange-300 flex items-center justify-between">
+                      <span>🔥 Body</span>
+                      <span className="font-mono tabular-nums">
+                        +{fourPathSynergy.troopHpDefenseBonusPct}%
+                      </span>
                     </div>
-                    <div className="text-[11px] text-slate-300">
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {getRealmDef('body', cultivation.paths.body.realmIndex).realmCode}{' '}
                       {getRealmDef('body', cultivation.paths.body.realmIndex).name} (L
-                      {cultivation.paths.body.layer})
+                      {cultivation.paths.body.layer}/15)
                     </div>
-                    <div className="text-[10px] font-mono text-rose-200/80">
-                      Troop HP, Citadel Defense & Lightning Resist
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-900/90 border border-cyan-500/30 space-y-1">
-                    <div className="text-xs font-bold text-cyan-300 flex items-center justify-between">
-                      <span>👁️ Soul Cultivation</span>
-                      <span className="font-mono">+{fourPathSynergy.troopAttackCritBonusPct}%</span>
-                    </div>
-                    <div className="text-[11px] text-slate-300">
-                      {getRealmDef('soul', cultivation.paths.soul.realmIndex).name} (L
-                      {cultivation.paths.soul.layer})
-                    </div>
-                    <div className="text-[10px] font-mono text-cyan-200/80">
-                      Divine Sense Crit, Troop Attack & Rally Cap
+                    <div className="text-[10px] font-mono text-orange-200/80">
+                      HP, Defense & Tribulation Resist
                     </div>
                   </div>
 
                   <div className="p-3 rounded-xl bg-slate-900/90 border border-purple-500/30 space-y-1">
                     <div className="text-xs font-bold text-purple-300 flex items-center justify-between">
-                      <span>🪷 Mind Cultivation</span>
-                      <span className="font-mono">
-                        +{fourPathSynergy.breakthroughSuccessBonusPct}% Odds
+                      <span>👻 Soul</span>
+                      <span className="font-mono tabular-nums">
+                        +{fourPathSynergy.troopAttackCritBonusPct}%
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-300">
-                      {getRealmDef('mind', cultivation.paths.mind.realmIndex).name} (L
-                      {cultivation.paths.mind.layer})
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {getRealmDef('soul', cultivation.paths.soul.realmIndex).realmCode}{' '}
+                      {getRealmDef('soul', cultivation.paths.soul.realmIndex).name} (L
+                      {cultivation.paths.soul.layer}/15)
                     </div>
                     <div className="text-[10px] font-mono text-purple-200/80">
-                      {fourPathSynergy.allPathSpeedMult}x All-Path Speed ·{' '}
-                      {mindBonuses.innerDemonImmunityPct}% Demon Immunity
+                      Divine Sense, Attack & Crit
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-1">
+                    <div className="text-xs font-bold text-emerald-300 flex items-center justify-between">
+                      <span>🧠 Mind</span>
+                      <span className="font-mono tabular-nums">
+                        +{fourPathSynergy.breakthroughSuccessBonusPct}%
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {getRealmDef('mind', cultivation.paths.mind.realmIndex).realmCode}{' '}
+                      {getRealmDef('mind', cultivation.paths.mind.realmIndex).name} (L
+                      {cultivation.paths.mind.layer}/15)
+                    </div>
+                    <div className="text-[10px] font-mono text-emerald-200/80">
+                      {fourPathSynergy.allPathSpeedMult}x Speed ·{' '}
+                      {mindBonuses.innerDemonImmunityPct}% Calm
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-rose-500/30 space-y-1">
+                    <div className="text-xs font-bold text-rose-300 flex items-center justify-between">
+                      <span>⚔️ Weapon</span>
+                      <span className="font-mono tabular-nums">
+                        +{fourPathSynergy.weaponPenetrationBonusPct}% Pen
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-200 truncate">
+                      {getRealmDef('weapon', cultivation.paths.weapon.realmIndex).realmCode}{' '}
+                      {getRealmDef('weapon', cultivation.paths.weapon.realmIndex).name} (L
+                      {cultivation.paths.weapon.layer}/15)
+                    </div>
+                    <div className="text-[10px] font-mono text-rose-200/80">
+                      Armor Pen & Cross-Realm Burst
                     </div>
                   </div>
                 </div>
@@ -725,13 +900,14 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: BREAKTHROUGH & TRIBULATION */}
+          {/* TAB 2: LUOSHU 15-LAYER BREAKTHROUGH & TRIBULATION */}
           {activeTab === 'breakthrough' && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               {breakthroughNotice && (
                 <div className="p-3.5 rounded-xl bg-blue-950/60 border border-blue-500/40 text-xs text-blue-200 flex items-center justify-between">
                   <span>{breakthroughNotice}</span>
                   <button
+                    type="button"
                     onClick={() => setBreakthroughNotice(null)}
                     className="text-slate-400 hover:text-white"
                   >
@@ -740,52 +916,14 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                 </div>
               )}
 
-              {/* Layer Progression Matrix (1 to 9) */}
-              <div className="p-5 rounded-xl bg-slate-800/60 border border-slate-700 space-y-3">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-amber-400" />
-                    <span>
-                      [{pathMeta.name}] {currentRealm.name} — Nine Heavenly Layers
-                    </span>
-                  </h3>
-                  <span className="text-xs font-mono text-slate-400">
-                    Target:{' '}
-                    {pathProgress.layer === 9
-                      ? 'Major Realm Ascension'
-                      : `Layer ${pathProgress.layer + 1}`}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 sm:grid-cols-9 gap-2">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((layerNum) => {
-                    const isPassed = layerNum < pathProgress.layer;
-                    const isCurrent = layerNum === pathProgress.layer;
-                    const isPeak = layerNum === 9;
-
-                    return (
-                      <div
-                        key={layerNum}
-                        className={`p-2.5 rounded-xl border text-center transition-all ${
-                          isCurrent
-                            ? 'bg-amber-500/20 border-amber-400 ring-2 ring-amber-400/30'
-                            : isPassed
-                              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
-                              : 'bg-slate-900/60 border-slate-800 text-slate-500'
-                        }`}
-                      >
-                        <div className="text-[10px] font-mono font-bold">L{layerNum}</div>
-                        <div className="text-sm mt-1">
-                          {isPassed ? '✓' : isCurrent ? pathMeta.icon : isPeak ? '⚡' : '○'}
-                        </div>
-                        <div className="text-[9px] font-mono mt-1 text-slate-400">
-                          {isPeak ? 'Peak' : `x${(1 + (layerNum - 1) * 0.12).toFixed(2)}`}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Luoshu 9+6 Mandala Visualizer */}
+              <CultivationLuoshuMandala
+                path={selectedPath}
+                realm={currentRealm}
+                currentLayer={pathProgress.layer}
+                daoFoundationMult={daoFoundationMult}
+                extremeLayersCleared={extremeLayersCleared}
+              />
 
               {/* Breakthrough Attempt Card */}
               <div className="p-5 rounded-xl bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border border-indigo-500/40 space-y-4">
@@ -793,25 +931,33 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   <div>
                     <h4 className="text-base font-bold text-white flex items-center gap-2 font-cinzel">
                       <Zap className="w-5 h-5 text-amber-400" />
-                      {pathProgress.layer === 9
-                        ? `Ascension to Next ${pathMeta.name} Realm`
-                        : `Advance ${pathMeta.name} to Layer ${pathProgress.layer + 1}`}
+                      {pathProgress.layer >= TOTAL_SUB_REALMS
+                        ? nextMajorRealmDef
+                          ? `Ascend to ${nextMajorRealmDef.realmCode} ${nextMajorRealmDef.name}`
+                          : `${pathMeta.name} Limitless Peak Reached`
+                        : canAscendMajor
+                          ? `Choice Unlocked: Push Extreme L${pathProgress.layer + 1}/15 or Ascend Major Realm`
+                          : `Advance ${pathMeta.name} to Layer ${pathProgress.layer + 1}/15 (${getLayerNameForPath(selectedPath, pathProgress.layer + 1)})`}
                     </h4>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      {pathProgress.layer === 9
-                        ? `Requires withstanding the Heavenly Lightning Tribulation to break into the next ${pathMeta.name} realm!`
-                        : `Condenses ${pathMeta.energyName} inside your ${pathMeta.vesselName} to advance to the next layer.`}
+                      {canAscendMajor
+                        ? `Core Layer 9 achieved! You may immediately ascend to ${nextMajorRealmDef?.realmCode} ${nextMajorRealmDef?.name}, or push Extreme Layers 10–15 for permanent +5% Dao Foundation each.`
+                        : `Condense ${pathMeta.energyName} inside your ${pathMeta.vesselName} to advance to the next sub-realm.`}
                     </p>
                   </div>
 
-                  <div className="text-right">
+                  <div className="text-right tabular-nums">
                     <div className="text-xs text-slate-400">
                       Success Probability (incl. Mind & Manual)
                     </div>
                     <div className="text-lg font-bold font-mono text-emerald-400">
                       {Math.min(
                         100,
-                        (pathProgress.layer === 9 ? 60 : 80) +
+                        (pathProgress.layer >= TOTAL_SUB_REALMS
+                          ? 62
+                          : pathProgress.layer >= CORE_SUB_REALMS
+                            ? 68
+                            : 82) +
                           mindBonuses.breakthroughBonusPct +
                           activeManualSummary.breakthroughBoostPct +
                           (selectedPillForBreakthrough
@@ -834,7 +980,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                     <ShoppingBag className="w-3.5 h-3.5 text-amber-400" /> Apply Alchemy
                     Breakthrough Pill:
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {CULTIVATION_PILLS.map((pill) => {
                       const count = cultivation.inventoryPills[pill.id] || 0;
                       const isSelected = selectedPillForBreakthrough === pill.id;
@@ -842,37 +988,35 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                       return (
                         <div
                           key={pill.id}
-                          className={`p-2.5 rounded-xl border flex items-center justify-between transition-all ${
+                          className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-all ${
                             isSelected
                               ? 'bg-amber-500/20 border-amber-400'
                               : 'bg-slate-900/60 border-slate-800'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5">
-                            <span className="text-2xl">{pill.icon}</span>
-                            <div>
-                              <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                                <span>{pill.name}</span>
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono uppercase">
-                                  {pill.targetPath}
-                                </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xl shrink-0">{pill.icon}</span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">
+                                {pill.name}
                               </div>
-                              <div className="text-[10px] text-emerald-400 font-mono">
-                                +{pill.successRateBoostPct}% Success · Owned: {count}
+                              <div className="text-[10px] text-emerald-400 font-mono tabular-nums">
+                                +{pill.successRateBoostPct}% · Owned: {count}
                               </div>
                             </div>
                           </div>
 
                           <button
+                            type="button"
                             disabled={count <= 0}
                             onClick={() =>
                               setSelectedPillForBreakthrough(isSelected ? null : pill.id)
                             }
-                            className={`px-3 py-1 rounded-lg text-xs font-bold font-mono transition-all ${
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono shrink-0 transition-all ${
                               isSelected
-                                ? 'bg-amber-500 text-slate-950 font-bold'
+                                ? 'bg-amber-500 text-slate-950 font-bold cursor-pointer'
                                 : count > 0
-                                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer'
                                   : 'bg-slate-800/40 text-slate-600 cursor-not-allowed'
                             }`}
                           >
@@ -884,21 +1028,50 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   </div>
                 </div>
 
-                {/* Breakthrough Trigger Button */}
-                <button
-                  onClick={handleAttemptBreakthrough}
-                  disabled={pathProgress.currentEnergy < requiredEnergy}
-                  className={`w-full py-3 px-4 rounded-xl text-xs font-bold font-mono flex items-center justify-center gap-2 shadow-lg transition-all ${
-                    pathProgress.currentEnergy >= requiredEnergy
-                      ? 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 shadow-amber-500/20 active:scale-95'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                  {pathProgress.currentEnergy >= requiredEnergy
-                    ? `Commence ${pathMeta.name} Breakthrough (${formatBigInt(requiredEnergy)} ${pathMeta.energyName})`
-                    : `Need More ${pathMeta.energyName} (${formatBigInt(pathProgress.currentEnergy)} / ${formatBigInt(requiredEnergy)})`}
-                </button>
+                {/* Breakthrough Trigger Buttons (Dual-Choice at L9–L14) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {pathProgress.layer < TOTAL_SUB_REALMS && (
+                    <button
+                      type="button"
+                      onClick={() => handleAttemptBreakthrough('next_layer')}
+                      disabled={!isGodImmune && pathProgress.currentEnergy < requiredEnergy}
+                      className={`py-3 px-4 rounded-xl text-xs font-bold font-mono flex items-center justify-center gap-2 shadow-lg transition-all tabular-nums ${
+                        canAscendMajor ? '' : 'sm:col-span-2'
+                      } ${
+                        isGodImmune || pathProgress.currentEnergy >= requiredEnergy
+                          ? canPushLimitBreak
+                            ? 'bg-gradient-to-r from-fuchsia-500 to-amber-500 hover:from-fuchsia-400 hover:to-amber-400 text-slate-950 cursor-pointer active:scale-95'
+                            : 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 cursor-pointer active:scale-95'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <Zap className="w-4 h-4" />
+                      {canPushLimitBreak
+                        ? `Forge Extreme L${pathProgress.layer + 1}/15 (+5% Dao Foundation)`
+                        : isGodImmune || pathProgress.currentEnergy >= requiredEnergy
+                          ? `Advance to L${pathProgress.layer + 1}/15 (${formatBigInt(requiredEnergy)} ${pathMeta.energyName})`
+                          : `Need ${formatBigInt(requiredEnergy)} ${pathMeta.energyName} (${energyPct}%)`}
+                    </button>
+                  )}
+
+                  {canAscendMajor && nextMajorRealmDef && (
+                    <button
+                      type="button"
+                      onClick={() => handleAttemptBreakthrough('ascend_major')}
+                      disabled={!isGodImmune && pathProgress.currentEnergy < requiredEnergy}
+                      className={`py-3 px-4 rounded-xl text-xs font-bold font-mono flex items-center justify-center gap-2 shadow-lg transition-all tabular-nums ${
+                        pathProgress.layer >= TOTAL_SUB_REALMS ? 'sm:col-span-2' : ''
+                      } ${
+                        isGodImmune || pathProgress.currentEnergy >= requiredEnergy
+                          ? 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 cursor-pointer active:scale-95'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <Crown className="w-4 h-4" />
+                      Ascend Major Realm → {nextMajorRealmDef.realmCode} {nextMajorRealmDef.name}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -958,7 +1131,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
               <div className="space-y-2">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs font-mono text-slate-400 px-1">
                   <span className="font-bold text-slate-200 uppercase tracking-wider">
-                    Equipped Four-Pillar Technique Slots (1 Per Path)
+                    Equipped Five-Core Technique Slots (1 Per Core Path)
                   </span>
                   <span className="text-emerald-400 font-bold">
                     Total Active Boost: +{manualsSummary.totalPassiveBonusPct}% Passive Rate · +
@@ -966,7 +1139,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                   {CULTIVATION_PATH_LIST.map((pathKey) => {
                     const meta = CULTIVATION_PATH_META[pathKey];
                     const slotInfo = manualsSummary.byPath[pathKey];
@@ -976,18 +1149,18 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                     return (
                       <div
                         key={pathKey}
-                        className={`p-3.5 rounded-xl border bg-slate-900/90 flex flex-col justify-between gap-2 ${
+                        className={`p-3 rounded-xl border bg-slate-900/90 flex flex-col justify-between gap-2 ${
                           eqManual ? 'border-amber-500/40' : 'border-slate-800'
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <span
-                            className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold border ${style.badge}`}
+                            className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border ${style.badge}`}
                           >
-                            {meta.icon} {meta.name} Slot
+                            {meta.icon} {meta.name.split(' ')[0]}
                           </span>
                           {eqManual && (
-                            <span className="text-[10px] font-mono font-bold text-amber-300">
+                            <span className="text-[10px] font-mono font-bold text-amber-300 tabular-nums">
                               Lv.{slotInfo.level}/{eqManual.maxLevel}
                             </span>
                           )}
@@ -999,9 +1172,9 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                               <span>{eqManual.icon}</span>
                               <span className="truncate">{eqManual.name}</span>
                             </div>
-                            <div className="text-[11px] font-mono text-emerald-400 mt-1">
-                              +{slotInfo.passiveRateBoostPct}% {meta.energyName}/s · +
-                              {slotInfo.breakthroughBoostPct}% Breakthrough
+                            <div className="text-[11px] font-mono text-emerald-400 mt-1 tabular-nums">
+                              +{slotInfo.passiveRateBoostPct}% Rate · +
+                              {slotInfo.breakthroughBoostPct}% Odds
                             </div>
                           </div>
                         ) : (
@@ -1026,7 +1199,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   </span>
                 </div>
                 <div className="flex gap-1.5 flex-wrap">
-                  {(['all', 'qi', 'body', 'soul', 'mind'] as const).map((filterKey) => (
+                  {(['all', 'qi', 'body', 'soul', 'mind', 'weapon'] as const).map((filterKey) => (
                     <button
                       key={filterKey}
                       onClick={() => setManualPathFilter(filterKey)}
@@ -1218,93 +1391,16 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: 23 REALM CODEX FOR SELECTED PATH */}
+          {/* TAB 3: 60-MAJOR-REALM PLANAR COSMIC ATLAS */}
           {activeTab === 'codex' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-800/60 border border-slate-700">
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <BookOpen className="w-5 h-5 text-amber-400" /> All 23 {pathMeta.name} Realms
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Every realm across Mortal, Immortal & Sage, Great Dao Chaos, and Ultimate Origin
-                    is divided into 9 layers.
-                  </p>
-                </div>
-
-                <div className="flex gap-1.5 flex-wrap">
-                  {(
-                    ['all', 'mortal', 'immortal_sage', 'chaos_dao', 'ultimate_origin'] as const
-                  ).map((era) => (
-                    <button
-                      key={era}
-                      onClick={() => setCodexEraFilter(era)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold capitalize transition-all ${
-                        codexEraFilter === era
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                      }`}
-                    >
-                      {era.replace('_', ' ')}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Codex List */}
-              <div className="space-y-2.5">
-                {pathRealms
-                  .filter((r) => codexEraFilter === 'all' || r.era === codexEraFilter)
-                  .map((r) => {
-                    const isCurrent = r.index === pathProgress.realmIndex;
-                    const isUnlocked = r.index <= pathProgress.realmIndex;
-
-                    return (
-                      <div
-                        key={r.id}
-                        className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 transition-all ${
-                          isCurrent
-                            ? 'bg-amber-950/40 border-amber-400/80 ring-2 ring-amber-400/30'
-                            : isUnlocked
-                              ? 'bg-slate-800/80 border-slate-700'
-                              : 'bg-slate-900/40 border-slate-800/60 opacity-60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <span className="text-3xl p-2 rounded-xl bg-slate-900 border border-slate-700 shrink-0">
-                            {r.icon}
-                          </span>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-xs text-amber-400">
-                                #{r.index + 1}
-                              </span>
-                              <span className="text-sm font-bold text-white">{r.name}</span>
-                              <span className="text-[10px] px-2 py-0.2 rounded-full bg-slate-700 text-slate-300 font-mono">
-                                9 Layers
-                              </span>
-                              {isCurrent && (
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-400/40">
-                                  CURRENT REALM (L{pathProgress.layer}/9)
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-300 mt-1">{r.description}</p>
-                            <p className="text-[11px] text-slate-400 italic mt-0.5">"{r.lore}"</p>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0 self-end sm:self-center font-mono">
-                          <div className="text-xs text-slate-400">Realm Base Multiplier</div>
-                          <div className="text-sm font-bold text-amber-300">
-                            {r.basePowerMultiplier.toLocaleString()}x Power
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+            <CultivationRealmAtlas
+              path={selectedPath}
+              realms={pathRealms}
+              currentRealmIndex={pathProgress.realmIndex}
+              currentLayer={pathProgress.layer}
+              eraFilter={codexEraFilter}
+              onEraFilterChange={setCodexEraFilter}
+            />
           )}
 
           {/* TAB 4: ALCHEMY CAULDRON */}
@@ -1333,8 +1429,8 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
 
                   const targetLabel =
                     pill.targetPath === 'all'
-                      ? 'All 4 Paths'
-                      : CULTIVATION_PATH_META[pill.targetPath].name;
+                      ? 'All 5 Core Paths'
+                      : ALL_PATHS_META[pill.targetPath].name;
 
                   return (
                     <div
@@ -1376,7 +1472,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                       <button
                         onClick={() => {
                           if (canAfford) {
-                            const targetPathForEnergy: CultivationPath =
+                            const targetPathForEnergy: AnyCultivationPath =
                               pill.targetPath === 'all' ? selectedPath : pill.targetPath;
                             onCraftPill(pill, targetPathForEnergy);
                             sound.playUpgradeFanfare();
@@ -1960,8 +2056,9 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                                   ({disc.chineseName})
                                 </span>
                               </div>
-                              <div className="text-xs text-amber-300 font-mono">
-                                {realmDef.name} · Layer {disc.layer}/9 · Loyalty {disc.loyalty}%
+                              <div className="text-xs text-amber-300 font-mono tabular-nums">
+                                {realmDef.realmCode} {realmDef.name} · Layer {disc.layer}/15 ·
+                                Loyalty {disc.loyalty}%
                               </div>
                             </div>
                           </div>

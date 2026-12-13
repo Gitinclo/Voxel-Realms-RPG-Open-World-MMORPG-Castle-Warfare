@@ -35,9 +35,10 @@ function buildCultivationAtRealm(realmIndex: number, layer: number = 1): PlayerC
       body: { realmIndex, layer, currentEnergy: 0n },
       soul: { realmIndex, layer, currentEnergy: 0n },
       mind: { realmIndex, layer, currentEnergy: 0n },
+      weapon: { realmIndex, layer, currentEnergy: 0n },
     },
     ownedManuals: {},
-    equippedManuals: { qi: null, body: null, soul: null, mind: null },
+    equippedManuals: { qi: null, body: null, soul: null, mind: null, weapon: null },
     scriptureFragments: 10,
     secludedYears: 0,
     tribulationUnderway: false,
@@ -72,16 +73,16 @@ test('generates 5 deterministic cultivation-scaled missions per date and randomi
 
 test('scales mission era, targets, and material rewards monotonically with player cultivation level', () => {
   const mortal = buildCultivationAtRealm(0, 1);
-  const immortal = buildCultivationAtRealm(10, 5);
-  const origin = buildCultivationAtRealm(22, 9);
+  const immortal = buildCultivationAtRealm(24, 5);
+  const origin = buildCultivationAtRealm(59, 15);
 
   const mortalSummary = summarizeCultivationLevel(mortal);
   const immortalSummary = summarizeCultivationLevel(immortal);
   const originSummary = summarizeCultivationLevel(origin);
 
   assert.equal(mortalSummary.era, 'mortal');
-  assert.equal(immortalSummary.era, 'immortal_sage');
-  assert.equal(originSummary.era, 'ultimate_origin');
+  assert.equal(immortalSummary.era, 'immortal');
+  assert.equal(originSummary.era, 'dao');
   assert.ok(mortalSummary.powerScaleMultiplier < immortalSummary.powerScaleMultiplier);
   assert.ok(immortalSummary.powerScaleMultiplier < originSummary.powerScaleMultiplier);
 

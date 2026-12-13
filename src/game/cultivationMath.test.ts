@@ -6,183 +6,294 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CULTIVATION_REALMS,
-  QI_REALMS,
+  ALL_CULTIVATION_PATH_LIST,
+  ARRAY_REALMS,
+  BLOODLINE_REALMS,
   BODY_REALMS,
-  SOUL_REALMS,
-  MIND_REALMS,
-  CULTIVATION_PATHS_REALMS,
-  CULTIVATION_PATH_LIST,
-  CULTIVATION_PILLS,
+  CORE_SUB_REALMS,
   CULTIVATION_MANUALS,
-  calculateQiRequired,
+  CULTIVATION_PATH_LIST,
+  CULTIVATION_PATHS_REALMS,
+  CULTIVATION_PILLS,
+  CULTIVATION_REALMS,
+  INITIAL_DISCIPLES,
+  INITIAL_KARMA_STATE,
+  KARMA_REALMS,
+  LIMIT_BREAK_SUB_REALMS,
+  LUOSHU_LAYERS,
+  MACRO_TIER_META,
+  MIND_REALMS,
+  QI_REALMS,
+  SOUL_REALMS,
+  SPECIALTY_PATH_LIST,
+  TOTAL_SUB_REALMS,
+  WEAPON_REALMS,
+  calculateCatchUpAuraMultiplier,
   calculateCultivationMultiplier,
-  calculatePassiveQiRate,
-  calculateMindCultivationBonuses,
+  calculateDualAxisCombatExchange,
+  calculateEquippedManualsSummary,
   calculateFourPathSynergy,
   calculateManualEffects,
   calculateManualUpgradeCost,
-  calculateEquippedManualsSummary,
-  rollManualDiscovery,
-  calculateTribulationStrikeDefense,
-  calculateRealmSuppression,
-  INITIAL_KARMA_STATE,
-  INITIAL_DISCIPLES,
-  evaluatePvPKillKarma,
-  tickRedNameStationaryLightning,
-  resolveRedNameDeathLootDrop,
   calculateMasterDiscipleEconomy,
+  calculateMindCultivationBonuses,
+  calculatePassiveQiRate,
+  calculateQiRequired,
+  calculateRealmSuppression,
+  calculateRenormalizedLocalStats,
+  calculateTribulationStrikeDefense,
+  createInitialMortalCultivationState,
   createTransmissionSkillScroll,
+  evaluateBreakthroughAttempt,
+  evaluatePvPKillKarma,
   getCultivationAuraVisualSpec,
+  getLayerNameForPath,
+  getRealmsForPath,
+  resolveRedNameDeathLootDrop,
+  rollManualDiscovery,
+  tickRedNameStationaryLightning,
 } from './cultivationMath';
 
-describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm Progression', () => {
-  it('contains all 4 cultivation paths: Qi, Body, Soul, and Mind', () => {
-    assert.deepEqual(CULTIVATION_PATH_LIST, ['qi', 'body', 'soul', 'mind']);
-    assert.equal(QI_REALMS.length, 23);
-    assert.equal(BODY_REALMS.length, 23);
-    assert.equal(SOUL_REALMS.length, 23);
-    assert.equal(MIND_REALMS.length, 23);
-  });
+describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path Progression', () => {
+  it('defines 5 core paths and 3 specialty paths, each with 60 Major Realms (20 Mortal, 20 Immortal, 20 Dao)', () => {
+    assert.deepEqual(CULTIVATION_PATH_LIST, ['qi', 'body', 'soul', 'mind', 'weapon']);
+    assert.deepEqual(SPECIALTY_PATH_LIST, ['bloodline', 'array', 'karma']);
+    assert.equal(ALL_CULTIVATION_PATH_LIST.length, 8);
 
-  it('contains exactly 23 Qi realms divided across all 4 specified Eras', () => {
-    assert.equal(CULTIVATION_REALMS.length, 23);
+    assert.equal(QI_REALMS.length, 60);
+    assert.equal(BODY_REALMS.length, 60);
+    assert.equal(SOUL_REALMS.length, 60);
+    assert.equal(MIND_REALMS.length, 60);
+    assert.equal(WEAPON_REALMS.length, 60);
+    assert.equal(BLOODLINE_REALMS.length, 60);
+    assert.equal(ARRAY_REALMS.length, 60);
+    assert.equal(KARMA_REALMS.length, 60);
+    assert.equal(CULTIVATION_REALMS.length, 60);
 
     const mortalRealms = CULTIVATION_REALMS.filter((r) => r.era === 'mortal');
-    const immortalSageRealms = CULTIVATION_REALMS.filter((r) => r.era === 'immortal_sage');
-    const chaosRealms = CULTIVATION_REALMS.filter((r) => r.era === 'chaos_dao');
-    const ultimateRealms = CULTIVATION_REALMS.filter((r) => r.era === 'ultimate_origin');
+    const immortalRealms = CULTIVATION_REALMS.filter((r) => r.era === 'immortal');
+    const daoRealms = CULTIVATION_REALMS.filter((r) => r.era === 'dao');
 
-    // 1. Mortal Eras: Qi Refinement to Mahayana (9 realms)
-    assert.equal(mortalRealms.length, 9);
-    assert.equal(mortalRealms[0].name, 'Qi Refinement');
-    assert.equal(mortalRealms[1].name, 'Foundation Establishment');
-    assert.equal(mortalRealms[2].name, 'Golden Core Realm');
-    assert.equal(mortalRealms[3].name, 'Nascent Soul Realm');
-    assert.equal(mortalRealms[4].name, 'Soul Formation Realm');
-    assert.equal(mortalRealms[5].name, 'Void Returning Realm');
-    assert.equal(mortalRealms[6].name, 'Body Integration Realm');
-    assert.equal(mortalRealms[7].name, 'Tribulation Transcendence Realm');
-    assert.equal(mortalRealms[8].name, 'Mahayana Realm');
+    assert.equal(mortalRealms.length, 20);
+    assert.equal(immortalRealms.length, 20);
+    assert.equal(daoRealms.length, 20);
 
-    // 2. Immortal & Sage Eras: Loose Immortal to Freedom Sage (10 realms)
-    assert.equal(immortalSageRealms.length, 10);
-    assert.equal(immortalSageRealms[0].name, 'Loose Immortal');
-    assert.equal(immortalSageRealms[4].name, 'Golden Immortal');
-    assert.equal(immortalSageRealms[6].name, 'Zenith Heaven Golden Immortal');
-    assert.equal(immortalSageRealms[8].name, 'Sage (Heavenly Dao Sage)');
-    assert.equal(immortalSageRealms[9].name, 'Freedom Sage Realm');
+    assert.equal(mortalRealms[0].realmCode, 'M01');
+    assert.equal(mortalRealms[0].name, 'Qi Sensing');
+    assert.equal(mortalRealms[10].realmCode, 'M11');
+    assert.equal(mortalRealms[10].name, 'Golden Core');
+    assert.equal(mortalRealms[19].realmCode, 'M20');
+    assert.equal(mortalRealms[19].name, 'Mahayana Peak');
 
-    // 3. Great Dao & Cosmic Eras (3 realms)
-    assert.equal(chaosRealms.length, 3);
-    assert.equal(chaosRealms[0].name, 'Great Dao Sage');
-    assert.equal(chaosRealms[1].name, 'Great Dao Supreme');
-    assert.equal(chaosRealms[2].name, 'Dao Creator');
+    assert.equal(immortalRealms[0].realmCode, 'I01');
+    assert.equal(immortalRealms[0].name, 'Loose Immortal');
+    assert.equal(immortalRealms[19].realmCode, 'I20');
+    assert.equal(immortalRealms[19].name, 'Hunyuan Golden Immortal');
 
-    // 4. The Peak - Han Jue's exclusive realm (1 realm)
-    assert.equal(ultimateRealms.length, 1);
-    assert.equal(ultimateRealms[0].name, 'Ultimate Origin Supreme Realm');
+    assert.equal(daoRealms[0].realmCode, 'D01');
+    assert.equal(daoRealms[0].name, 'Heavenly Dao Saint');
+    assert.equal(daoRealms[19].realmCode, 'D20');
+    assert.equal(daoRealms[19].name, 'Limitless Grandmist Supreme');
   });
 
-  it('enforces every single realm across Qi, Body, Soul, and Mind has exactly 9 layers', () => {
-    for (const path of CULTIVATION_PATH_LIST) {
-      const realms = CULTIVATION_PATHS_REALMS[path];
-      assert.equal(realms.length, 23, `Path ${path} must have 23 realms`);
+  it('enforces every single realm across all 8 paths has 15 sub-realms (9 Core + 6 Limit-Break) and unique layer names', () => {
+    assert.equal(TOTAL_SUB_REALMS, 15);
+    assert.equal(CORE_SUB_REALMS, 9);
+    assert.equal(LIMIT_BREAK_SUB_REALMS, 6);
+    assert.equal(LUOSHU_LAYERS.length, 15);
+    assert.equal(LUOSHU_LAYERS.filter((l) => !l.isLimitBreak).length, 9);
+    assert.equal(LUOSHU_LAYERS.filter((l) => l.isLimitBreak).length, 6);
+
+    for (const path of ALL_CULTIVATION_PATH_LIST) {
+      const realms = getRealmsForPath(path);
+      assert.equal(realms.length, 60, `Path ${path} must have 60 Major Realms`);
       realms.forEach((realm, idx) => {
-        assert.equal(realm.totalLayers, 9, `${path} - ${realm.name} must have 9 layers`);
+        assert.equal(realm.totalLayers, 15, `${path} - ${realm.name} must have 15 sub-realms`);
+        assert.equal(realm.coreLayers, 9);
+        assert.equal(realm.limitBreakLayers, 6);
         assert.equal(realm.index, idx);
+        assert.equal(realm.macroTier, Math.floor(idx / 20));
+        assert.equal(realm.majorRealmNumber, (idx % 20) + 1);
       });
+
+      const layerNames = new Set<string>();
+      for (let layer = 1; layer <= 15; layer += 1) {
+        layerNames.add(getLayerNameForPath(path, layer));
+      }
+      assert.equal(layerNames.size, 15, `Path ${path} must have 15 distinct sub-realm names`);
+    }
+
+    for (const path of CULTIVATION_PATH_LIST) {
+      assert.equal(CULTIVATION_PATHS_REALMS[path].length, 60);
     }
   });
 
-  it('verifies Body, Soul, and Mind realm milestones across Mortal, Immortal, Chaos, and Ultimate Origin', () => {
-    // Body Cultivation milestones
-    assert.equal(BODY_REALMS[0].name, 'Skin & Flesh Tempering');
-    assert.equal(BODY_REALMS[3].name, 'Golden Marrow Realm');
-    assert.equal(BODY_REALMS[19].name, 'Great Dao Fiendcelestial Body');
-    assert.equal(BODY_REALMS[22].name, 'Ultimate Origin Eternal Body');
+  it('starts new players in Mortal Realm M01, Layer 1/15 across all 5 core paths', () => {
+    const initial = createInitialMortalCultivationState();
+    assert.equal(initial.currentRealmIndex, 0);
+    assert.equal(initial.currentLayer, 1);
+    assert.equal(CULTIVATION_REALMS[initial.currentRealmIndex].era, 'mortal');
+    assert.equal(CULTIVATION_REALMS[initial.currentRealmIndex].realmCode, 'M01');
 
-    // Soul Cultivation milestones
-    assert.equal(SOUL_REALMS[0].name, 'Mortal Soul Awakening');
-    assert.equal(SOUL_REALMS[6].name, 'Primordial Spirit (Yuan Shen)');
-    assert.equal(SOUL_REALMS[13].name, 'Golden Immortal True Spirit');
-    assert.equal(SOUL_REALMS[22].name, 'Ultimate Origin Eternal Soul');
-
-    // Mind Cultivation milestones
-    assert.equal(MIND_REALMS[0].name, 'Calm Water Heart');
-    assert.equal(MIND_REALMS[3].name, 'Flawless Dao Heart');
-    assert.equal(MIND_REALMS[4].name, 'Inner Demon Slaying Heart');
-    assert.equal(MIND_REALMS[22].name, 'Ultimate Origin Supreme Dao Heart');
+    for (const path of CULTIVATION_PATH_LIST) {
+      assert.equal(initial.paths[path].realmIndex, 0);
+      assert.equal(initial.paths[path].layer, 1);
+      assert.equal(initial.paths[path].daoFoundationMult, 1);
+      assert.ok(initial.equippedManuals[path], `Starter manual must be equipped for ${path}`);
+    }
   });
 
-  it('calculates increasing energy requirements per layer and across realms for all 4 paths', () => {
+  it('renormalizes local stats per Macro-Tier (Mortal Qi -> Immortal Essence -> Dao Source) to prevent number bloat', () => {
+    const m01L1 = calculateRenormalizedLocalStats(0, 1, 1.0);
+    const m20L15 = calculateRenormalizedLocalStats(19, 15, 1.0);
+    const i01L1 = calculateRenormalizedLocalStats(20, 1, 1.0);
+    const d01L1 = calculateRenormalizedLocalStats(40, 1, 1.0);
+    const d20L15Boosted = calculateRenormalizedLocalStats(59, 15, 1.3);
+
+    assert.equal(m01L1.baseLocalStat, 100);
+    assert.equal(m01L1.energyUnit, MACRO_TIER_META.mortal.energyUnit);
+    assert.equal(i01L1.baseLocalStat, 100);
+    assert.equal(i01L1.energyUnit, MACRO_TIER_META.immortal.energyUnit);
+    assert.equal(d01L1.baseLocalStat, 100);
+    assert.equal(d01L1.energyUnit, MACRO_TIER_META.dao.energyUnit);
+
+    assert.ok(
+      m20L15.baseLocalStat > 40_000 && m20L15.baseLocalStat < 50_000,
+      `Expected M20 L15 renormalized stat ~44,320, got ${m20L15.baseLocalStat}`
+    );
+    assert.equal(m20L15.isLimitBreakLayer, true);
+    assert.ok(d20L15Boosted.effectiveLocalStat > m20L15.baseLocalStat);
+  });
+
+  it('supports 9+6 Luoshu breakthrough: Layer 9 unlocks Major Ascension OR Optional L10-L15 Limit-Break (+5% Dao Foundation)', () => {
+    const reqL9 = calculateQiRequired(0, 9, 'qi');
+
+    // Mode 1: Push Limit-Breaking Layer 10 (+5% permanent Dao Foundation)
+    const limitBreakRes = evaluateBreakthroughAttempt({
+      realmIndex: 0,
+      layer: 9,
+      currentQi: reqL9,
+      requiredQi: reqL9,
+      pillBonusPct: 40,
+      path: 'qi',
+      mode: 'next_layer',
+    });
+    assert.equal(limitBreakRes.success, true);
+    assert.equal(limitBreakRes.newRealmIndex, 0);
+    assert.equal(limitBreakRes.newLayer, 10);
+    assert.equal(limitBreakRes.daoFoundationGainPct, 5);
+
+    // Mode 2: Ascend directly to next Major Realm M02 L1 after Layer 9
+    const majorLeapRes = evaluateBreakthroughAttempt({
+      realmIndex: 0,
+      layer: 9,
+      currentQi: reqL9,
+      requiredQi: reqL9,
+      pillBonusPct: 50,
+      path: 'qi',
+      mode: 'ascend_major',
+    });
+    assert.equal(majorLeapRes.success, true);
+    assert.equal(majorLeapRes.newRealmIndex, 1);
+    assert.equal(majorLeapRes.newLayer, 1);
+    assert.equal(majorLeapRes.daoFoundationGainPct, 0);
+
+    // Macro-Tier Ascension Gate: M20 (index 19) -> I01 (index 20) triggers Ascension Tribulation
+    const reqM20 = calculateQiRequired(19, 15, 'qi');
+    const ascensionGateRes = evaluateBreakthroughAttempt({
+      realmIndex: 19,
+      layer: 15,
+      currentQi: reqM20,
+      requiredQi: reqM20,
+      path: 'qi',
+      mode: 'ascend_major',
+    });
+    assert.equal(ascensionGateRes.isAscensionGate, true);
+    assert.equal(ascensionGateRes.needsTribulation, true);
+    assert.ok(ascensionGateRes.tribulationDamage > 0n);
+  });
+
+  it('calculates strictly increasing energy requirements across layers 1..15 and across Major Realms for all 5 core paths', () => {
     for (const path of CULTIVATION_PATH_LIST) {
       const layer1Energy = calculateQiRequired(0, 1, path);
-      const layer2Energy = calculateQiRequired(0, 2, path);
       const layer9Energy = calculateQiRequired(0, 9, path);
+      const layer15Energy = calculateQiRequired(0, 15, path);
       const nextRealmEnergy = calculateQiRequired(1, 1, path);
 
-      assert.ok(layer2Energy > layer1Energy, `${path}: L2 > L1`);
-      assert.ok(layer9Energy > layer2Energy, `${path}: L9 > L2`);
-      assert.ok(nextRealmEnergy > layer9Energy, `${path}: R1L1 > R0L9`);
+      assert.ok(layer9Energy > layer1Energy, `${path}: L9 > L1`);
+      assert.ok(layer15Energy > layer9Energy, `${path}: L15 > L9`);
+      assert.ok(nextRealmEnergy > layer1Energy, `${path}: M02 L1 > M01 L1`);
     }
   });
 
-  it('multiplicative power scales smoothly and reaches astronomical heights at Ultimate Origin', () => {
-    const qiRefineMult = calculateCultivationMultiplier(0, 1, 'qi');
-    const nascentSoulMult = calculateCultivationMultiplier(3, 1, 'qi');
-    const sageMult = calculateCultivationMultiplier(17, 1, 'body');
-    const ultimateOriginMult = calculateCultivationMultiplier(22, 9, 'soul');
+  it('scales multiplicative power smoothly across Mortal, Immortal, and Dao Realms', () => {
+    const mortalMult = calculateCultivationMultiplier(0, 1, 'qi');
+    const goldenCoreMult = calculateCultivationMultiplier(10, 9, 'qi');
+    const immortalMult = calculateCultivationMultiplier(25, 1, 'body');
+    const daoPeakMult = calculateCultivationMultiplier(59, 15, 'soul', 2.0);
 
-    assert.ok(qiRefineMult >= 1.0);
-    assert.ok(nascentSoulMult > qiRefineMult);
-    assert.ok(sageMult > nascentSoulMult);
-    assert.ok(ultimateOriginMult > 10_000_000_000_000_000.0);
+    assert.ok(mortalMult >= 1.0);
+    assert.ok(goldenCoreMult > mortalMult);
+    assert.ok(immortalMult > goldenCoreMult);
+    assert.ok(daoPeakMult > immortalMult);
   });
 
-  it('Mind Cultivation grants breakthrough probability bonus, inner demon immunity, and speed multiplier', () => {
+  it('Mind Cultivation grants breakthrough bonus, speed multiplier, and reaches 100% inner demon immunity at Dao peak', () => {
     const mortalMind = calculateMindCultivationBonuses(0, 1);
-    const immortalMind = calculateMindCultivationBonuses(12, 5);
-    const supremeMind = calculateMindCultivationBonuses(22, 9);
+    const immortalMind = calculateMindCultivationBonuses(25, 9);
+    const daoPeakMind = calculateMindCultivationBonuses(59, 15);
 
     assert.ok(immortalMind.breakthroughBonusPct > mortalMind.breakthroughBonusPct);
     assert.ok(immortalMind.cultivationSpeedMult > mortalMind.cultivationSpeedMult);
-    assert.equal(supremeMind.innerDemonImmunityPct, 100);
+    assert.equal(daoPeakMind.innerDemonImmunityPct, 100);
   });
 
-  it('Four-Path Synergy Resonance scales when Qi, Body, Soul, and Mind advance together', () => {
-    const basicSynergy = calculateFourPathSynergy({
+  it('Multi-Path Resonance and Passive Cross-Training Catch-Up Aura scale across 5 core paths + specialty paths', () => {
+    const mortalStart = calculateFourPathSynergy({
       qi: { realmIndex: 1, layer: 1, currentEnergy: 0n },
       body: { realmIndex: 0, layer: 1, currentEnergy: 0n },
       soul: { realmIndex: 0, layer: 1, currentEnergy: 0n },
       mind: { realmIndex: 0, layer: 1, currentEnergy: 0n },
+      weapon: { realmIndex: 0, layer: 1, currentEnergy: 0n },
     });
 
-    const advancedSynergy = calculateFourPathSynergy({
-      qi: { realmIndex: 4, layer: 5, currentEnergy: 0n },
-      body: { realmIndex: 3, layer: 6, currentEnergy: 0n },
-      soul: { realmIndex: 3, layer: 4, currentEnergy: 0n },
-      mind: { realmIndex: 3, layer: 8, currentEnergy: 0n },
-    });
+    const syncedImmortal = calculateFourPathSynergy(
+      {
+        qi: { realmIndex: 25, layer: 9, currentEnergy: 0n },
+        body: { realmIndex: 25, layer: 9, currentEnergy: 0n },
+        soul: { realmIndex: 25, layer: 9, currentEnergy: 0n },
+        mind: { realmIndex: 25, layer: 9, currentEnergy: 0n },
+        weapon: { realmIndex: 25, layer: 9, currentEnergy: 0n },
+      },
+      {
+        bloodline: { realmIndex: 20, layer: 5, currentEnergy: 0n },
+        array: { realmIndex: 20, layer: 5, currentEnergy: 0n },
+      }
+    );
 
-    assert.equal(basicSynergy.minRealmIndex, 0);
-    assert.equal(advancedSynergy.minRealmIndex, 3);
-    assert.ok(advancedSynergy.resonanceBonusMult > basicSynergy.resonanceBonusMult);
-    assert.ok(advancedSynergy.totalCombinedMultiplier > basicSynergy.totalCombinedMultiplier);
-    assert.ok(advancedSynergy.troopHpDefenseBonusPct > basicSynergy.troopHpDefenseBonusPct);
-    assert.ok(advancedSynergy.troopAttackCritBonusPct > basicSynergy.troopAttackCritBonusPct);
+    assert.equal(mortalStart.minRealmIndex, 0);
+    assert.equal(syncedImmortal.minRealmIndex, 25);
+    assert.equal(syncedImmortal.syncedPathCount, 5);
+    assert.ok(syncedImmortal.resonanceBonusMult > mortalStart.resonanceBonusMult);
+    assert.ok(syncedImmortal.weaponPenetrationBonusPct > mortalStart.weaponPenetrationBonusPct);
+    assert.ok(syncedImmortal.specialtySynergyBonusPct > 0);
+
+    // Passive Cross-Training Catch-Up Aura
+    assert.equal(calculateCatchUpAuraMultiplier(10, 10), 1.0);
+    assert.equal(calculateCatchUpAuraMultiplier(8, 10), 2.0);
+    assert.equal(calculateCatchUpAuraMultiplier(5, 10), 3.0);
+    assert.equal(calculateCatchUpAuraMultiplier(0, 10), 4.0);
   });
 
-  it('weather dynamic system and Mind Cultivation enhance passive Qi/Energy collection', () => {
+  it('weather, Mind Cultivation, and Catch-Up Aura enhance passive energy collection', () => {
     const clearRate = calculatePassiveQiRate(0, 'clear', false, 'qi', 0, 1);
     const stormRate = calculatePassiveQiRate(0, 'storm', false, 'qi', 0, 1);
-    const mindBoostedRate = calculatePassiveQiRate(0, 'storm', false, 'qi', 5, 9);
+    const mindBoostedRate = calculatePassiveQiRate(0, 'storm', false, 'qi', 10, 9);
+    const catchUpRate = calculatePassiveQiRate(0, 'storm', false, 'body', 10, 9, 0, 4.0);
 
     assert.ok(stormRate > clearRate, 'Storm weather must boost thunder Qi absorption');
-    assert.ok(
-      mindBoostedRate > stormRate,
-      'Mind Cultivation must amplify passive cultivation speed'
-    );
+    assert.ok(mindBoostedRate > stormRate, 'Mind Cultivation must amplify passive speed');
+    assert.ok(catchUpRate > mindBoostedRate, '4x Catch-Up Aura must accelerate lagging paths');
   });
 
   it('tribulation strike defense checks withstand celestial lightning', () => {
@@ -193,18 +304,18 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
     assert.equal(strongDefense.survived, true);
   });
 
-  it('alchemy pills cover Qi, Body, Soul, Mind, and Universal paths', () => {
-    assert.ok(CULTIVATION_PILLS.length >= 8);
-    const bodyPill = CULTIVATION_PILLS.find((p) => p.targetPath === 'body');
-    const soulPill = CULTIVATION_PILLS.find((p) => p.targetPath === 'soul');
-    const mindPill = CULTIVATION_PILLS.find((p) => p.targetPath === 'mind');
-    assert.ok(bodyPill, 'Body tempering pill must exist');
-    assert.ok(soulPill, 'Soul solidifying pill must exist');
-    assert.ok(mindPill, 'Mind enlightenment pill must exist');
+  it('alchemy pills cover Qi, Body, Soul, Mind, Weapon, and Universal paths', () => {
+    assert.ok(CULTIVATION_PILLS.length >= 9);
+    for (const path of CULTIVATION_PATH_LIST) {
+      assert.ok(
+        CULTIVATION_PILLS.some((p) => p.targetPath === path),
+        `Dedicated pill must exist for ${path}`
+      );
+    }
   });
 
-  it('Cultivation Manuals span all 4 paths (Qi, Body, Soul, Mind) and scale with mastery upgrades', () => {
-    assert.equal(CULTIVATION_MANUALS.length, 12);
+  it('Cultivation Manuals span all 5 core paths (15 manuals total) and scale with mastery upgrades', () => {
+    assert.equal(CULTIVATION_MANUALS.length, 15);
     for (const path of CULTIVATION_PATH_LIST) {
       const pathManuals = CULTIVATION_MANUALS.filter((m) => m.path === path);
       assert.equal(pathManuals.length, 3, `Path ${path} should have 3 ancient manuals`);
@@ -230,25 +341,27 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
     assert.equal(costMax.isMaxLevel, true);
   });
 
-  it('equipped Cultivation Manuals boost passive gathering rates and summarize across all 4 slots', () => {
+  it('equipped Cultivation Manuals boost passive gathering rates and summarize across all 5 slots', () => {
     const owned = {
       manual_qi_jade_pure: { manualId: 'manual_qi_jade_pure', level: 3 },
       manual_body_vajra_marrow: { manualId: 'manual_body_vajra_marrow', level: 2 },
       manual_soul_astral_visualization: { manualId: 'manual_soul_astral_visualization', level: 4 },
       manual_mind_longevity_seclusion: { manualId: 'manual_mind_longevity_seclusion', level: 5 },
+      manual_weapon_iron_edge: { manualId: 'manual_weapon_iron_edge', level: 3 },
     };
     const equipped = {
       qi: 'manual_qi_jade_pure',
       body: 'manual_body_vajra_marrow',
       soul: 'manual_soul_astral_visualization',
       mind: 'manual_mind_longevity_seclusion',
+      weapon: 'manual_weapon_iron_edge',
     };
 
     const summary = calculateEquippedManualsSummary(equipped, owned);
     assert.ok(summary.byPath.qi.passiveRateBoostPct > 35);
-    assert.ok(summary.byPath.body.passiveRateBoostPct > 40);
-    assert.ok(summary.totalPassiveBonusPct > 200);
-    assert.ok(summary.totalBreakthroughBonusPct > 30);
+    assert.ok(summary.byPath.weapon.passiveRateBoostPct > 35);
+    assert.ok(summary.totalPassiveBonusPct > 240);
+    assert.ok(summary.totalBreakthroughBonusPct > 35);
 
     const basePassive = calculatePassiveQiRate(3, 'clear', false, 'qi', 0, 1, 0);
     const manualBoostedPassive = calculatePassiveQiRate(
@@ -267,51 +380,70 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
     const owned = {
       manual_qi_jade_pure: { manualId: 'manual_qi_jade_pure', level: 1 },
     };
-    const duplicateRoll = rollManualDiscovery(owned, 0); // index 0 is manual_qi_jade_pure
+    const duplicateRoll = rollManualDiscovery(owned, 0);
     assert.equal(duplicateRoll.isNewDiscovery, false);
     assert.equal(duplicateRoll.fragmentsGained, 45);
 
-    const newDiscoveryRoll = rollManualDiscovery(owned, 1); // index 1 is manual_qi_six_paths
+    const newDiscoveryRoll = rollManualDiscovery(owned, 1);
     assert.equal(newDiscoveryRoll.isNewDiscovery, true);
     assert.equal(newDiscoveryRoll.manual.id, 'manual_qi_six_paths');
     assert.equal(newDiscoveryRoll.fragmentsGained, 20);
   });
 
-  it('Realm Suppression: Golden Core (index 2) deals 100x damage to Qi Refinement (index 0)', () => {
-    const goldenVsQi = calculateRealmSuppression(2, 0);
-    assert.equal(goldenVsQi.realmDifference, 2);
-    assert.equal(goldenVsQi.damageMultiplier, 100);
-    assert.equal(goldenVsQi.incomingDamageReductionPct, 99);
+  it('Dual-Axis Realm Suppression & Hyperbolic Combat enforce 1000^ΔT cross-plane and 1.25^ΔM intra-plane multipliers', () => {
+    const equalClash = calculateRealmSuppression(10, 10);
+    assert.equal(equalClash.damageMultiplier, 1);
+    assert.equal(equalClash.macroTierDifference, 0);
 
-    const foundationVsQi = calculateRealmSuppression(1, 0);
-    assert.equal(foundationVsQi.damageMultiplier, 10);
+    // Intra-tier: M05 (index 4) vs M01 (index 0) => 1.25^4 = 2.44141
+    const intraTier = calculateRealmSuppression(4, 0);
+    assert.equal(intraTier.macroTierDifference, 0);
+    assert.equal(intraTier.realmDifference, 4);
+    assert.ok(Math.abs(intraTier.damageMultiplier - Math.pow(1.25, 4)) < 0.001);
 
-    const nascentVsQi = calculateRealmSuppression(3, 0);
-    assert.equal(nascentVsQi.damageMultiplier, 1000);
+    // Cross-plane: Immortal I01 (20) vs Mortal M01 (0) => 1,000x
+    const immortalVsMortal = calculateRealmSuppression(20, 0);
+    assert.equal(immortalVsMortal.macroTierDifference, 1);
+    assert.equal(immortalVsMortal.damageMultiplier, 1000);
 
-    const qiVsGolden = calculateRealmSuppression(0, 2);
-    assert.equal(qiVsGolden.damageMultiplier, 0.01);
+    // Cross-plane: Dao D01 (40) vs Mortal M01 (0) => 1,000,000x
+    const daoVsMortal = calculateRealmSuppression(40, 0);
+    assert.equal(daoVsMortal.macroTierDifference, 2);
+    assert.equal(daoVsMortal.damageMultiplier, 1_000_000);
+
+    // Hyperbolic Combat Exchange with tier bypass
+    const standardExchange = calculateDualAxisCombatExchange({
+      attackerRealmIndex: 20,
+      attackerLayer: 1,
+      defenderRealmIndex: 0,
+      defenderLayer: 1,
+    });
+    const bypassedExchange = calculateDualAxisCombatExchange({
+      attackerRealmIndex: 20,
+      attackerLayer: 1,
+      defenderRealmIndex: 0,
+      defenderLayer: 1,
+      bypassTierDelta: true,
+    });
+    assert.equal(standardExchange.macroMultiplier, 1000);
+    assert.equal(bypassedExchange.macroMultiplier, 1);
+    assert.ok(standardExchange.finalDamage > bypassedExchange.finalDamage * 500);
   });
 
   it('Karma System: killing a Green-Name low-level player turns Karma negative (Red Name), sets Bounty, strikes stationary with lightning, and drops equipped loot', () => {
     const killRes = evaluatePvPKillKarma({
       currentKarma: INITIAL_KARMA_STATE,
-      attackerRealmIndex: 2, // Golden Core
-      victimRealmIndex: 0, // Qi Refinement
-      victimKarmaValue: 100, // Green-Name Innocent
+      attackerRealmIndex: 10, // M11 Golden Core
+      victimRealmIndex: 0, // M01 Qi Sensing
+      victimKarmaValue: 100,
       victimName: 'Disciple Zhang',
     });
 
     assert.ok(killRes.updatedKarma.karmaValue < 0, 'Karma must turn negative');
     assert.equal(killRes.updatedKarma.alignment, 'red_fiend');
-    assert.equal(
-      killRes.updatedKarma.isLocationRevealed,
-      true,
-      'Map location revealed for Justice bounty'
-    );
+    assert.equal(killRes.updatedKarma.isLocationRevealed, true);
     assert.ok(killRes.updatedKarma.bountySpiritStones > 0n);
 
-    // Moving resets stationary timer
     const step1 = tickRedNameStationaryLightning({
       karma: killRes.updatedKarma,
       isMoving: false,
@@ -325,13 +457,8 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
       isMoving: true,
       deltaSec: 2,
     });
-    assert.equal(
-      movedStep.updatedKarma.stationarySeconds,
-      0,
-      'Moving must reset lightning lock-on'
-    );
+    assert.equal(movedStep.updatedKarma.stationarySeconds, 0);
 
-    // Staying in one spot >= 8s triggers Instant-Kill Tribulation Lightning
     const strikeStep = tickRedNameStationaryLightning({
       karma: killRes.updatedKarma,
       isMoving: false,
@@ -339,7 +466,6 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
     });
     assert.equal(strikeStep.struckByInstantKillLightning, true);
 
-    // Dying as Red Name drops equipped item
     const dropRes = resolveRedNameDeathLootDrop({
       karma: strikeStep.updatedKarma,
       equippedManuals: {
@@ -347,30 +473,26 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
         body: 'manual_body_vajra_marrow',
         soul: null,
         mind: null,
+        weapon: null,
       },
       inventoryPills: { pill_qi_condensation: 2 },
     });
-    assert.equal(
-      dropRes.updatedEquippedManuals.qi,
-      null,
-      'Equipped Qi manual must drop on Red-Name death'
-    );
+    assert.equal(dropRes.updatedEquippedManuals.qi, null);
     assert.ok(dropRes.droppedItemName.includes('Jade Pure'));
   });
 
   it('Master & Disciple Hierarchy: calculates proximity speed buff, Master tax funneling, and Heaven Earth Sleeve Skill Scroll transmission', () => {
     const economy = calculateMasterDiscipleEconomy({
-      masterRealmIndex: 3, // Nascent Soul Master
+      masterRealmIndex: 11, // M12 Nascent Soul Master
       disciples: INITIAL_DISCIPLES,
       masterTaxRatePct: 20,
     });
 
-    assert.equal(economy.nearDisciplesCount, 3, '3 disciples are within 50m of Master');
+    assert.equal(economy.nearDisciplesCount, 3);
     assert.ok(economy.proximitySpeedBuffPct >= 76);
     assert.ok(economy.totalMasterTaxSpiritStonesPerSec > 0n);
     assert.ok(economy.totalMasterTaxQiPerSec > 0n);
 
-    // Transcribe Mystical Power: Heaven Earth Sleeve into a Skill Scroll item
     const scrollRes = createTransmissionSkillScroll({
       skillId: 'skill_heaven_earth_sleeve',
       masterName: 'Han Jue',
@@ -383,24 +505,24 @@ describe('Cultivation System - Four Paths (Qi, Body, Soul, Mind) & Han Jue Realm
     assert.equal(scrollRes.scroll?.skillName, 'Mystical Power: Heaven Earth Sleeve');
   });
 
-  it('Visualizing Power (The Aura): resolves exact visual cues per realm and scales Dao Creator Halos with Great Dao count', () => {
-    const qiAura = getCultivationAuraVisualSpec(0, 3);
-    assert.equal(qiAura.cueType, 'none');
-    assert.equal(qiAura.suppressOverheadLevelTag, true);
+  it('Visualizing Power (The Aura): maps all 60 realms cleanly from Mortal M01 to Dao D20 Divine Halos', () => {
+    const mortalQiAura = getCultivationAuraVisualSpec(0, 3);
+    assert.equal(mortalQiAura.cueType, 'none');
+    assert.equal(mortalQiAura.suppressOverheadLevelTag, true);
 
-    const foundationAura = getCultivationAuraVisualSpec(1, 3);
+    const foundationAura = getCultivationAuraVisualSpec(7, 3);
     assert.equal(foundationAura.cueType, 'faint_white_glow');
 
-    const goldenCoreAura = getCultivationAuraVisualSpec(2, 3);
+    const goldenCoreAura = getCultivationAuraVisualSpec(10, 3);
     assert.equal(goldenCoreAura.cueType, 'spinning_golden_core');
     assert.equal(goldenCoreAura.hasTranslucentChestCore, true);
 
-    const nascentAura = getCultivationAuraVisualSpec(3, 3);
+    const nascentAura = getCultivationAuraVisualSpec(11, 3);
     assert.equal(nascentAura.cueType, 'floating_nascent_baby');
     assert.equal(nascentAura.hasFloatingBabyAvatar, true);
 
-    const daoCreator3 = getCultivationAuraVisualSpec(21, 3);
-    const daoCreator9 = getCultivationAuraVisualSpec(21, 9);
+    const daoCreator3 = getCultivationAuraVisualSpec(55, 3);
+    const daoCreator9 = getCultivationAuraVisualSpec(59, 9);
     assert.equal(daoCreator3.cueType, 'divine_halos');
     assert.equal(daoCreator3.haloCount, 3);
     assert.equal(daoCreator9.haloCount, 9);

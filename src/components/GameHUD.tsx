@@ -142,7 +142,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleMute,
   onCycleTimeSpeed,
   onOpenWeather,
-  cultivationRealmName = 'Qi Refinement',
+  cultivationRealmName = 'M01 Qi Sensing',
   cultivationLayer = 1,
   onOpenCultivation,
   onOpenWorldAI,
@@ -350,8 +350,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   title="Open Cultivation Cave Abode & Dantian"
                 >
                   <Sparkles className={`${hc.badgeIcon} text-amber-400 shrink-0`} />
-                  <span className="truncate">
-                    {cultivationRealmName} L{cultivationLayer}
+                  <span className="truncate tabular-nums">
+                    {cultivationRealmName} L{cultivationLayer}/15
                   </span>
                 </button>
                 {onOpenVipSubscription && (

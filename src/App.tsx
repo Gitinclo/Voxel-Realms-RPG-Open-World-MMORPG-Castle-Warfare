@@ -233,16 +233,28 @@ import {
 import { calculateVeteranScrollBonuses } from './game/dailyLogin';
 import { applyVipDiscountToCosts, checkVipFeatureAccess } from './game/vipSubscription';
 import { tickWorldAI, generateRadiantQuestForNPC } from './game/worldAI';
-import { PlayerCultivationState, CultivationPill, CultivationPath } from './types/cultivation';
 import {
-  CULTIVATION_REALMS,
+  AnyCultivationPath,
+  CultivationPath,
+  CultivationPill,
+  PlayerCultivationState,
+  SpecialtyCultivationPath,
+} from './types/cultivation';
+import {
+  ALL_PATHS_META,
+  CULTIVATION_PATH_LIST,
   CULTIVATION_PATH_META,
-  getRealmDef,
-  getManualById,
-  calculateFourPathSynergy,
-  calculatePassiveQiRate,
+  CULTIVATION_REALMS,
+  SPECIALTY_PATH_LIST,
+  calculateCatchUpAuraMultiplier,
   calculateEquippedManualsSummary,
+  calculateFourPathSynergy,
   calculateManualUpgradeCost,
+  calculatePassiveQiRate,
+  createInitialMortalCultivationState,
+  getLayerNameForPath,
+  getManualById,
+  getRealmDef,
   rollManualDiscovery,
 } from './game/cultivationMath';
 import {
@@ -504,9 +516,9 @@ export default function App() {
     },
   ]);
 
-  // Han Jue Four-Path Cultivation State (Maxed Realm 22 L9 across all 4 paths for Root Creator)
-  const [cultivation, setCultivation] = useState<PlayerCultivationState>(
-    initialGodBundle.cultivation
+  // Multi-Path Cultivation State: starts in Mortal Realm M01 (Layer 1/15) across Qi, Body, Soul, Mind & Weapon
+  const [cultivation, setCultivation] = useState<PlayerCultivationState>(() =>
+    createInitialMortalCultivationState()
   );
 
   // Selected entities for modals
@@ -1127,53 +1139,67 @@ export default function App() {
         );
         const scrollBonuses = calculateVeteranScrollBonuses(prev.veteranScrollsComprehended ?? 0);
         const totalExtraBoost = scrollBonuses.passiveSpeedBonusPct + vipCultivationBonusPct;
-        const qiRate = calculatePassiveQiRate(
-          prev.paths.qi.realmIndex,
-          weather,
-          clanBuffActive,
-          'qi',
-          mindRealm,
-          mindLayer,
-          manualSummary.byPath.qi.passiveRateBoostPct + totalExtraBoost
+        const highestRealm = Math.max(
+          ...CULTIVATION_PATH_LIST.map((p) => prev.paths[p]?.realmIndex ?? 0)
         );
-        const bodyRate = calculatePassiveQiRate(
-          prev.paths.body.realmIndex,
-          weather,
-          clanBuffActive,
-          'body',
-          mindRealm,
-          mindLayer,
-          manualSummary.byPath.body.passiveRateBoostPct + totalExtraBoost
-        );
-        const soulRate = calculatePassiveQiRate(
-          prev.paths.soul.realmIndex,
-          weather,
-          clanBuffActive,
-          'soul',
-          mindRealm,
-          mindLayer,
-          manualSummary.byPath.soul.passiveRateBoostPct + totalExtraBoost
-        );
-        const mindRate = calculatePassiveQiRate(
-          prev.paths.mind.realmIndex,
-          weather,
-          clanBuffActive,
-          'mind',
-          mindRealm,
-          mindLayer,
-          manualSummary.byPath.mind.passiveRateBoostPct + totalExtraBoost
-        );
+        const nextPaths = { ...prev.paths };
+        for (const path of CULTIVATION_PATH_LIST) {
+          const prog = prev.paths[path] ?? {
+            realmIndex: 0,
+            layer: 1,
+            currentEnergy: 0n,
+            daoFoundationMult: 1,
+            extremeLayersCleared: 0,
+          };
+          const catchUp = calculateCatchUpAuraMultiplier(prog.realmIndex, highestRealm);
+          const rate = calculatePassiveQiRate(
+            prog.realmIndex,
+            weather,
+            clanBuffActive,
+            path,
+            mindRealm,
+            mindLayer,
+            (manualSummary.byPath[path]?.passiveRateBoostPct ?? 0) + totalExtraBoost,
+            catchUp
+          );
+          nextPaths[path] = {
+            ...prog,
+            currentEnergy: prog.currentEnergy + rate,
+          };
+        }
 
-        const nextQiEnergy = prev.paths.qi.currentEnergy + qiRate;
+        let nextSpecialtyPaths = prev.specialtyPaths;
+        if (prev.specialtyPaths && Object.keys(prev.specialtyPaths).length > 0) {
+          const updatedSpec: Partial<
+            Record<SpecialtyCultivationPath, PlayerCultivationState['paths']['qi']>
+          > = { ...prev.specialtyPaths };
+          for (const sp of SPECIALTY_PATH_LIST) {
+            const prog = prev.specialtyPaths[sp];
+            if (!prog) continue;
+            const catchUp = calculateCatchUpAuraMultiplier(prog.realmIndex, highestRealm);
+            const rate = calculatePassiveQiRate(
+              prog.realmIndex,
+              weather,
+              clanBuffActive,
+              sp,
+              mindRealm,
+              mindLayer,
+              totalExtraBoost,
+              catchUp
+            );
+            updatedSpec[sp] = {
+              ...prog,
+              currentEnergy: prog.currentEnergy + rate,
+            };
+          }
+          nextSpecialtyPaths = updatedSpec;
+        }
+
         return {
           ...prev,
-          currentQi: nextQiEnergy,
-          paths: {
-            qi: { ...prev.paths.qi, currentEnergy: nextQiEnergy },
-            body: { ...prev.paths.body, currentEnergy: prev.paths.body.currentEnergy + bodyRate },
-            soul: { ...prev.paths.soul, currentEnergy: prev.paths.soul.currentEnergy + soulRate },
-            mind: { ...prev.paths.mind, currentEnergy: prev.paths.mind.currentEnergy + mindRate },
-          },
+          currentQi: nextPaths.qi.currentEnergy,
+          paths: nextPaths,
+          specialtyPaths: nextSpecialtyPaths,
         };
       });
     }, 1000);
@@ -1790,19 +1816,41 @@ export default function App() {
     return res;
   };
 
-  // Four-Path Cultivation System Actions
-  const handleMeditateQi = (path: CultivationPath, burst: bigint) => {
-    const meta = CULTIVATION_PATH_META[path];
+  const isCoreCultivationPath = (p: AnyCultivationPath): p is CultivationPath =>
+    CULTIVATION_PATH_LIST.includes(p as CultivationPath);
+
+  // Multi-Path Cultivation System Actions (5 Core + 3 Specialty Paths)
+  const handleMeditateQi = (path: AnyCultivationPath, burst: bigint) => {
+    const meta = ALL_PATHS_META[path];
     setCultivation((prev) => {
-      const updatedEnergy = prev.paths[path].currentEnergy + burst;
+      if (isCoreCultivationPath(path)) {
+        const updatedEnergy = prev.paths[path].currentEnergy + burst;
+        return {
+          ...prev,
+          currentQi: path === 'qi' ? updatedEnergy : prev.currentQi,
+          paths: {
+            ...prev.paths,
+            [path]: {
+              ...prev.paths[path],
+              currentEnergy: updatedEnergy,
+            },
+          },
+        };
+      }
+      const existingSpec = prev.specialtyPaths?.[path] ?? {
+        realmIndex: 0,
+        layer: 1,
+        currentEnergy: 0n,
+        daoFoundationMult: 1,
+        extremeLayersCleared: 0,
+      };
       return {
         ...prev,
-        currentQi: path === 'qi' ? updatedEnergy : prev.currentQi,
-        paths: {
-          ...prev.paths,
+        specialtyPaths: {
+          ...(prev.specialtyPaths ?? {}),
           [path]: {
-            ...prev.paths[path],
-            currentEnergy: updatedEnergy,
+            ...existingSpec,
+            currentEnergy: existingSpec.currentEnergy + burst,
           },
         },
       };
@@ -1810,38 +1858,83 @@ export default function App() {
     setToastMessage(
       `${meta.icon} ${meta.actionVerb}! Absorbed +${formatBigInt(burst)} ${meta.energyName}.`
     );
-    recordDailyMissionProgress('cultivation_meditate', 1, { path });
+    if (isCoreCultivationPath(path)) {
+      recordDailyMissionProgress('cultivation_meditate', 1, { path });
+    }
   };
 
   const handleCultivationBreakthrough = (
-    path: CultivationPath,
+    path: AnyCultivationPath,
     nextRealmIndex: number,
-    nextLayer: number
+    nextLayer: number,
+    daoFoundationGainPct: number = 0
   ) => {
     const nextRealm = getRealmDef(path, nextRealmIndex);
-    const meta = CULTIVATION_PATH_META[path];
-    setCultivation((prev) => ({
-      ...prev,
-      currentRealmIndex: path === 'qi' ? nextRealmIndex : prev.currentRealmIndex,
-      currentLayer: path === 'qi' ? nextLayer : prev.currentLayer,
-      currentQi: path === 'qi' ? 0n : prev.currentQi,
-      paths: {
-        ...prev.paths,
-        [path]: {
-          realmIndex: nextRealmIndex,
-          layer: nextLayer,
-          currentEnergy: 0n,
+    const meta = ALL_PATHS_META[path];
+    const layerName = getLayerNameForPath(path, nextLayer);
+    const foundationDelta = daoFoundationGainPct / 100;
+
+    setCultivation((prev) => {
+      if (isCoreCultivationPath(path)) {
+        const prevProg = prev.paths[path];
+        const nextFoundation = Number(
+          Math.min(10, (prevProg.daoFoundationMult ?? 1) + foundationDelta).toFixed(2)
+        );
+        const nextExtreme =
+          (prevProg.extremeLayersCleared ?? 0) + (daoFoundationGainPct > 0 ? 1 : 0);
+        return {
+          ...prev,
+          currentRealmIndex: path === 'qi' ? nextRealmIndex : prev.currentRealmIndex,
+          currentLayer: path === 'qi' ? nextLayer : prev.currentLayer,
+          currentQi: path === 'qi' ? 0n : prev.currentQi,
+          paths: {
+            ...prev.paths,
+            [path]: {
+              realmIndex: nextRealmIndex,
+              layer: nextLayer,
+              currentEnergy: 0n,
+              daoFoundationMult: nextFoundation,
+              extremeLayersCleared: nextExtreme,
+            },
+          },
+          secludedYears: prev.secludedYears + Math.floor(Math.random() * 50 + 20),
+        };
+      }
+      const prevSpec = prev.specialtyPaths?.[path] ?? {
+        realmIndex: 0,
+        layer: 1,
+        currentEnergy: 0n,
+        daoFoundationMult: 1,
+        extremeLayersCleared: 0,
+      };
+      const nextFoundation = Number(
+        Math.min(10, (prevSpec.daoFoundationMult ?? 1) + foundationDelta).toFixed(2)
+      );
+      const nextExtreme = (prevSpec.extremeLayersCleared ?? 0) + (daoFoundationGainPct > 0 ? 1 : 0);
+      return {
+        ...prev,
+        specialtyPaths: {
+          ...(prev.specialtyPaths ?? {}),
+          [path]: {
+            realmIndex: nextRealmIndex,
+            layer: nextLayer,
+            currentEnergy: 0n,
+            daoFoundationMult: nextFoundation,
+            extremeLayersCleared: nextExtreme,
+          },
         },
-      },
-      secludedYears: prev.secludedYears + Math.floor(Math.random() * 50 + 20),
-    }));
+        secludedYears: prev.secludedYears + Math.floor(Math.random() * 50 + 20),
+      };
+    });
+    const foundationNote =
+      daoFoundationGainPct > 0 ? ` · +${daoFoundationGainPct}% Permanent Dao Foundation!` : '';
     setToastMessage(
-      `⚡ [${meta.name}] Breakthrough Success! Ascended to [${nextRealm.chineseName}] ${nextRealm.name} - Layer ${nextLayer}!`
+      `⚡ [${meta.name}] Breakthrough Success! Reached [${nextRealm.realmCode} · ${nextRealm.chineseName}] ${nextRealm.name} — L${nextLayer}/15 (${layerName})${foundationNote}`
     );
   };
 
-  const handleCraftPill = (pill: CultivationPill, activePath: CultivationPath) => {
-    const meta = CULTIVATION_PATH_META[activePath];
+  const handleCraftPill = (pill: CultivationPill, activePath: AnyCultivationPath) => {
+    const meta = ALL_PATHS_META[activePath];
     if (!godImmunity.immuneToAllThings) {
       setResources((prev) => ({
         ...prev,
@@ -1851,19 +1944,42 @@ export default function App() {
       }));
     }
     setCultivation((prev) => {
-      const updatedEnergy = prev.paths[activePath].currentEnergy + pill.qiBonus;
+      if (isCoreCultivationPath(activePath)) {
+        const updatedEnergy = prev.paths[activePath].currentEnergy + pill.qiBonus;
+        return {
+          ...prev,
+          inventoryPills: {
+            ...prev.inventoryPills,
+            [pill.id]: (prev.inventoryPills[pill.id] || 0) + 1,
+          },
+          currentQi: activePath === 'qi' ? updatedEnergy : prev.currentQi,
+          paths: {
+            ...prev.paths,
+            [activePath]: {
+              ...prev.paths[activePath],
+              currentEnergy: updatedEnergy,
+            },
+          },
+        };
+      }
+      const existingSpec = prev.specialtyPaths?.[activePath] ?? {
+        realmIndex: 0,
+        layer: 1,
+        currentEnergy: 0n,
+        daoFoundationMult: 1,
+        extremeLayersCleared: 0,
+      };
       return {
         ...prev,
         inventoryPills: {
           ...prev.inventoryPills,
           [pill.id]: (prev.inventoryPills[pill.id] || 0) + 1,
         },
-        currentQi: activePath === 'qi' ? updatedEnergy : prev.currentQi,
-        paths: {
-          ...prev.paths,
+        specialtyPaths: {
+          ...(prev.specialtyPaths ?? {}),
           [activePath]: {
-            ...prev.paths[activePath],
-            currentEnergy: updatedEnergy,
+            ...existingSpec,
+            currentEnergy: existingSpec.currentEnergy + pill.qiBonus,
           },
         },
       };
@@ -1871,7 +1987,9 @@ export default function App() {
     setToastMessage(
       `🧪 Refined ${pill.name}! Gained +${formatBigInt(pill.qiBonus)} instant ${meta.energyName}.`
     );
-    recordDailyMissionProgress('pill_alchemy', 1, { path: activePath });
+    if (isCoreCultivationPath(activePath)) {
+      recordDailyMissionProgress('pill_alchemy', 1, { path: activePath });
+    }
   };
 
   const handleConsumePill = (pillId: string) => {
@@ -1885,29 +2003,57 @@ export default function App() {
   };
 
   const handleSurviveTribulation = (
-    path: CultivationPath,
+    path: AnyCultivationPath,
     nextRealmIndex: number,
     nextLayer: number
   ) => {
     const nextRealm = getRealmDef(path, nextRealmIndex);
-    const meta = CULTIVATION_PATH_META[path];
-    setCultivation((prev) => ({
-      ...prev,
-      currentRealmIndex: path === 'qi' ? nextRealmIndex : prev.currentRealmIndex,
-      currentLayer: path === 'qi' ? nextLayer : prev.currentLayer,
-      currentQi: path === 'qi' ? 0n : prev.currentQi,
-      paths: {
-        ...prev.paths,
-        [path]: {
-          realmIndex: nextRealmIndex,
-          layer: nextLayer,
-          currentEnergy: 0n,
+    const meta = ALL_PATHS_META[path];
+    setCultivation((prev) => {
+      if (isCoreCultivationPath(path)) {
+        const prevProg = prev.paths[path];
+        return {
+          ...prev,
+          currentRealmIndex: path === 'qi' ? nextRealmIndex : prev.currentRealmIndex,
+          currentLayer: path === 'qi' ? nextLayer : prev.currentLayer,
+          currentQi: path === 'qi' ? 0n : prev.currentQi,
+          paths: {
+            ...prev.paths,
+            [path]: {
+              realmIndex: nextRealmIndex,
+              layer: nextLayer,
+              currentEnergy: 0n,
+              daoFoundationMult: prevProg.daoFoundationMult ?? 1,
+              extremeLayersCleared: prevProg.extremeLayersCleared ?? 0,
+            },
+          },
+          secludedYears: prev.secludedYears + 100,
+        };
+      }
+      const prevSpec = prev.specialtyPaths?.[path] ?? {
+        realmIndex: 0,
+        layer: 1,
+        currentEnergy: 0n,
+        daoFoundationMult: 1,
+        extremeLayersCleared: 0,
+      };
+      return {
+        ...prev,
+        specialtyPaths: {
+          ...(prev.specialtyPaths ?? {}),
+          [path]: {
+            realmIndex: nextRealmIndex,
+            layer: nextLayer,
+            currentEnergy: 0n,
+            daoFoundationMult: prevSpec.daoFoundationMult ?? 1,
+            extremeLayersCleared: prevSpec.extremeLayersCleared ?? 0,
+          },
         },
-      },
-      secludedYears: prev.secludedYears + 100,
-    }));
+        secludedYears: prev.secludedYears + 100,
+      };
+    });
     setToastMessage(
-      `⚡ Survived the ${meta.name} Heavenly Tribulation! Ascended to [${nextRealm.chineseName}] ${nextRealm.name}!`
+      `⚡ Survived the ${meta.name} Heavenly Tribulation! Ascended to [${nextRealm.realmCode} · ${nextRealm.chineseName}] ${nextRealm.name}!`
     );
   };
 
@@ -3205,7 +3351,11 @@ export default function App() {
             setTimeSpeedMultiplier(speeds[nextIdx]);
           }}
           onOpenWeather={() => setActiveModal('weather')}
-          cultivationRealmName={CULTIVATION_REALMS[cultivation.currentRealmIndex]?.name}
+          cultivationRealmName={
+            CULTIVATION_REALMS[cultivation.currentRealmIndex]
+              ? `${CULTIVATION_REALMS[cultivation.currentRealmIndex].realmCode} ${CULTIVATION_REALMS[cultivation.currentRealmIndex].name}`
+              : 'M01 Qi Sensing'
+          }
           cultivationLayer={cultivation.currentLayer}
           onOpenCultivation={() => setActiveModal('cultivation')}
           onOpenWorldAI={() => setActiveModal('world_ai')}

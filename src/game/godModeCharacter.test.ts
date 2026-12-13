@@ -157,14 +157,18 @@ test('buildMaxedGodCharacterBundle creates a fully maxed-out Lv.100 / Realm 22 L
   assert.equal(bundle.resources.diamond, 999_999_999_999_999n);
   assert.equal(bundle.resources.wood, 999_999_999_999_999n);
 
-  // Cultivation maxed across all 4 paths, Realm 22 (Ultimate Origin), Layer 9, 12 Manuals, 4 Skills, 12 Daos
+  // Cultivation maxed across all 5 core paths + 3 specialty paths, Realm 59 (D20), Layer 15, 15 Manuals, 4 Skills, 12 Daos
   const maxRealmIdx = CULTIVATION_REALMS.length - 1;
+  assert.equal(maxRealmIdx, 59);
   assert.equal(bundle.cultivation.currentRealmIndex, maxRealmIdx);
-  assert.equal(bundle.cultivation.currentLayer, 9);
+  assert.equal(bundle.cultivation.currentLayer, 15);
   for (const path of CULTIVATION_PATH_LIST) {
     assert.equal(bundle.cultivation.paths[path].realmIndex, maxRealmIdx);
-    assert.equal(bundle.cultivation.paths[path].layer, 9);
+    assert.equal(bundle.cultivation.paths[path].layer, 15);
   }
+  assert.equal(bundle.cultivation.specialtyPaths?.bloodline?.realmIndex, maxRealmIdx);
+  assert.equal(bundle.cultivation.specialtyPaths?.array?.realmIndex, maxRealmIdx);
+  assert.equal(bundle.cultivation.specialtyPaths?.karma?.realmIndex, maxRealmIdx);
   assert.equal(Object.keys(bundle.cultivation.ownedManuals).length, CULTIVATION_MANUALS.length);
   for (const manual of CULTIVATION_MANUALS) {
     assert.equal(bundle.cultivation.ownedManuals[manual.id].level, manual.maxLevel);

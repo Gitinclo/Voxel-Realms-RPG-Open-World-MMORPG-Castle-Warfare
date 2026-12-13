@@ -97,7 +97,7 @@ export async function upsertCommanderProfileForUid(
       castleLevel: Math.max(0, Math.min(100, Math.trunc(patch.castleLevel ?? 1))),
       cultivationRealmIndex: Math.max(
         0,
-        Math.min(22, Math.trunc(patch.cultivationRealmIndex ?? 0))
+        Math.min(59, Math.trunc(patch.cultivationRealmIndex ?? 0))
       ),
       vipTier: Math.max(0, Math.min(3, Math.trunc(patch.vipTier ?? 0))),
       karma: Math.max(-100000, Math.min(100000, Math.trunc(patch.karma ?? 0))),

@@ -735,7 +735,7 @@ export function sanitizeAndValidateSyncPayload(params: {
       incomingBody.cultivationRealmIndex,
       cultivationRealmIndex,
       0,
-      22
+      59
     );
     cultivationRealmIndex = realmCheck.value;
     if (realmCheck.clamped) sanitizedFields.push('cultivationRealmIndex');
@@ -815,7 +815,7 @@ export function bindSiegeCommandToSession(params: {
       ...rallyCmd,
       commanderId: session.commanderId,
       commanderName: session.displayName,
-      commanderRealmIndex: Math.max(0, Math.min(22, Math.trunc(rallyCmd.commanderRealmIndex || 0))),
+      commanderRealmIndex: Math.max(0, Math.min(59, Math.trunc(rallyCmd.commanderRealmIndex || 0))),
       shieldbearersWire: clampBranch(rallyCmd.shieldbearersWire),
       shootersWire: clampBranch(rallyCmd.shootersWire),
       bombersWire: clampBranch(rallyCmd.bombersWire),

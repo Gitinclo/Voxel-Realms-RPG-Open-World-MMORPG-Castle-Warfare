@@ -86,7 +86,7 @@ service cloud.firestore {
         data.castleLevel <= 100 &&
         data.cultivationRealmIndex is int &&
         data.cultivationRealmIndex >= 0 &&
-        data.cultivationRealmIndex <= 22 &&
+        data.cultivationRealmIndex <= 59 &&
         data.vipRank is int &&
         data.vipRank >= 0 &&
         data.vipRank <= 3 &&
@@ -174,7 +174,7 @@ service cloud.firestore {
         data.castleLevel <= 100 &&
         data.cultivationRealmIndex is int &&
         data.cultivationRealmIndex >= 0 &&
-        data.cultivationRealmIndex <= 22 &&
+        data.cultivationRealmIndex <= 59 &&
         data.allianceTag is string &&
         data.allianceTag.size() >= 2 &&
         data.allianceTag.size() <= 6 &&

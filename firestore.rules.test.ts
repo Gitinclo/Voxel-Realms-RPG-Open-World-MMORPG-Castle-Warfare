@@ -78,7 +78,7 @@ function isValidUserPublicProfile(data: Record<string, unknown>): boolean {
     typeof data.cultivationRealmIndex === 'number' &&
     Number.isInteger(data.cultivationRealmIndex) &&
     data.cultivationRealmIndex >= 0 &&
-    data.cultivationRealmIndex <= 22 &&
+    data.cultivationRealmIndex <= 59 &&
     typeof data.vipRank === 'number' &&
     Number.isInteger(data.vipRank) &&
     data.vipRank >= 0 &&
@@ -136,7 +136,7 @@ function isValidCommanderSave(data: Record<string, unknown>, isCreate: boolean):
     typeof data.cultivationRealmIndex === 'number' &&
     Number.isInteger(data.cultivationRealmIndex) &&
     data.cultivationRealmIndex >= 0 &&
-    data.cultivationRealmIndex <= 22 &&
+    data.cultivationRealmIndex <= 59 &&
     typeof data.allianceTag === 'string' &&
     TAG_REGEX.test(data.allianceTag) &&
     typeof data.garrisonTroopsWire === 'string' &&

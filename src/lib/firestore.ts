@@ -152,7 +152,7 @@ export async function syncUserAccountDocuments(
   const castleLevel = Math.max(0, Math.min(100, Math.trunc(payload.castleLevel)));
   const cultivationRealmIndex = Math.max(
     0,
-    Math.min(22, Math.trunc(payload.cultivationRealmIndex))
+    Math.min(59, Math.trunc(payload.cultivationRealmIndex))
   );
   const karmaValue = Math.max(-100000, Math.min(100000, Math.trunc(payload.karmaValue)));
   const garrisonTroopsWire = sanitizeTroopsWire(payload.garrisonTroopsWire);

@@ -438,10 +438,10 @@ export function sanitizeCloudProfilePatch(params: {
   }
 
   const baseRealm = existingProfile?.cultivationRealmIndex ?? 4;
-  const maxRealmAllowed = isPrivilegedStaff ? 22 : Math.min(22, Math.max(baseRealm + 2, 10));
+  const maxRealmAllowed = isPrivilegedStaff ? 59 : Math.min(59, Math.max(baseRealm + 2, 10));
   let cultivationRealmIndex = existingProfile?.cultivationRealmIndex;
   if (isFiniteInteger(incoming.cultivationRealmIndex)) {
-    const requested = Math.max(0, Math.min(22, Math.trunc(incoming.cultivationRealmIndex)));
+    const requested = Math.max(0, Math.min(59, Math.trunc(incoming.cultivationRealmIndex)));
     if (requested > maxRealmAllowed) {
       flaggedViolations.push(`cultivationRealmIndex_jump(${requested}>${maxRealmAllowed})`);
       cultivationRealmIndex = maxRealmAllowed;
