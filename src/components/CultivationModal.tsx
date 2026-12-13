@@ -52,16 +52,20 @@ import {
   getLayerNameForPath,
   getRealmDef,
   getRealmsForPath,
+  getUnlockedHybridResonanceSkills,
+  recastSkippedFoundationLayer,
   resolveRedNameDeathLootDrop,
   tickRedNameStationaryLightning,
 } from '../game/cultivationMath';
 import {
   AnyCultivationPath,
+  BreakthroughGrade,
   BreakthroughMode,
   CultivationEra,
   CultivationPath,
   CultivationPathProgress,
   CultivationPill,
+  DaoValidationDoctrine,
   PlayerCultivationState,
   SpecialtyCultivationPath,
 } from '../types/cultivation';
@@ -93,7 +97,9 @@ interface CultivationModalProps {
     path: AnyCultivationPath,
     nextRealmIndex: number,
     nextLayer: number,
-    daoFoundationGainPct?: number
+    daoFoundationGainPct?: number,
+    breakthroughGrade?: BreakthroughGrade,
+    skippedExtremeDelta?: number
   ) => void;
   onCraftPill: (pill: CultivationPill, activePath: AnyCultivationPath) => void;
   onConsumePill: (pillId: string) => void;
@@ -407,7 +413,9 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
         selectedPath,
         evaluation.newRealmIndex,
         evaluation.newLayer,
-        evaluation.daoFoundationGainPct
+        evaluation.daoFoundationGainPct,
+        evaluation.breakthroughGrade,
+        evaluation.skippedExtremeDelta
       );
       setBreakthroughNotice(evaluation.message);
       confetti({ particleCount: 70, spread: 80 });
@@ -416,6 +424,26 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
       setBreakthroughNotice(evaluation.message);
       sound.playSwing();
     }
+  };
+
+  const hybridResonanceSkills = getUnlockedHybridResonanceSkills(cultivation.paths);
+
+  const handleRecastFoundation = () => {
+    const res = recastSkippedFoundationLayer(cultivation, selectedPath);
+    if (res.success && onUpdateCultivation) {
+      onUpdateCultivation(() => res.updatedState);
+      sound.playUpgradeFanfare();
+    }
+    setBreakthroughNotice(res.message);
+  };
+
+  const handleSelectDaoDoctrine = (doctrine: DaoValidationDoctrine) => {
+    if (!onUpdateCultivation) return;
+    onUpdateCultivation((prev) => ({
+      ...prev,
+      daoValidationDoctrine: doctrine,
+    }));
+    sound.playSwing();
   };
 
   const weatherConf = WEATHER_CONFIGS[weather] || WEATHER_CONFIGS.clear;
@@ -831,6 +859,46 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                 </div>
               </div>
 
+              {/* Hybrid Multi-Path Resonance Skills (2-Path / 3-Path Jing-Qi-Shen / 5-Path Omni-Sync) */}
+              <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-700/80 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="font-bold text-indigo-300 uppercase tracking-wider">
+                    Hybrid Multi-Path Resonance Skills (
+                    {hybridResonanceSkills.filter((s) => s.unlocked).length}/
+                    {hybridResonanceSkills.length} Active)
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Sync paths within 1 Major Realm to awaken fusion passives
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {hybridResonanceSkills.map((skill) => (
+                    <div
+                      key={skill.id}
+                      className={`p-2.5 rounded-lg border text-xs ${
+                        skill.unlocked
+                          ? 'bg-indigo-950/40 border-indigo-400/50 text-slate-100'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-500'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>
+                          {skill.icon} {skill.name}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            skill.unlocked ? 'text-emerald-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {skill.unlocked ? `+${skill.daoFoundationBonusPct}% Fdn` : 'Locked'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{skill.effectSummary}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* Status Grid: Weather, Roots, Clan Spirit Array */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700 space-y-1.5">
@@ -923,6 +991,10 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                 currentLayer={pathProgress.layer}
                 daoFoundationMult={daoFoundationMult}
                 extremeLayersCleared={extremeLayersCleared}
+                skippedExtremeLayers={pathProgress.skippedExtremeLayers ?? 0}
+                lastBreakthroughGrade={pathProgress.lastBreakthroughGrade}
+                spiritStones={cultivation.spiritStones ?? 0n}
+                onRecastFoundation={handleRecastFoundation}
               />
 
               {/* Breakthrough Attempt Card */}
@@ -1398,8 +1470,11 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
               realms={pathRealms}
               currentRealmIndex={pathProgress.realmIndex}
               currentLayer={pathProgress.layer}
+              highestGlobalRealmIndex={fourPathSynergy.highestRealmIndex}
               eraFilter={codexEraFilter}
               onEraFilterChange={setCodexEraFilter}
+              selectedDoctrine={cultivation.daoValidationDoctrine ?? 'force'}
+              onSelectDoctrine={handleSelectDaoDoctrine}
             />
           )}
 

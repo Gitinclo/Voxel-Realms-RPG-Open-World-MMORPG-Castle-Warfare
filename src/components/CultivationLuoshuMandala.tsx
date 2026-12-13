@@ -4,16 +4,25 @@
  */
 
 import React from 'react';
-import { Flame, Layers, Sparkles } from 'lucide-react';
+import { Flame, Layers, RotateCcw, Sparkles, Swords } from 'lucide-react';
 import {
   ALL_PATHS_META,
   CORE_SUB_REALMS,
   LUOSHU_LAYERS,
+  MAX_REALM_INDEX,
   TOTAL_SUB_REALMS,
+  calculateDualAxisCombatExchange,
+  calculateFoundationRecastCost,
   calculateRenormalizedLocalStats,
+  getBreakthroughTrialForRealm,
   getLayerNameForPath,
+  getRealmDef,
 } from '../game/cultivationMath';
-import type { AnyCultivationPath, CultivationRealmDef } from '../types/cultivation';
+import type {
+  AnyCultivationPath,
+  BreakthroughGrade,
+  CultivationRealmDef,
+} from '../types/cultivation';
 
 interface CultivationLuoshuMandalaProps {
   path: AnyCultivationPath;
@@ -21,6 +30,10 @@ interface CultivationLuoshuMandalaProps {
   currentLayer: number; // 1..15
   daoFoundationMult: number;
   extremeLayersCleared: number;
+  skippedExtremeLayers?: number;
+  lastBreakthroughGrade?: BreakthroughGrade;
+  spiritStones?: bigint;
+  onRecastFoundation?: () => void;
 }
 
 export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> = ({
@@ -29,22 +42,57 @@ export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> =
   currentLayer,
   daoFoundationMult,
   extremeLayersCleared,
+  skippedExtremeLayers = 0,
+  lastBreakthroughGrade,
+  spiritStones = 0n,
+  onRecastFoundation,
 }) => {
   const pathMeta = ALL_PATHS_META[path];
   const localStats = calculateRenormalizedLocalStats(realm.index, currentLayer, daoFoundationMult);
   const coreLayers = LUOSHU_LAYERS.slice(0, CORE_SUB_REALMS);
   const limitBreakLayers = LUOSHU_LAYERS.slice(CORE_SUB_REALMS, TOTAL_SUB_REALMS);
+  const activeTrial = getBreakthroughTrialForRealm(realm.index);
+  const recastCost = calculateFoundationRecastCost(realm.index);
+  const canAffordRecast = skippedExtremeLayers > 0 && spiritStones >= recastCost;
+
+  // Dual-Axis Cross-Realm Duel Preview: Current self vs +1 Major Realm (L1) & vs Next Plane (+20)
+  const higherRealmIdx = Math.min(MAX_REALM_INDEX, realm.index + 1);
+  const higherRealmDef = getRealmDef(path, higherRealmIdx);
+  const crossRealmOutgoing = calculateDualAxisCombatExchange({
+    attackerRealmIndex: realm.index,
+    attackerLayer: currentLayer,
+    attackerFoundationMult: daoFoundationMult,
+    defenderRealmIndex: higherRealmIdx,
+    defenderLayer: 1,
+    defenderFoundationMult: 1.0,
+  });
+  const crossRealmIncoming = calculateDualAxisCombatExchange({
+    attackerRealmIndex: higherRealmIdx,
+    attackerLayer: 1,
+    attackerFoundationMult: 1.0,
+    defenderRealmIndex: realm.index,
+    defenderLayer: currentLayer,
+    defenderFoundationMult: daoFoundationMult,
+  });
+  const duelAdvantageRatio = Number(
+    (crossRealmOutgoing.finalDamage / Math.max(0.01, crossRealmIncoming.finalDamage)).toFixed(2)
+  );
 
   return (
     <div className="p-5 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div>
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+          <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
             <Layers className="w-4 h-4 text-amber-400" />
             <span>
               [{realm.realmCode} · {realm.chineseName}] {realm.name} — 15 Sub-Realms (9 Core + 6
               Extreme)
             </span>
+            {lastBreakthroughGrade && (
+              <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                {lastBreakthroughGrade} Grade
+              </span>
+            )}
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
             Complete Core Layers 1–9 to unlock Major Ascension, or forge Extreme Layers 10–15 for
@@ -73,6 +121,60 @@ export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> =
               {localStats.daoFoundationMult.toFixed(2)}x ({extremeLayersCleared} Extreme)
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Rotating Breakthrough Trial & Anti-Bricking Foundation Recasting Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+        <div className="p-3 rounded-lg bg-slate-950/75 border border-indigo-500/30">
+          <div className="flex items-center justify-between text-xs font-bold text-indigo-300">
+            <span>
+              {activeTrial.icon} Active Ascension Trial: {activeTrial.title}
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">{activeTrial.chineseTitle}</span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">{activeTrial.description}</p>
+          <div className="text-[10px] font-mono text-cyan-300 mt-1">
+            {activeTrial.bonusSourceHint} · Graded Outcomes: Mortal / Earth / Heaven / Supreme
+          </div>
+        </div>
+
+        <div className="p-3 rounded-lg bg-slate-950/75 border border-slate-800 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs font-bold text-amber-300">
+            <span className="flex items-center gap-1.5">
+              <Swords className="w-3.5 h-3.5" />
+              Dual-Axis +1 Major Duel ({realm.realmCode} L{currentLayer} vs{' '}
+              {higherRealmDef.realmCode} L1)
+            </span>
+            <span
+              className={`font-mono tabular-nums ${
+                duelAdvantageRatio >= 1.0 ? 'text-emerald-400' : 'text-rose-300'
+              }`}
+            >
+              {duelAdvantageRatio.toFixed(2)}x Ratio
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+            Outgoing: <strong className="text-amber-200">{crossRealmOutgoing.finalDamage}</strong> ·
+            Incoming: <strong className="text-rose-200">{crossRealmIncoming.finalDamage}</strong> (
+            {crossRealmOutgoing.suppressionTierLabel})
+          </div>
+          {skippedExtremeLayers > 0 && onRecastFoundation && (
+            <button
+              type="button"
+              onClick={onRecastFoundation}
+              disabled={!canAffordRecast}
+              className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                canAffordRecast
+                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Foundation Recast ({skippedExtremeLayers} Skipped · {recastCost.toLocaleString()}{' '}
+              Stones → +5% Dao Foundation)
+            </button>
+          )}
         </div>
       </div>
 

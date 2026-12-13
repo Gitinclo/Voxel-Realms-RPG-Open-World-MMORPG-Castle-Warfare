@@ -5,7 +5,9 @@
 
 import type {
   AnyCultivationPath,
+  BreakthroughGrade,
   BreakthroughMode,
+  BreakthroughTrialSpec,
   CultivationAuraVisualSpec,
   CultivationManual,
   CultivationPath,
@@ -13,8 +15,12 @@ import type {
   CultivationPathProgress,
   CultivationPill,
   CultivationRealmDef,
+  DaoValidationDoctrine,
+  DaoValidationDoctrineSpec,
   Disciple,
   DualAxisCombatResult,
+  FogOfKnowledgeHorizon,
+  HybridResonanceSkill,
   KarmaAlignment,
   MacroTierIndex,
   MysticalPowerSkill,
@@ -1021,6 +1027,9 @@ export function evaluateBreakthroughAttempt(params: {
   needsTribulation: boolean;
   isAscensionGate: boolean;
   daoFoundationGainPct: number;
+  breakthroughGrade?: BreakthroughGrade;
+  skippedExtremeDelta: number;
+  trial: BreakthroughTrialSpec;
   message: string;
   newRealmIndex: number;
   newLayer: number;
@@ -1044,6 +1053,7 @@ export function evaluateBreakthroughAttempt(params: {
   const clampedLayer = Math.max(1, Math.min(TOTAL_SUB_REALMS, Math.trunc(layer)));
   const realm = realmList[clampedRealm] || realmList[0];
   const pathMeta = ALL_PATHS_META[path];
+  const trial = getBreakthroughTrialForRealm(clampedRealm);
 
   // Determine whether this breakthrough leaps to the next Major Realm or next Sub-Realm Layer
   const canAscendMajor = clampedLayer >= CORE_SUB_REALMS && clampedRealm < realmList.length - 1;
@@ -1057,6 +1067,8 @@ export function evaluateBreakthroughAttempt(params: {
       needsTribulation: false,
       isAscensionGate: false,
       daoFoundationGainPct: 0,
+      skippedExtremeDelta: 0,
+      trial,
       message: `${pathMeta.name} has already reached the absolute pinnacle (${realm.realmCode} ${realm.name} · Layer 15/15).`,
       newRealmIndex: clampedRealm,
       newLayer: clampedLayer,
@@ -1070,7 +1082,32 @@ export function evaluateBreakthroughAttempt(params: {
   const nextLayer = wantsMajorLeap ? 1 : Math.min(TOTAL_SUB_REALMS, clampedLayer + 1);
   const isPushingLimitBreak = !wantsMajorLeap && nextLayer > CORE_SUB_REALMS;
   const isAscensionGate = wantsMajorLeap && (clampedRealm === 19 || clampedRealm === 39);
-  const daoFoundationGainPct = isPushingLimitBreak ? 5 : 0;
+  const skippedExtremeDelta = wantsMajorLeap ? Math.max(0, TOTAL_SUB_REALMS - clampedLayer) : 0;
+
+  const qualityScore =
+    pillBonusPct +
+    mindBonusPct +
+    manualBonusPct +
+    Math.max(0, clampedLayer - CORE_SUB_REALMS) * 8 +
+    (isGodImmune ? 100 : 0);
+  const breakthroughGrade: BreakthroughGrade | undefined = wantsMajorLeap
+    ? qualityScore >= 65
+      ? 'supreme'
+      : qualityScore >= 40
+        ? 'heaven'
+        : qualityScore >= 20
+          ? 'earth'
+          : 'mortal'
+    : undefined;
+  const gradeFoundationBonusPct =
+    breakthroughGrade === 'supreme'
+      ? 10
+      : breakthroughGrade === 'heaven'
+        ? 5
+        : breakthroughGrade === 'earth'
+          ? 2
+          : 0;
+  const daoFoundationGainPct = (isPushingLimitBreak ? 5 : 0) + gradeFoundationBonusPct;
 
   if (isGodImmune) {
     const nextRealmDef = realmList[nextRealm];
@@ -1080,7 +1117,10 @@ export function evaluateBreakthroughAttempt(params: {
       needsTribulation: false,
       isAscensionGate,
       daoFoundationGainPct,
-      message: `👑 [Creator God Immunity] ${pathMeta.name} Breakthrough Guaranteed! Ascended to [${nextRealmDef.realmCode} · ${nextRealmDef.chineseName}] ${nextRealmDef.name} — L${nextLayer}/15 (${nextLayerName})${daoFoundationGainPct > 0 ? ' · +5% Permanent Dao Foundation!' : ''}`,
+      breakthroughGrade,
+      skippedExtremeDelta,
+      trial,
+      message: `👑 [Creator God Immunity] ${pathMeta.name} Breakthrough Guaranteed! Ascended to [${nextRealmDef.realmCode} · ${nextRealmDef.chineseName}] ${nextRealmDef.name} — L${nextLayer}/15 (${nextLayerName})${breakthroughGrade ? ` · ${breakthroughGrade.toUpperCase()} Grade` : ''}${daoFoundationGainPct > 0 ? ` · +${daoFoundationGainPct}% Permanent Dao Foundation!` : ''}`,
       newRealmIndex: nextRealm,
       newLayer: nextLayer,
       tribulationDamage: 0n,
@@ -1093,6 +1133,8 @@ export function evaluateBreakthroughAttempt(params: {
       needsTribulation: false,
       isAscensionGate: false,
       daoFoundationGainPct: 0,
+      skippedExtremeDelta: 0,
+      trial,
       message: `Insufficient ${pathMeta.energyName} to attempt breakthrough.`,
       newRealmIndex: clampedRealm,
       newLayer: clampedLayer,
@@ -1116,7 +1158,10 @@ export function evaluateBreakthroughAttempt(params: {
       needsTribulation: true,
       isAscensionGate,
       daoFoundationGainPct: 0,
-      message: `${gateBanner}Heavenly Clouds Gather! ${pathMeta.name} Tribulation descends for ${realm.realmCode} ${realm.name} Ascension!`,
+      breakthroughGrade,
+      skippedExtremeDelta,
+      trial,
+      message: `${gateBanner}Trial of ${trial.title} (${trial.chineseTitle})! ${pathMeta.name} Tribulation descends for ${realm.realmCode} ${realm.name} Ascension!`,
       newRealmIndex: clampedRealm,
       newLayer: clampedLayer,
       tribulationDamage: tribDmg,
@@ -1127,16 +1172,18 @@ export function evaluateBreakthroughAttempt(params: {
   if (roll <= totalRate) {
     const nextRealmDef = realmList[nextRealm];
     const nextLayerName = getLayerNameForPath(path, nextLayer);
+    const gradeNote = breakthroughGrade ? ` [${breakthroughGrade.toUpperCase()} Grade]` : '';
     const limitNote =
-      daoFoundationGainPct > 0
-        ? ` 🔥 Limit-Break Achieved (+${daoFoundationGainPct}% Permanent Dao Foundation)!`
-        : '';
+      daoFoundationGainPct > 0 ? ` 🔥 +${daoFoundationGainPct}% Permanent Dao Foundation!` : '';
     return {
       success: true,
       needsTribulation: false,
       isAscensionGate,
       daoFoundationGainPct,
-      message: `${pathMeta.name} Breakthrough Successful! Reached [${nextRealmDef.realmCode} · ${nextRealmDef.chineseName}] ${nextRealmDef.name} — L${nextLayer}/15 (${nextLayerName}).${limitNote}`,
+      breakthroughGrade,
+      skippedExtremeDelta,
+      trial,
+      message: `${pathMeta.name} Breakthrough Successful!${gradeNote} Reached [${nextRealmDef.realmCode} · ${nextRealmDef.chineseName}] ${nextRealmDef.name} — L${nextLayer}/15 (${nextLayerName}).${limitNote}`,
       newRealmIndex: nextRealm,
       newLayer: nextLayer,
       tribulationDamage: 0n,
@@ -1148,7 +1195,9 @@ export function evaluateBreakthroughAttempt(params: {
     needsTribulation: false,
     isAscensionGate: false,
     daoFoundationGainPct: 0,
-    message: `Breakthrough failed! ${pathMeta.energyName} experienced turbulence, but your ${pathMeta.vesselName} remains intact.`,
+    skippedExtremeDelta: 0,
+    trial,
+    message: `Breakthrough failed during ${trial.title}! ${pathMeta.energyName} experienced turbulence, but your ${pathMeta.vesselName} remains intact.`,
     newRealmIndex: clampedRealm,
     newLayer: clampedLayer,
     tribulationDamage: 0n,
@@ -2037,5 +2086,318 @@ export function createInitialMortalCultivationState(): PlayerCultivationState {
     auraOverrideRealmIndex: null,
     veteranScrolls: 1,
     veteranScrollsComprehended: 0,
+    daoValidationDoctrine: 'force',
+  };
+}
+
+// ============================================================================
+// 6. ROTATING BREAKTHROUGH TRIALS, FOUNDATION RECASTING, HYBRID SKILLS & FOG OF KNOWLEDGE
+// ============================================================================
+
+export const BREAKTHROUGH_TRIAL_SPECS: readonly BreakthroughTrialSpec[] = [
+  {
+    type: 'alchemical_feng_shui',
+    title: 'Alchemical & Feng Shui Resonance',
+    chineseTitle: '丹道风水共鸣',
+    icon: '⚗️',
+    description:
+      'Align ambient Spirit Vein weather, seasonal ley-lines, and refined alchemy pills to maximize breakthrough grade.',
+    bonusSourceHint: 'Boosted by Alchemy Pills & Storm/Aurora Weather',
+  },
+  {
+    type: 'meridian_puzzle',
+    title: 'Meridian Circulation Convergence',
+    chineseTitle: '经脉周天运转',
+    icon: '🌀',
+    description:
+      'Route Yin-Yang Qi through all 9 Luoshu Palaces in balance to stabilize your inner core without meridian overload.',
+    bonusSourceHint: 'Boosted by Equipped Cultivation Manuals',
+  },
+  {
+    type: 'tribulation_heart_demon',
+    title: 'Heavenly Tribulation & Heart-Demon Trial',
+    chineseTitle: '天劫心魔试炼',
+    icon: '⚡',
+    description:
+      'Endure cascading celestial lightning and shatter mirrored Heart-Demon illusions with pure Dao Heart resolve.',
+    bonusSourceHint: 'Boosted by Mind Cultivation & Body Defense',
+  },
+  {
+    type: 'dao_debate_pilgrimage',
+    title: 'Dao Debate & World Pilgrimage',
+    chineseTitle: '论道红尘历练',
+    icon: '📜',
+    description:
+      'Debate rival sect elders, comprehend ancient steles, and fulfill karmic vows across the open world.',
+    bonusSourceHint: 'Boosted by Multi-Path Sync & Secluded Comprehension',
+  },
+];
+
+export function getBreakthroughTrialForRealm(realmIndex: number): BreakthroughTrialSpec {
+  const safeIndex = Math.max(0, Math.trunc(realmIndex));
+  return BREAKTHROUGH_TRIAL_SPECS[safeIndex % BREAKTHROUGH_TRIAL_SPECS.length];
+}
+
+export const DAO_VALIDATION_DOCTRINES: Record<DaoValidationDoctrine, DaoValidationDoctrineSpec> = {
+  force: {
+    id: 'force',
+    name: 'Prove Dao by Force',
+    chineseName: '以力证道',
+    icon: '⚔️',
+    unlockRealmIndex: 36, // I17
+    summary:
+      'Shatter Heavenly Dao shackles through absolute personal power and raw Chaos-cleaving might—completely unbound by universe limits.',
+    combatBonusLabel: '+25% Dual-Axis Combat ATK · Unbound outside Home Universe',
+    tradeoffLabel: 'Highest Heavenly Tribulation lethality at Dao Gate',
+    atkBonusPct: 25,
+    breakthroughBonusPct: 0,
+    passiveSpeedBonusPct: 10,
+  },
+  three_corpses: {
+    id: 'three_corpses',
+    name: 'Sever the Three Corpses',
+    chineseName: '斩三尸证道',
+    icon: '☯️',
+    unlockRealmIndex: 36, // I17
+    summary:
+      'Sever Good, Evil, and Self obsessions into autonomous Innate-Treasure Avatars for steady, harmonious Sainthood.',
+    combatBonusLabel: '+15% Breakthrough Odds · Autonomous Good/Evil/Self Avatars',
+    tradeoffLabel: 'Tied to Heavenly Dao Karma inside Home Realmverse',
+    atkBonusPct: 10,
+    breakthroughBonusPct: 15,
+    passiveSpeedBonusPct: 15,
+  },
+  inner_world: {
+    id: 'inner_world',
+    name: 'Inner World Validation',
+    chineseName: '以界证道',
+    icon: '🌌',
+    unlockRealmIndex: 36, // I17
+    summary:
+      'Evolve your personal Cave-Heaven into a self-sustaining Immortal Universe that feeds infinite providence back to its creator.',
+    combatBonusLabel: '+35% Passive Energy Rate · Living Inner Grotto-Heaven Yield',
+    tradeoffLabel: 'Requires heavy Spirit Vein & resource investment',
+    atkBonusPct: 12,
+    breakthroughBonusPct: 8,
+    passiveSpeedBonusPct: 35,
+  },
+};
+
+export const HYBRID_RESONANCE_SKILLS: readonly HybridResonanceSkill[] = [
+  {
+    id: 'hybrid_flying_sword_storm',
+    name: 'Flying Sword Storm',
+    chineseName: '万剑归宗阵',
+    icon: '🗡️',
+    requiredPaths: ['qi', 'weapon'],
+    minSyncedRealmIndex: 0,
+    minSyncedPathCount: 2,
+    effectSummary: 'Qi + Weapon Sync: +15% Spell & Armor-Piercing Sword Barrage.',
+    daoFoundationBonusPct: 15,
+  },
+  {
+    id: 'hybrid_blood_spirit_berserk',
+    name: 'Blood-Spirit Berserk',
+    chineseName: '血魂狂战体',
+    icon: '🔥',
+    requiredPaths: ['body', 'soul'],
+    minSyncedRealmIndex: 0,
+    minSyncedPathCount: 2,
+    effectSummary: 'Body + Soul Sync: +18% Max HP, Soul Crit & Tribulation Poise.',
+    daoFoundationBonusPct: 15,
+  },
+  {
+    id: 'hybrid_heavenly_dao_insight',
+    name: 'Heavenly Dao Insight',
+    chineseName: '天心明悟诀',
+    icon: '💎',
+    requiredPaths: ['qi', 'mind'],
+    minSyncedRealmIndex: 0,
+    minSyncedPathCount: 2,
+    effectSummary: 'Qi + Mind Sync: +20% Cultivation Speed & Inner Demon Guard.',
+    daoFoundationBonusPct: 15,
+  },
+  {
+    id: 'hybrid_jing_qi_shen_unity',
+    name: 'Jing-Qi-Shen Unity',
+    chineseName: '精气神三花合一',
+    icon: '🪷',
+    requiredPaths: ['qi', 'body', 'soul'],
+    minSyncedRealmIndex: 1,
+    minSyncedPathCount: 3,
+    effectSummary: '3-Path Sync: +40% Dao Foundation & -35% Heavenly Tribulation Damage.',
+    daoFoundationBonusPct: 40,
+  },
+  {
+    id: 'hybrid_same_realm_invincible',
+    name: 'Same-Realm Invincible',
+    chineseName: '五道圆满·同境无敌',
+    icon: '👑',
+    requiredPaths: ['qi', 'body', 'soul', 'mind', 'weapon'],
+    minSyncedRealmIndex: 2,
+    minSyncedPathCount: 5,
+    effectSummary:
+      '5-Path Omni-Sync: Unlocks cross-realm dominance (+1 to +2 Major Realms challenge parity).',
+    daoFoundationBonusPct: 60,
+  },
+];
+
+export function getUnlockedHybridResonanceSkills(
+  paths: Partial<Record<CultivationPath, CultivationPathProgress>> &
+    Pick<Record<CultivationPath, CultivationPathProgress>, 'qi' | 'body' | 'soul' | 'mind'>
+): Array<HybridResonanceSkill & { unlocked: boolean; activeSyncedRealmIndex: number }> {
+  const allCore: Record<CultivationPath, CultivationPathProgress> = {
+    qi: paths.qi,
+    body: paths.body,
+    soul: paths.soul,
+    mind: paths.mind,
+    weapon: paths.weapon ?? { realmIndex: 0, layer: 1, currentEnergy: 0n },
+  };
+  const synergy = calculateFourPathSynergy(allCore);
+
+  return HYBRID_RESONANCE_SKILLS.map((skill) => {
+    const reqRealms = skill.requiredPaths.map((p) => allCore[p].realmIndex);
+    const minReqRealm = Math.min(...reqRealms);
+    const maxReqRealm = Math.max(...reqRealms);
+    const pathsWithinOne = maxReqRealm - minReqRealm <= 1;
+    const unlocked =
+      pathsWithinOne &&
+      minReqRealm >= skill.minSyncedRealmIndex &&
+      synergy.syncedPathCount >= skill.minSyncedPathCount;
+
+    return {
+      ...skill,
+      unlocked,
+      activeSyncedRealmIndex: minReqRealm,
+    };
+  });
+}
+
+/**
+ * Progressive Disclosure ("Fog of Knowledge"):
+ * Unveils cultivation horizons organically so new M01 mortals aren't overwhelmed on Hour 1.
+ */
+export function getFogOfKnowledgeHorizon(highestRealmIndex: number): FogOfKnowledgeHorizon {
+  const clamped = Math.max(0, Math.min(MAX_REALM_INDEX, Math.trunc(highestRealmIndex)));
+  if (clamped < 7) {
+    return {
+      maxVisibleRealmIndex: 6, // M01–M07
+      horizonTitle: 'Mortal Martial Horizon (M01–M07)',
+      nextMilestoneHint:
+        'Reach M08 Foundation Establishment to unveil Core & Soul Realms (M08–M14).',
+      immortalRevealed: false,
+      daoRevealed: false,
+    };
+  }
+  if (clamped < 12) {
+    return {
+      maxVisibleRealmIndex: 13, // M01–M14
+      horizonTitle: 'Inner Sect Horizon (M01–M14)',
+      nextMilestoneHint: 'Reach M13 Spirit Severing to unveil Mortal Ascension Realms (M15–M20).',
+      immortalRevealed: false,
+      daoRevealed: false,
+    };
+  }
+  if (clamped < 17) {
+    return {
+      maxVisibleRealmIndex: 19, // M01–M20
+      horizonTitle: 'Mortal Plane Zenith (M01–M20)',
+      nextMilestoneHint: 'Reach M18 to pierce the celestial veil of the Immortal Plane (I01–I20).',
+      immortalRevealed: false,
+      daoRevealed: false,
+    };
+  }
+  if (clamped < 20) {
+    return {
+      maxVisibleRealmIndex: 39, // M01–I20
+      horizonTitle: 'Immortal Ascension Horizon (M01–I20)',
+      nextMilestoneHint:
+        'Ascend to Immortal Realm (I01) to glimpse the Primordial Dao Plane (D01–D20).',
+      immortalRevealed: true,
+      daoRevealed: false,
+    };
+  }
+  return {
+    maxVisibleRealmIndex: 59, // Full 60 Realms
+    horizonTitle: 'Cosmic Omniscience (M01–D20)',
+    nextMilestoneHint: 'All three planes (Mortal, Immortal, and Dao) are unveiled.',
+    immortalRevealed: true,
+    daoRevealed: true,
+  };
+}
+
+/**
+ * Anti-Bricking Foundation Recasting Cost:
+ * Lets players who ascended at Layer 9 retroactively temper skipped Extreme Layers (L10–L15).
+ */
+export function calculateFoundationRecastCost(realmIndex: number): bigint {
+  const safeRealm = Math.max(0, Math.min(MAX_REALM_INDEX, Math.trunc(realmIndex)));
+  return BigInt(Math.round(500 * Math.pow(1.18, safeRealm)));
+}
+
+export function recastSkippedFoundationLayer(
+  state: PlayerCultivationState,
+  path: AnyCultivationPath
+): {
+  success: boolean;
+  spiritStoneCost: bigint;
+  updatedState: PlayerCultivationState;
+  message: string;
+} {
+  const isCore = (CULTIVATION_PATH_LIST as readonly string[]).includes(path);
+  const progress: CultivationPathProgress | undefined = isCore
+    ? state.paths[path as CultivationPath]
+    : state.specialtyPaths?.[path as SpecialtyCultivationPath];
+
+  if (!progress || (progress.skippedExtremeLayers ?? 0) <= 0) {
+    return {
+      success: false,
+      spiritStoneCost: 0n,
+      updatedState: state,
+      message: 'No skipped Extreme Layers remain to recast on this path.',
+    };
+  }
+
+  const cost = calculateFoundationRecastCost(progress.realmIndex);
+  const stones = state.spiritStones ?? 0n;
+  if (stones < cost) {
+    return {
+      success: false,
+      spiritStoneCost: cost,
+      updatedState: state,
+      message: `Need ${cost.toLocaleString()} Spirit Stones to recast a skipped Extreme Foundation Layer.`,
+    };
+  }
+
+  const updatedProgress: CultivationPathProgress = {
+    ...progress,
+    daoFoundationMult: Number(Math.min(10, (progress.daoFoundationMult ?? 1) + 0.05).toFixed(2)),
+    extremeLayersCleared: (progress.extremeLayersCleared ?? 0) + 1,
+    skippedExtremeLayers: Math.max(0, (progress.skippedExtremeLayers ?? 0) - 1),
+  };
+
+  const updatedState: PlayerCultivationState = isCore
+    ? {
+        ...state,
+        spiritStones: stones - cost,
+        paths: {
+          ...state.paths,
+          [path as CultivationPath]: updatedProgress,
+        },
+      }
+    : {
+        ...state,
+        spiritStones: stones - cost,
+        specialtyPaths: {
+          ...(state.specialtyPaths ?? {}),
+          [path as SpecialtyCultivationPath]: updatedProgress,
+        },
+      };
+
+  return {
+    success: true,
+    spiritStoneCost: cost,
+    updatedState,
+    message: `🔥 Foundation Recast Complete! Recovered +5% Permanent Dao Foundation (${updatedProgress.daoFoundationMult?.toFixed(2)}x) on ${ALL_PATHS_META[path].name}.`,
   };
 }

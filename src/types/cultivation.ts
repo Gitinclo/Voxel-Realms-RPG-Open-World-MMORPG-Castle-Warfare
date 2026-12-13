@@ -27,6 +27,56 @@ export type AnyCultivationPath = CultivationPath | SpecialtyCultivationPath;
 
 export type BreakthroughMode = 'next_layer' | 'ascend_major';
 
+export type BreakthroughGrade = 'mortal' | 'earth' | 'heaven' | 'supreme';
+
+export type BreakthroughTrialType =
+  'alchemical_feng_shui' | 'meridian_puzzle' | 'tribulation_heart_demon' | 'dao_debate_pilgrimage';
+
+export interface BreakthroughTrialSpec {
+  type: BreakthroughTrialType;
+  title: string;
+  chineseTitle: string;
+  icon: string;
+  description: string;
+  bonusSourceHint: string;
+}
+
+export type DaoValidationDoctrine = 'force' | 'three_corpses' | 'inner_world';
+
+export interface DaoValidationDoctrineSpec {
+  id: DaoValidationDoctrine;
+  name: string;
+  chineseName: string;
+  icon: string;
+  unlockRealmIndex: number; // I17 (index 36)
+  summary: string;
+  combatBonusLabel: string;
+  tradeoffLabel: string;
+  atkBonusPct: number;
+  breakthroughBonusPct: number;
+  passiveSpeedBonusPct: number;
+}
+
+export interface HybridResonanceSkill {
+  id: string;
+  name: string;
+  chineseName: string;
+  icon: string;
+  requiredPaths: readonly CultivationPath[];
+  minSyncedRealmIndex: number;
+  minSyncedPathCount: number;
+  effectSummary: string;
+  daoFoundationBonusPct: number;
+}
+
+export interface FogOfKnowledgeHorizon {
+  maxVisibleRealmIndex: number; // 0..59
+  horizonTitle: string;
+  nextMilestoneHint: string;
+  immortalRevealed: boolean;
+  daoRevealed: boolean;
+}
+
 export interface MacroTierMeta {
   id: CultivationEra;
   macroTier: MacroTierIndex;
@@ -159,6 +209,8 @@ export interface CultivationPathProgress {
   currentEnergy: bigint;
   daoFoundationMult?: number; // Permanent +5% (+0.05) per Limit-Break layer cleared
   extremeLayersCleared?: number; // Lifetime Limit-Break layers pushed on this path
+  skippedExtremeLayers?: number; // Skipped L10-L15 layers eligible for Foundation Recasting
+  lastBreakthroughGrade?: BreakthroughGrade; // Most recent Major Breakthrough quality grade
 }
 
 export type KarmaAlignment = 'green_innocent' | 'white_neutral' | 'gold_justice' | 'red_fiend';
@@ -275,4 +327,5 @@ export interface PlayerCultivationState {
   auraOverrideRealmIndex?: number | null; // Optional preview override for 3D & HDR10+ visualizer
   veteranScrolls?: number; // Special 'Veteran Scroll' inventory for cultivation
   veteranScrollsComprehended?: number; // Total Veteran Scrolls activated for permanent cultivation bonuses
+  daoValidationDoctrine?: DaoValidationDoctrine; // Quasi-Sage I17-I20 branching doctrine
 }

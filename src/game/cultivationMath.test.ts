@@ -10,12 +10,15 @@ import {
   ARRAY_REALMS,
   BLOODLINE_REALMS,
   BODY_REALMS,
+  BREAKTHROUGH_TRIAL_SPECS,
   CORE_SUB_REALMS,
   CULTIVATION_MANUALS,
   CULTIVATION_PATH_LIST,
   CULTIVATION_PATHS_REALMS,
   CULTIVATION_PILLS,
   CULTIVATION_REALMS,
+  DAO_VALIDATION_DOCTRINES,
+  HYBRID_RESONANCE_SKILLS,
   INITIAL_DISCIPLES,
   INITIAL_KARMA_STATE,
   KARMA_REALMS,
@@ -32,6 +35,7 @@ import {
   calculateCultivationMultiplier,
   calculateDualAxisCombatExchange,
   calculateEquippedManualsSummary,
+  calculateFoundationRecastCost,
   calculateFourPathSynergy,
   calculateManualEffects,
   calculateManualUpgradeCost,
@@ -46,9 +50,13 @@ import {
   createTransmissionSkillScroll,
   evaluateBreakthroughAttempt,
   evaluatePvPKillKarma,
+  getBreakthroughTrialForRealm,
   getCultivationAuraVisualSpec,
+  getFogOfKnowledgeHorizon,
   getLayerNameForPath,
   getRealmsForPath,
+  getUnlockedHybridResonanceSkills,
+  recastSkippedFoundationLayer,
   resolveRedNameDeathLootDrop,
   rollManualDiscovery,
   tickRedNameStationaryLightning,
@@ -183,7 +191,7 @@ describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path P
     assert.equal(limitBreakRes.newLayer, 10);
     assert.equal(limitBreakRes.daoFoundationGainPct, 5);
 
-    // Mode 2: Ascend directly to next Major Realm M02 L1 after Layer 9
+    // Mode 2: Ascend directly to next Major Realm M02 L1 after Layer 9 (graded + tracks 6 skipped extreme layers)
     const majorLeapRes = evaluateBreakthroughAttempt({
       realmIndex: 0,
       layer: 9,
@@ -196,7 +204,9 @@ describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path P
     assert.equal(majorLeapRes.success, true);
     assert.equal(majorLeapRes.newRealmIndex, 1);
     assert.equal(majorLeapRes.newLayer, 1);
-    assert.equal(majorLeapRes.daoFoundationGainPct, 0);
+    assert.equal(majorLeapRes.breakthroughGrade, 'heaven');
+    assert.equal(majorLeapRes.daoFoundationGainPct, 5);
+    assert.equal(majorLeapRes.skippedExtremeDelta, 6);
 
     // Macro-Tier Ascension Gate: M20 (index 19) -> I01 (index 20) triggers Ascension Tribulation
     const reqM20 = calculateQiRequired(19, 15, 'qi');
@@ -527,5 +537,54 @@ describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path P
     assert.equal(daoCreator3.haloCount, 3);
     assert.equal(daoCreator9.haloCount, 9);
     assert.equal(daoCreator9.hdrPeakLuminanceNits, 4000);
+  });
+
+  it('rotates 4 Breakthrough Trials, supports Anti-Bricking Foundation Recasting, Hybrid Skills, Fog of Knowledge, and Quasi-Sage Doctrines', () => {
+    // 4 rotating trials across consecutive realms
+    assert.equal(BREAKTHROUGH_TRIAL_SPECS.length, 4);
+    const trialTypes = new Set([0, 1, 2, 3].map((idx) => getBreakthroughTrialForRealm(idx).type));
+    assert.equal(trialTypes.size, 4);
+
+    // Anti-Bricking Foundation Recasting
+    const initial = createInitialMortalCultivationState();
+    initial.paths.qi.skippedExtremeLayers = 3;
+    initial.spiritStones = 10_000n;
+    const cost = calculateFoundationRecastCost(initial.paths.qi.realmIndex);
+    const recastRes = recastSkippedFoundationLayer(initial, 'qi');
+    assert.equal(recastRes.success, true);
+    assert.equal(recastRes.spiritStoneCost, cost);
+    assert.equal(recastRes.updatedState.paths.qi.skippedExtremeLayers, 2);
+    assert.equal(recastRes.updatedState.paths.qi.daoFoundationMult, 1.05);
+    assert.equal(recastRes.updatedState.spiritStones, 10_000n - cost);
+
+    // Hybrid Multi-Path Resonance Skills
+    assert.equal(HYBRID_RESONANCE_SKILLS.length, 5);
+    const mortalSkills = getUnlockedHybridResonanceSkills(initial.paths);
+    assert.equal(mortalSkills.filter((s) => s.unlocked).length, 3); // 3 two-path combos at M01
+    const syncedM03 = getUnlockedHybridResonanceSkills({
+      qi: { realmIndex: 2, layer: 1, currentEnergy: 0n },
+      body: { realmIndex: 2, layer: 1, currentEnergy: 0n },
+      soul: { realmIndex: 2, layer: 1, currentEnergy: 0n },
+      mind: { realmIndex: 2, layer: 1, currentEnergy: 0n },
+      weapon: { realmIndex: 2, layer: 1, currentEnergy: 0n },
+    });
+    assert.equal(syncedM03.filter((s) => s.unlocked).length, 5); // All 5 incl. Same-Realm Invincible
+
+    // Fog of Knowledge Progressive Disclosure horizons
+    assert.equal(getFogOfKnowledgeHorizon(0).maxVisibleRealmIndex, 6);
+    assert.equal(getFogOfKnowledgeHorizon(0).immortalRevealed, false);
+    assert.equal(getFogOfKnowledgeHorizon(8).maxVisibleRealmIndex, 13);
+    assert.equal(getFogOfKnowledgeHorizon(13).maxVisibleRealmIndex, 19);
+    assert.equal(getFogOfKnowledgeHorizon(18).immortalRevealed, true);
+    assert.equal(getFogOfKnowledgeHorizon(18).daoRevealed, false);
+    assert.equal(getFogOfKnowledgeHorizon(20).daoRevealed, true);
+
+    // Quasi-Sage 3-Path Validation Doctrines
+    assert.deepEqual(Object.keys(DAO_VALIDATION_DOCTRINES).sort(), [
+      'force',
+      'inner_world',
+      'three_corpses',
+    ]);
+    assert.equal(DAO_VALIDATION_DOCTRINES.force.unlockRealmIndex, 36);
   });
 });

@@ -1867,7 +1867,9 @@ export default function App() {
     path: AnyCultivationPath,
     nextRealmIndex: number,
     nextLayer: number,
-    daoFoundationGainPct: number = 0
+    daoFoundationGainPct: number = 0,
+    breakthroughGrade?: 'mortal' | 'earth' | 'heaven' | 'supreme',
+    skippedExtremeDelta: number = 0
   ) => {
     const nextRealm = getRealmDef(path, nextRealmIndex);
     const meta = ALL_PATHS_META[path];
@@ -1881,7 +1883,9 @@ export default function App() {
           Math.min(10, (prevProg.daoFoundationMult ?? 1) + foundationDelta).toFixed(2)
         );
         const nextExtreme =
-          (prevProg.extremeLayersCleared ?? 0) + (daoFoundationGainPct > 0 ? 1 : 0);
+          (prevProg.extremeLayersCleared ?? 0) +
+          (nextLayer > 9 && daoFoundationGainPct > 0 ? 1 : 0);
+        const nextSkipped = Math.max(0, (prevProg.skippedExtremeLayers ?? 0) + skippedExtremeDelta);
         return {
           ...prev,
           currentRealmIndex: path === 'qi' ? nextRealmIndex : prev.currentRealmIndex,
@@ -1895,6 +1899,8 @@ export default function App() {
               currentEnergy: 0n,
               daoFoundationMult: nextFoundation,
               extremeLayersCleared: nextExtreme,
+              skippedExtremeLayers: nextSkipped,
+              lastBreakthroughGrade: breakthroughGrade ?? prevProg.lastBreakthroughGrade,
             },
           },
           secludedYears: prev.secludedYears + Math.floor(Math.random() * 50 + 20),
@@ -1906,11 +1912,14 @@ export default function App() {
         currentEnergy: 0n,
         daoFoundationMult: 1,
         extremeLayersCleared: 0,
+        skippedExtremeLayers: 0,
       };
       const nextFoundation = Number(
         Math.min(10, (prevSpec.daoFoundationMult ?? 1) + foundationDelta).toFixed(2)
       );
-      const nextExtreme = (prevSpec.extremeLayersCleared ?? 0) + (daoFoundationGainPct > 0 ? 1 : 0);
+      const nextExtreme =
+        (prevSpec.extremeLayersCleared ?? 0) + (nextLayer > 9 && daoFoundationGainPct > 0 ? 1 : 0);
+      const nextSkipped = Math.max(0, (prevSpec.skippedExtremeLayers ?? 0) + skippedExtremeDelta);
       return {
         ...prev,
         specialtyPaths: {
@@ -1921,15 +1930,18 @@ export default function App() {
             currentEnergy: 0n,
             daoFoundationMult: nextFoundation,
             extremeLayersCleared: nextExtreme,
+            skippedExtremeLayers: nextSkipped,
+            lastBreakthroughGrade: breakthroughGrade ?? prevSpec.lastBreakthroughGrade,
           },
         },
         secludedYears: prev.secludedYears + Math.floor(Math.random() * 50 + 20),
       };
     });
+    const gradeLabel = breakthroughGrade ? ` · ${breakthroughGrade.toUpperCase()} Grade` : '';
     const foundationNote =
       daoFoundationGainPct > 0 ? ` · +${daoFoundationGainPct}% Permanent Dao Foundation!` : '';
     setToastMessage(
-      `⚡ [${meta.name}] Breakthrough Success! Reached [${nextRealm.realmCode} · ${nextRealm.chineseName}] ${nextRealm.name} — L${nextLayer}/15 (${layerName})${foundationNote}`
+      `⚡ [${meta.name}] Breakthrough Success! Reached [${nextRealm.realmCode} · ${nextRealm.chineseName}] ${nextRealm.name} — L${nextLayer}/15 (${layerName})${gradeLabel}${foundationNote}`
     );
   };
 
