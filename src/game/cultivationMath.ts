@@ -33,22 +33,32 @@ import type {
 } from '../types/cultivation';
 import type { WeatherType } from './weather';
 import {
+  ALCHEMY_REALMS,
   ALL_CULTIVATION_PATH_LIST,
   ALL_PATHS_META,
   ARRAY_REALMS,
   BLOODLINE_REALMS,
   BODY_REALMS,
+  CLASSIC_FOUR_PATH_LIST,
   CORE_SUB_REALMS,
+  CRAFT_LAW_PATH_LIST,
   CULTIVATION_PATH_LIST,
   CULTIVATION_PATHS_META,
   CULTIVATION_REALMS,
+  formatLayerTitle,
+  formatPathTitle,
+  formatRealmTitle,
+  getCleanEnglishRealmName,
   getLayerNameForPath,
   getLuoshuLayerMeta,
   getMacroTierForRealmIndex,
+  getPathsForFilterGroup,
   getRealmForPath,
   getRealmsForPath,
   KARMA_REALMS,
+  LAW_REALMS,
   LIMIT_BREAK_SUB_REALMS,
+  LINEAGE_SPECIALTY_PATH_LIST,
   LUOSHU_LAYERS,
   MACRO_TIER_LIST,
   MACRO_TIER_META,
@@ -56,33 +66,46 @@ import {
   MIND_REALMS,
   PATH_LAYER_NAMES,
   PATH_REALMS_MAP,
+  PUPPET_REALMS,
   QI_REALMS,
   SOUL_REALMS,
   SPECIALTY_PATH_LIST,
   SPECIALTY_PATHS_META,
+  TALISMAN_REALMS,
   TOTAL_MAJOR_REALMS,
   TOTAL_MAJOR_REALMS_PER_MACRO,
   TOTAL_SUB_REALMS,
   WEAPON_REALMS,
 } from './cultivationRealmsData';
+import { createInitialLifespanState } from './cultivationWorldSystems';
 
 export {
+  ALCHEMY_REALMS,
   ALL_CULTIVATION_PATH_LIST,
   ALL_PATHS_META,
   ARRAY_REALMS,
   BLOODLINE_REALMS,
   BODY_REALMS,
+  CLASSIC_FOUR_PATH_LIST,
   CORE_SUB_REALMS,
+  CRAFT_LAW_PATH_LIST,
   CULTIVATION_PATH_LIST,
   CULTIVATION_PATHS_META,
   CULTIVATION_REALMS,
+  formatLayerTitle,
+  formatPathTitle,
+  formatRealmTitle,
+  getCleanEnglishRealmName,
   getLayerNameForPath,
   getLuoshuLayerMeta,
   getMacroTierForRealmIndex,
+  getPathsForFilterGroup,
   getRealmForPath,
   getRealmsForPath,
   KARMA_REALMS,
+  LAW_REALMS,
   LIMIT_BREAK_SUB_REALMS,
+  LINEAGE_SPECIALTY_PATH_LIST,
   LUOSHU_LAYERS,
   MACRO_TIER_LIST,
   MACRO_TIER_META,
@@ -90,15 +113,20 @@ export {
   MIND_REALMS,
   PATH_LAYER_NAMES,
   PATH_REALMS_MAP,
+  PUPPET_REALMS,
   QI_REALMS,
   SOUL_REALMS,
   SPECIALTY_PATH_LIST,
   SPECIALTY_PATHS_META,
+  TALISMAN_REALMS,
   TOTAL_MAJOR_REALMS,
   TOTAL_MAJOR_REALMS_PER_MACRO,
   TOTAL_SUB_REALMS,
   WEAPON_REALMS,
 };
+
+export * from './cultivationWorldSystems';
+export * from './cultivationMiniTrials';
 
 /**
  * Backward-compatible alias for core path metadata map.
@@ -1019,6 +1047,8 @@ export function evaluateBreakthroughAttempt(params: {
   pillBonusPct?: number;
   mindBonusPct?: number;
   manualBonusPct?: number;
+  trialBonusPct?: number;
+  trialGradeSteps?: number;
   path?: AnyCultivationPath;
   mode?: BreakthroughMode;
   isGodImmune?: boolean;
@@ -1043,6 +1073,8 @@ export function evaluateBreakthroughAttempt(params: {
     pillBonusPct = 0,
     mindBonusPct = 0,
     manualBonusPct = 0,
+    trialBonusPct = 0,
+    trialGradeSteps = 0,
     path = 'qi',
     mode,
     isGodImmune = false,
@@ -1088,6 +1120,8 @@ export function evaluateBreakthroughAttempt(params: {
     pillBonusPct +
     mindBonusPct +
     manualBonusPct +
+    trialBonusPct +
+    Math.max(0, trialGradeSteps) * 20 +
     Math.max(0, clampedLayer - CORE_SUB_REALMS) * 8 +
     (isGodImmune ? 100 : 0);
   const breakthroughGrade: BreakthroughGrade | undefined = wantsMajorLeap
@@ -1144,7 +1178,10 @@ export function evaluateBreakthroughAttempt(params: {
 
   // Base success rate: Core Layers 82%, Limit-Break Layers 68%, Major Realm Leap 62%, Ascension Gate 55%
   const baseRate = isAscensionGate ? 55 : wantsMajorLeap ? 62 : isPushingLimitBreak ? 68 : 82;
-  const totalRate = Math.min(100, baseRate + pillBonusPct + mindBonusPct + manualBonusPct);
+  const totalRate = Math.min(
+    100,
+    baseRate + pillBonusPct + mindBonusPct + manualBonusPct + trialBonusPct
+  );
 
   // Trigger Heavenly Tribulation on major realm leaps with tribulation rounds
   if (wantsMajorLeap && realm.tribulationRounds > 0) {
@@ -2087,6 +2124,11 @@ export function createInitialMortalCultivationState(): PlayerCultivationState {
     veteranScrolls: 1,
     veteranScrollsComprehended: 0,
     daoValidationDoctrine: 'force',
+    nomenclaturePreset: 'bilingual',
+    lifespan: createInitialLifespanState(),
+    activeEcologicalZoneId: 'zone_mortal_outer_wilds',
+    secretRealmClears: {},
+    completedTrialCount: 0,
   };
 }
 

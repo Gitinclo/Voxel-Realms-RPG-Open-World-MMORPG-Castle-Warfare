@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Flame, Layers, RotateCcw, Sparkles, Swords } from 'lucide-react';
+import { Flame, Layers, Play, RotateCcw, Sparkles, Swords } from 'lucide-react';
 import {
   ALL_PATHS_META,
   CORE_SUB_REALMS,
@@ -14,6 +14,7 @@ import {
   calculateDualAxisCombatExchange,
   calculateFoundationRecastCost,
   calculateRenormalizedLocalStats,
+  formatRealmTitle,
   getBreakthroughTrialForRealm,
   getLayerNameForPath,
   getRealmDef,
@@ -21,6 +22,8 @@ import {
 import type {
   AnyCultivationPath,
   BreakthroughGrade,
+  BreakthroughTrialOutcome,
+  CultivationNomenclaturePreset,
   CultivationRealmDef,
 } from '../types/cultivation';
 
@@ -34,6 +37,9 @@ interface CultivationLuoshuMandalaProps {
   lastBreakthroughGrade?: BreakthroughGrade;
   spiritStones?: bigint;
   onRecastFoundation?: () => void;
+  nomenclaturePreset?: CultivationNomenclaturePreset;
+  activeTrialOutcome?: BreakthroughTrialOutcome | null;
+  onStartTrial?: () => void;
 }
 
 export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> = ({
@@ -46,8 +52,12 @@ export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> =
   lastBreakthroughGrade,
   spiritStones = 0n,
   onRecastFoundation,
+  nomenclaturePreset = 'bilingual',
+  activeTrialOutcome = null,
+  onStartTrial,
 }) => {
   const pathMeta = ALL_PATHS_META[path];
+  const realmTitle = formatRealmTitle(realm, nomenclaturePreset);
   const localStats = calculateRenormalizedLocalStats(realm.index, currentLayer, daoFoundationMult);
   const coreLayers = LUOSHU_LAYERS.slice(0, CORE_SUB_REALMS);
   const limitBreakLayers = LUOSHU_LAYERS.slice(CORE_SUB_REALMS, TOTAL_SUB_REALMS);
@@ -85,12 +95,13 @@ export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> =
           <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
             <Layers className="w-4 h-4 text-amber-400" />
             <span>
-              [{realm.realmCode} · {realm.chineseName}] {realm.name} — 15 Sub-Realms (9 Core + 6
+              {realm.realmCode} {realmTitle.primary}
+              {realmTitle.secondary ? ` (${realmTitle.secondary})` : ''} — 15 Sub-Realms (9 Core + 6
               Extreme)
             </span>
             {lastBreakthroughGrade && (
-              <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                {lastBreakthroughGrade} Grade
+              <span className="text-[11px] font-mono text-amber-300">
+                · {lastBreakthroughGrade.toUpperCase()} Grade
               </span>
             )}
           </h3>
@@ -126,16 +137,36 @@ export const CultivationLuoshuMandala: React.FC<CultivationLuoshuMandalaProps> =
 
       {/* Rotating Breakthrough Trial & Anti-Bricking Foundation Recasting Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-        <div className="p-3 rounded-lg bg-slate-950/75 border border-indigo-500/30">
-          <div className="flex items-center justify-between text-xs font-bold text-indigo-300">
-            <span>
-              {activeTrial.icon} Active Ascension Trial: {activeTrial.title}
-            </span>
-            <span className="text-[10px] font-mono text-slate-400">{activeTrial.chineseTitle}</span>
+        <div className="p-3 rounded-lg bg-slate-950/75 border border-indigo-500/30 flex flex-col justify-between gap-2">
+          <div>
+            <div className="flex items-center justify-between text-xs font-bold text-indigo-300 gap-2">
+              <span>
+                {activeTrial.icon} Active Ascension Trial: {activeTrial.title}
+              </span>
+              {nomenclaturePreset === 'bilingual' && (
+                <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                  {activeTrial.chineseTitle}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">{activeTrial.description}</p>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">{activeTrial.description}</p>
-          <div className="text-[10px] font-mono text-cyan-300 mt-1">
-            {activeTrial.bonusSourceHint} · Graded Outcomes: Mortal / Earth / Heaven / Supreme
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10px] font-mono text-cyan-300">
+              {activeTrialOutcome
+                ? `Trial Armed: +${activeTrialOutcome.bonusChancePct}% Odds · +${activeTrialOutcome.gradeSteps} Grade (${activeTrialOutcome.scorePct}%)`
+                : `${activeTrial.bonusSourceHint} · Mortal / Earth / Heaven / Supreme`}
+            </span>
+            {onStartTrial && (
+              <button
+                type="button"
+                onClick={onStartTrial}
+                className="px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {activeTrialOutcome ? 'Replay Trial' : 'Start Trial'}
+              </button>
+            )}
           </div>
         </div>
 

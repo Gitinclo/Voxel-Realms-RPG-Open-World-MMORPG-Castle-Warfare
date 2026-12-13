@@ -246,12 +246,17 @@ import {
   CULTIVATION_PATH_META,
   CULTIVATION_REALMS,
   SPECIALTY_PATH_LIST,
+  advanceLifespanByYears,
   calculateCatchUpAuraMultiplier,
   calculateEquippedManualsSummary,
   calculateFourPathSynergy,
   calculateManualUpgradeCost,
   calculatePassiveQiRate,
   createInitialMortalCultivationState,
+  evaluateLifespanStatus,
+  evaluateZonePressure,
+  formatRealmTitle,
+  getEcologicalZoneById,
   getLayerNameForPath,
   getManualById,
   getRealmDef,
@@ -1142,6 +1147,23 @@ export default function App() {
         const highestRealm = Math.max(
           ...CULTIVATION_PATH_LIST.map((p) => prev.paths[p]?.realmIndex ?? 0)
         );
+        const lifespanEval = evaluateLifespanStatus(
+          highestRealm,
+          prev.lifespan,
+          prev.specialtyPaths?.alchemy?.realmIndex ?? 0
+        );
+        const activeZone = getEcologicalZoneById(prev.activeEcologicalZoneId);
+        const zonePressure = evaluateZonePressure(
+          highestRealm,
+          activeZone,
+          prev.specialtyPaths?.law?.realmIndex ?? 0
+        );
+        const worldRateMultScaled = BigInt(
+          Math.max(
+            10,
+            Math.round(lifespanEval.passiveRateMultiplier * zonePressure.effectiveEnergyMult * 100)
+          )
+        );
         const nextPaths = { ...prev.paths };
         for (const path of CULTIVATION_PATH_LIST) {
           const prog = prev.paths[path] ?? {
@@ -1152,7 +1174,7 @@ export default function App() {
             extremeLayersCleared: 0,
           };
           const catchUp = calculateCatchUpAuraMultiplier(prog.realmIndex, highestRealm);
-          const rate = calculatePassiveQiRate(
+          const baseRate = calculatePassiveQiRate(
             prog.realmIndex,
             weather,
             clanBuffActive,
@@ -1162,6 +1184,7 @@ export default function App() {
             (manualSummary.byPath[path]?.passiveRateBoostPct ?? 0) + totalExtraBoost,
             catchUp
           );
+          const rate = (baseRate * worldRateMultScaled) / 100n || 1n;
           nextPaths[path] = {
             ...prog,
             currentEnergy: prog.currentEnergy + rate,
@@ -1177,7 +1200,7 @@ export default function App() {
             const prog = prev.specialtyPaths[sp];
             if (!prog) continue;
             const catchUp = calculateCatchUpAuraMultiplier(prog.realmIndex, highestRealm);
-            const rate = calculatePassiveQiRate(
+            const baseRate = calculatePassiveQiRate(
               prog.realmIndex,
               weather,
               clanBuffActive,
@@ -1187,6 +1210,7 @@ export default function App() {
               totalExtraBoost,
               catchUp
             );
+            const rate = (baseRate * worldRateMultScaled) / 100n || 1n;
             updatedSpec[sp] = {
               ...prog,
               currentEnergy: prog.currentEnergy + rate,
@@ -1819,15 +1843,40 @@ export default function App() {
   const isCoreCultivationPath = (p: AnyCultivationPath): p is CultivationPath =>
     CULTIVATION_PATH_LIST.includes(p as CultivationPath);
 
-  // Multi-Path Cultivation System Actions (5 Core + 3 Specialty Paths)
+  // Multi-Path Cultivation System Actions (5 Core + 7 Specialty & Craft/Law Paths)
   const handleMeditateQi = (path: AnyCultivationPath, burst: bigint) => {
     const meta = ALL_PATHS_META[path];
     setCultivation((prev) => {
+      const highestRealm = Math.max(
+        ...CULTIVATION_PATH_LIST.map((p) => prev.paths[p]?.realmIndex ?? 0)
+      );
+      const activeZone = getEcologicalZoneById(prev.activeEcologicalZoneId);
+      const zonePressure = evaluateZonePressure(
+        highestRealm,
+        activeZone,
+        prev.specialtyPaths?.law?.realmIndex ?? 0
+      );
+      const lifespanEval = evaluateLifespanStatus(
+        highestRealm,
+        prev.lifespan,
+        prev.specialtyPaths?.alchemy?.realmIndex ?? 0
+      );
+      const multScaled = BigInt(
+        Math.max(
+          25,
+          Math.round(zonePressure.effectiveEnergyMult * lifespanEval.passiveRateMultiplier * 100)
+        )
+      );
+      const scaledBurst = (burst * multScaled) / 100n || 1n;
+      const nextLifespan = advanceLifespanByYears(prev.lifespan, highestRealm, 1);
+
       if (isCoreCultivationPath(path)) {
-        const updatedEnergy = prev.paths[path].currentEnergy + burst;
+        const updatedEnergy = prev.paths[path].currentEnergy + scaledBurst;
         return {
           ...prev,
           currentQi: path === 'qi' ? updatedEnergy : prev.currentQi,
+          secludedYears: prev.secludedYears + 1,
+          lifespan: nextLifespan,
           paths: {
             ...prev.paths,
             [path]: {
@@ -1846,11 +1895,13 @@ export default function App() {
       };
       return {
         ...prev,
+        secludedYears: prev.secludedYears + 1,
+        lifespan: nextLifespan,
         specialtyPaths: {
           ...(prev.specialtyPaths ?? {}),
           [path]: {
             ...existingSpec,
-            currentEnergy: existingSpec.currentEnergy + burst,
+            currentEnergy: existingSpec.currentEnergy + scaledBurst,
           },
         },
       };
@@ -3363,12 +3414,22 @@ export default function App() {
             setTimeSpeedMultiplier(speeds[nextIdx]);
           }}
           onOpenWeather={() => setActiveModal('weather')}
-          cultivationRealmName={
-            CULTIVATION_REALMS[cultivation.currentRealmIndex]
-              ? `${CULTIVATION_REALMS[cultivation.currentRealmIndex].realmCode} ${CULTIVATION_REALMS[cultivation.currentRealmIndex].name}`
-              : 'M01 Qi Sensing'
-          }
+          cultivationRealmName={(() => {
+            const realmDef = CULTIVATION_REALMS[cultivation.currentRealmIndex];
+            if (!realmDef) return 'M01 Qi Sensing';
+            const title = formatRealmTitle(realmDef, cultivation.nomenclaturePreset ?? 'bilingual');
+            return `${realmDef.realmCode} ${title.primary}`;
+          })()}
           cultivationLayer={cultivation.currentLayer}
+          cultivationLifespanLabel={(() => {
+            const evalLs = evaluateLifespanStatus(
+              cultivation.currentRealmIndex,
+              cultivation.lifespan,
+              cultivation.specialtyPaths?.alchemy?.realmIndex ?? 0
+            );
+            const zone = getEcologicalZoneById(cultivation.activeEcologicalZoneId);
+            return `${evalLs.riskLabel} · ${zone.name}`;
+          })()}
           onOpenCultivation={() => setActiveModal('cultivation')}
           onOpenWorldAI={() => setActiveModal('world_ai')}
           onOpenCastle={() => setActiveModal('castle')}

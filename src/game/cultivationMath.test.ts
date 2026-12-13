@@ -6,6 +6,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALCHEMY_REALMS,
   ALL_CULTIVATION_PATH_LIST,
   ARRAY_REALMS,
   BLOODLINE_REALMS,
@@ -22,13 +23,16 @@ import {
   INITIAL_DISCIPLES,
   INITIAL_KARMA_STATE,
   KARMA_REALMS,
+  LAW_REALMS,
   LIMIT_BREAK_SUB_REALMS,
   LUOSHU_LAYERS,
   MACRO_TIER_META,
   MIND_REALMS,
+  PUPPET_REALMS,
   QI_REALMS,
   SOUL_REALMS,
   SPECIALTY_PATH_LIST,
+  TALISMAN_REALMS,
   TOTAL_SUB_REALMS,
   WEAPON_REALMS,
   calculateCatchUpAuraMultiplier,
@@ -63,10 +67,18 @@ import {
 } from './cultivationMath';
 
 describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path Progression', () => {
-  it('defines 5 core paths and 3 specialty paths, each with 60 Major Realms (20 Mortal, 20 Immortal, 20 Dao)', () => {
+  it('defines 5 core paths and 7 specialty/craft/law paths, each with 60 Major Realms (20 Mortal, 20 Immortal, 20 Dao)', () => {
     assert.deepEqual(CULTIVATION_PATH_LIST, ['qi', 'body', 'soul', 'mind', 'weapon']);
-    assert.deepEqual(SPECIALTY_PATH_LIST, ['bloodline', 'array', 'karma']);
-    assert.equal(ALL_CULTIVATION_PATH_LIST.length, 8);
+    assert.deepEqual(SPECIALTY_PATH_LIST, [
+      'bloodline',
+      'array',
+      'karma',
+      'alchemy',
+      'talisman',
+      'puppet',
+      'law',
+    ]);
+    assert.equal(ALL_CULTIVATION_PATH_LIST.length, 12);
 
     assert.equal(QI_REALMS.length, 60);
     assert.equal(BODY_REALMS.length, 60);
@@ -76,6 +88,10 @@ describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path P
     assert.equal(BLOODLINE_REALMS.length, 60);
     assert.equal(ARRAY_REALMS.length, 60);
     assert.equal(KARMA_REALMS.length, 60);
+    assert.equal(ALCHEMY_REALMS.length, 60);
+    assert.equal(TALISMAN_REALMS.length, 60);
+    assert.equal(PUPPET_REALMS.length, 60);
+    assert.equal(LAW_REALMS.length, 60);
     assert.equal(CULTIVATION_REALMS.length, 60);
 
     const mortalRealms = CULTIVATION_REALMS.filter((r) => r.era === 'mortal');
@@ -104,7 +120,7 @@ describe('Cultivation System - Mortal, Immortal & Dao (3 x 20 x 15) Multi-Path P
     assert.equal(daoRealms[19].name, 'Limitless Grandmist Supreme');
   });
 
-  it('enforces every single realm across all 8 paths has 15 sub-realms (9 Core + 6 Limit-Break) and unique layer names', () => {
+  it('enforces every single realm across all 12 paths has 15 sub-realms (9 Core + 6 Limit-Break) and unique layer names', () => {
     assert.equal(TOTAL_SUB_REALMS, 15);
     assert.equal(CORE_SUB_REALMS, 9);
     assert.equal(LIMIT_BREAK_SUB_REALMS, 6);

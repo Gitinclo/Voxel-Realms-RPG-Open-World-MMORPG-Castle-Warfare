@@ -19,15 +19,31 @@ export type MacroTierIndex = 0 | 1 | 2;
 export type CultivationPath = 'qi' | 'body' | 'soul' | 'mind' | 'weapon';
 
 /**
- * 3 Extensible Specialty ("Etc.") Cultivation Paths built on the same 60 × 15 engine.
+ * 7 Extensible Specialty & Craft/Law ("Etc.") Cultivation Paths built on the same 60 × 15 engine:
+ * - Lineage & Esoteric: bloodline, array, karma
+ * - Craft Mastery & Cosmic Law: alchemy, talisman, puppet, law
  */
-export type SpecialtyCultivationPath = 'bloodline' | 'array' | 'karma';
+export type SpecialtyCultivationPath =
+  'bloodline' | 'array' | 'karma' | 'alchemy' | 'talisman' | 'puppet' | 'law';
 
 export type AnyCultivationPath = CultivationPath | SpecialtyCultivationPath;
+
+export type CultivationNomenclaturePreset = 'bilingual' | 'english';
+
+export type CultivationPathFilterGroup = 'all' | 'classic_4' | 'core_specialty' | 'craft_law';
 
 export type BreakthroughMode = 'next_layer' | 'ascend_major';
 
 export type BreakthroughGrade = 'mortal' | 'earth' | 'heaven' | 'supreme';
+
+export interface BreakthroughTrialOutcome {
+  trialType: BreakthroughTrialType;
+  scorePct: number; // 0..100
+  masteryRank: 'failed' | 'pass' | 'adept' | 'supreme';
+  bonusChancePct: number; // 0..24% breakthrough chance boost
+  gradeSteps: number; // 0..2 bonus grade steps toward Earth/Heaven/Supreme
+  summary: string;
+}
 
 export type BreakthroughTrialType =
   'alchemical_feng_shui' | 'meridian_puzzle' | 'tribulation_heart_demon' | 'dao_debate_pilgrimage';
@@ -100,6 +116,7 @@ export interface LuoshuLayerMeta {
   permanentFoundationBonusPct: number; // +5% Dao Foundation per Limit-Break layer cleared
   title: string;
   chineseTitle: string;
+  cleanEnglishTitle?: string;
 }
 
 export interface CultivationPathMeta {
@@ -121,6 +138,7 @@ export interface CultivationRealmDef {
   path?: AnyCultivationPath;
   name: string;
   chineseName: string;
+  cleanEnglishName?: string;
   era: CultivationEra;
   macroTier: MacroTierIndex; // 0 = Mortal, 1 = Immortal, 2 = Dao
   majorRealmNumber: number; // 1 to 20 within Macro-Tier
@@ -328,4 +346,139 @@ export interface PlayerCultivationState {
   veteranScrolls?: number; // Special 'Veteran Scroll' inventory for cultivation
   veteranScrollsComprehended?: number; // Total Veteran Scrolls activated for permanent cultivation bonuses
   daoValidationDoctrine?: DaoValidationDoctrine; // Quasi-Sage I17-I20 branching doctrine
+  // Dual Nomenclature, Lifespan / Five Decays, Static Zones & Secret Realms
+  nomenclaturePreset?: CultivationNomenclaturePreset;
+  lifespan?: CultivationLifespanState;
+  activeEcologicalZoneId?: string;
+  secretRealmClears?: Record<string, number>;
+  completedTrialCount?: number;
+}
+
+export interface CultivationLifespanState {
+  ageYears: number; // Current mortal/immortal age in years
+  bonusLifespanYears: number; // Extended via Longevity Elixirs & breakthroughs
+  immortalDecayCycleYears: number; // Progress inside current 10,000-year Five Decays cycle
+  immortalDecayStacks: number; // 0 to 5 active Five Decays of Heaven & Man stacks
+  longevityElixirsUsed: number;
+  lastPurificationYear: number;
+}
+
+export interface LifespanStatusEvaluation {
+  mode: 'mortal_lifespan' | 'immortal_five_decays' | 'dao_eternal';
+  ageYears: number;
+  maxLifespanYears: number;
+  remainingYears: number;
+  utilizationPct: number; // 0..100
+  decayStacks: number; // 0..5
+  decayCycleProgressPct: number; // 0..100
+  riskLevel: 'stable' | 'caution' | 'critical';
+  riskLabel: string;
+  passiveRateMultiplier: number; // 1.0 normal, reduced under bottleneck/decay
+  vitalityBottleneckActive: boolean;
+  actionHint: string;
+}
+
+export interface EcologicalRealmZone {
+  id: string;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  era: CultivationEra;
+  minRealmIndex: number; // 0..59
+  maxRealmIndex: number; // 0..59
+  energyDensityMult: number; // 1.0x .. 24.0x meditation & gathering density
+  ambientHazardLabel: string;
+  description: string;
+  accentColor: string;
+  icon: string;
+}
+
+export interface SecretRealmSpec {
+  id: string;
+  name: string;
+  chineseName: string;
+  cleanEnglishName: string;
+  era: CultivationEra;
+  realmCapIndex: number; // Effective realm clamped to this Major Realm index
+  minEntryRealmIndex: number;
+  recommendedFoundationMult: number;
+  baseDifficultyScore: number;
+  rewardSpiritStones: bigint;
+  rewardFragments: number;
+  rewardPillId: string;
+  description: string;
+  lore: string;
+  icon: string;
+}
+
+export interface SecretRealmExpeditionResult {
+  success: boolean;
+  secretRealmId: string;
+  effectiveClampedRealmIndex: number;
+  wasSuppressed: boolean;
+  effectivePlayerScore: number;
+  requiredScore: number;
+  foundationContributionPct: number;
+  resonanceContributionPct: number;
+  rewardSpiritStones: bigint;
+  rewardFragments: number;
+  rewardPillId: string | null;
+  summary: string;
+}
+
+export interface CultivationDataPackExport {
+  schemaVersion: string;
+  exportedAt: string;
+  preset: CultivationNomenclaturePreset;
+  scope: 'active_path' | 'all_paths' | 'full_snapshot';
+  macroTiers: MacroTierMeta[];
+  luoshuLayers: LuoshuLayerMeta[];
+  paths: Array<{
+    meta: CultivationPathMeta;
+    layerNames: readonly string[];
+    realms: Array<{
+      index: number;
+      realmCode: string;
+      era: CultivationEra;
+      name: string;
+      chineseName: string;
+      cleanEnglishName: string;
+      subArc: string;
+      lifespanOrEraLabel: string;
+      worldUnlock: string;
+      basePowerMultiplier: number;
+      baseQiPerLayer: string;
+      tribulationRounds: number;
+    }>;
+  }>;
+  ecologicalZones: EcologicalRealmZone[];
+  secretRealms: Array<Omit<SecretRealmSpec, 'rewardSpiritStones'> & { rewardSpiritStones: string }>;
+  playerSnapshot?: {
+    nomenclaturePreset: CultivationNomenclaturePreset;
+    activeEcologicalZoneId: string;
+    secludedYears: number;
+    completedTrialCount: number;
+    corePaths: Record<
+      CultivationPath,
+      {
+        realmIndex: number;
+        layer: number;
+        currentEnergy: string;
+        daoFoundationMult: number;
+        extremeLayersCleared: number;
+      }
+    >;
+    specialtyPaths: Record<
+      string,
+      {
+        realmIndex: number;
+        layer: number;
+        currentEnergy: string;
+        daoFoundationMult: number;
+        extremeLayersCleared: number;
+      }
+    >;
+    lifespan?: CultivationLifespanState;
+    secretRealmClears: Record<string, number>;
+  };
 }

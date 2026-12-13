@@ -3,21 +3,38 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { BookOpen, Compass, Eye, EyeOff, Lock, Shield, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  Compass,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Lock,
+  Shield,
+  Sparkles,
+} from 'lucide-react';
 import {
   ALL_PATHS_META,
   DAO_VALIDATION_DOCTRINES,
   MACRO_TIER_LIST,
   MACRO_TIER_META,
+  buildCultivationDataPackExport,
   calculateRenormalizedLocalStats,
+  formatPathTitle,
+  formatRealmTitle,
   getFogOfKnowledgeHorizon,
+  serializeCultivationDataPackJson,
 } from '../game/cultivationMath';
 import type {
   AnyCultivationPath,
   CultivationEra,
+  CultivationNomenclaturePreset,
   CultivationRealmDef,
   DaoValidationDoctrine,
+  PlayerCultivationState,
 } from '../types/cultivation';
 
 interface CultivationRealmAtlasProps {
@@ -30,6 +47,8 @@ interface CultivationRealmAtlasProps {
   onEraFilterChange: (era: CultivationEra | 'all') => void;
   selectedDoctrine: DaoValidationDoctrine;
   onSelectDoctrine?: (doctrine: DaoValidationDoctrine) => void;
+  nomenclaturePreset?: CultivationNomenclaturePreset;
+  cultivation?: PlayerCultivationState;
 }
 
 export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
@@ -42,13 +61,60 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
   onEraFilterChange,
   selectedDoctrine,
   onSelectDoctrine,
+  nomenclaturePreset = 'bilingual',
+  cultivation,
 }) => {
   const [revealAllCodex, setRevealAllCodex] = useState(false);
+  const [showExportDrawer, setShowExportDrawer] = useState(false);
+  const [exportScope, setExportScope] = useState<'active_path' | 'all_paths' | 'full_snapshot'>(
+    'all_paths'
+  );
+  const [copiedJson, setCopiedJson] = useState(false);
+
   const pathMeta = ALL_PATHS_META[path];
   const horizon = getFogOfKnowledgeHorizon(highestGlobalRealmIndex);
   const filteredRealms = realms.filter((r) => eraFilter === 'all' || r.era === eraFilter);
   const doctrines = Object.values(DAO_VALIDATION_DOCTRINES);
   const isQuasiSageUnlocked = highestGlobalRealmIndex >= 36; // I17+
+
+  const exportPack = useMemo(() => {
+    if (!showExportDrawer) return null;
+    return buildCultivationDataPackExport({
+      scope: exportScope,
+      activePath: path,
+      preset: nomenclaturePreset,
+      cultivation,
+    });
+  }, [showExportDrawer, exportScope, path, nomenclaturePreset, cultivation]);
+
+  const exportJsonText = useMemo(
+    () => (exportPack ? serializeCultivationDataPackJson(exportPack) : ''),
+    [exportPack]
+  );
+
+  const handleCopyJson = async () => {
+    if (!exportJsonText) return;
+    try {
+      await navigator.clipboard.writeText(exportJsonText);
+      setCopiedJson(true);
+      setTimeout(() => setCopiedJson(false), 2000);
+    } catch {
+      setCopiedJson(false);
+    }
+  };
+
+  const handleDownloadJson = () => {
+    if (!exportJsonText) return;
+    const blob = new Blob([exportJsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `voxel-realms-cultivation-${exportScope}-${nomenclaturePreset}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-4">
@@ -57,7 +123,8 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
           <h3 className="text-base font-bold text-white flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-amber-400" />
             <span>
-              Planar Cosmic Atlas — 60 {pathMeta.name} Major Realms × 15 Sub-Realms (900 Stages)
+              Planar Cosmic Atlas — 60 {formatPathTitle(pathMeta, nomenclaturePreset)} Realms × 15
+              Sub-Realms (900 Stages)
             </span>
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -68,8 +135,21 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
         <div className="flex gap-1.5 flex-wrap shrink-0 items-center">
           <button
             type="button"
+            onClick={() => setShowExportDrawer((prev) => !prev)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 border whitespace-nowrap shrink-0 ${
+              showExportDrawer
+                ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                : 'bg-slate-900 hover:bg-slate-700 text-emerald-300 border-emerald-500/40'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export JSON
+          </button>
+
+          <button
+            type="button"
             onClick={() => setRevealAllCodex((prev) => !prev)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 border whitespace-nowrap shrink-0 ${
               revealAllCodex
                 ? 'bg-indigo-600 border-indigo-400 text-white'
                 : 'bg-slate-900 hover:bg-slate-700 text-cyan-300 border-cyan-500/40'
@@ -82,7 +162,7 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
           <button
             type="button"
             onClick={() => onEraFilterChange('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               eraFilter === 'all'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700'
@@ -98,7 +178,7 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
                 type="button"
                 key={eraKey}
                 onClick={() => onEraFilterChange(eraKey)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-amber-500 text-slate-950'
                     : 'bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700'
@@ -110,6 +190,80 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
           })}
         </div>
       </div>
+
+      {/* Exportable Bilingual JSON Cultivation Data Pack Drawer */}
+      {showExportDrawer && exportPack && (
+        <div
+          data-testid="cultivation-json-export-drawer"
+          className="p-4 rounded-xl bg-slate-950/90 border border-emerald-500/40 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-emerald-200">
+                Export Bilingual Cultivation Data Pack (JSON)
+              </h4>
+              <p className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
+                {exportPack.paths.length} Path{exportPack.paths.length > 1 ? 's' : ''} ·{' '}
+                {(exportPack.paths.length * 60 * 15).toLocaleString()} Named Stages ·{' '}
+                {(new Blob([exportJsonText]).size / 1024).toFixed(1)} KB · Schema{' '}
+                {exportPack.schemaVersion}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'active_path', label: 'Active Path' },
+                  { id: 'all_paths', label: 'All 12 Paths' },
+                  { id: 'full_snapshot', label: 'Full Snapshot' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  type="button"
+                  key={opt.id}
+                  onClick={() => setExportScope(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
+                    exportScope === opt.id
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-semibold'
+                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-300 max-h-40 overflow-auto">
+            {exportJsonText.slice(0, 1400)}
+            {exportJsonText.length > 1400
+              ? '\n  ... (truncated preview — download full JSON below)'
+              : ''}
+          </pre>
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleCopyJson}
+              className="px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copiedJson ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              {copiedJson ? 'Copied JSON' : 'Copy JSON'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadJson}
+              className="px-4 py-2 min-h-[40px] rounded-lg text-xs font-bold bg-emerald-400 hover:bg-emerald-300 text-slate-950 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download JSON
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Macro-Tier Summary Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -269,11 +423,22 @@ export const CultivationRealmAtlas: React.FC<CultivationRealmAtlasProps> = ({
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs font-bold text-amber-400 tabular-nums">
-                      {r.realmCode}
-                    </span>
-                    <span className="text-sm font-bold text-white">{r.name}</span>
-                    <span className="text-xs font-mono text-slate-400">({r.chineseName})</span>
+                    {(() => {
+                      const title = formatRealmTitle(r, nomenclaturePreset);
+                      return (
+                        <>
+                          <span className="font-mono text-xs font-bold text-amber-400 tabular-nums">
+                            {r.realmCode}
+                          </span>
+                          <span className="text-sm font-bold text-white">{title.primary}</span>
+                          {title.secondary && (
+                            <span className="text-xs font-mono text-slate-400">
+                              ({title.secondary})
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                     <span className="text-[11px] font-mono text-slate-400">· {r.subArc}</span>
                     {isCurrent && (
                       <span className="text-[11px] font-mono font-bold text-amber-300">

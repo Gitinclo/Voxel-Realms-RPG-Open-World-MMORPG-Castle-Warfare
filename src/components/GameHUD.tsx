@@ -65,6 +65,7 @@ interface GameHUDProps {
   onOpenWeather?: () => void;
   cultivationRealmName?: string;
   cultivationLayer?: number;
+  cultivationLifespanLabel?: string;
   onOpenCultivation: () => void;
   onOpenWorldAI?: () => void;
   onOpenCastle: () => void;
@@ -144,6 +145,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenWeather,
   cultivationRealmName = 'M01 Qi Sensing',
   cultivationLayer = 1,
+  cultivationLifespanLabel,
   onOpenCultivation,
   onOpenWorldAI,
   onOpenCastle,
@@ -346,8 +348,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     sound.playSwing();
                     onOpenCultivation();
                   }}
-                  className={`${hc.badgeText} rounded-md bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-400/40 font-mono font-bold flex items-center gap-1 transition-colors cursor-pointer max-w-[165px] sm:max-w-none`}
-                  title="Open Cultivation Cave Abode & Dantian"
+                  className={`${hc.badgeText} rounded-md bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-400/40 font-mono font-bold flex items-center gap-1 transition-colors cursor-pointer max-w-[195px] sm:max-w-none`}
+                  title={
+                    cultivationLifespanLabel
+                      ? `Open Cultivation Cave Abode & Dantian · ${cultivationLifespanLabel}`
+                      : 'Open Cultivation Cave Abode & Dantian'
+                  }
                 >
                   <Sparkles className={`${hc.badgeIcon} text-amber-400 shrink-0`} />
                   <span className="truncate tabular-nums">

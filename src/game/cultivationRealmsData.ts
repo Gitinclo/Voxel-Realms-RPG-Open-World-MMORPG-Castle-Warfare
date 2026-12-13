@@ -15,6 +15,32 @@ import type {
   SpecialtyCultivationPath,
 } from '../types/cultivation';
 
+import {
+  CLEAN_ENGLISH_LUOSHU_TITLES,
+  CRAFT_LAW_LAYER_NAMES,
+  CRAFT_LAW_PATH_LIST,
+  CRAFT_LAW_PATHS_META,
+  CRAFT_LAW_PREFIX_TABLES,
+  CLASSIC_FOUR_PATH_LIST,
+  LINEAGE_SPECIALTY_PATH_LIST,
+  formatLayerTitle,
+  formatPathTitle,
+  formatRealmTitle,
+  getCleanEnglishRealmName,
+  getPathsForFilterGroup,
+} from './cultivationCraftLawData';
+
+export {
+  CLASSIC_FOUR_PATH_LIST,
+  CRAFT_LAW_PATH_LIST,
+  LINEAGE_SPECIALTY_PATH_LIST,
+  formatLayerTitle,
+  formatPathTitle,
+  formatRealmTitle,
+  getCleanEnglishRealmName,
+  getPathsForFilterGroup,
+};
+
 export const TOTAL_MAJOR_REALMS_PER_MACRO = 20;
 export const TOTAL_MAJOR_REALMS = 60; // 20 Mortal + 20 Immortal + 20 Dao
 export const MAX_REALM_INDEX = TOTAL_MAJOR_REALMS - 1; // 59
@@ -24,7 +50,15 @@ export const LIMIT_BREAK_SUB_REALMS = 6;
 
 export const CULTIVATION_PATH_LIST: CultivationPath[] = ['qi', 'body', 'soul', 'mind', 'weapon'];
 
-export const SPECIALTY_PATH_LIST: SpecialtyCultivationPath[] = ['bloodline', 'array', 'karma'];
+export const SPECIALTY_PATH_LIST: SpecialtyCultivationPath[] = [
+  'bloodline',
+  'array',
+  'karma',
+  'alchemy',
+  'talisman',
+  'puppet',
+  'law',
+];
 
 export const ALL_CULTIVATION_PATH_LIST: AnyCultivationPath[] = [
   ...CULTIVATION_PATH_LIST,
@@ -356,6 +390,7 @@ export const PATH_LAYER_NAMES: Record<AnyCultivationPath, readonly string[]> = {
     'Origin Karma Loom',
     'Realm Peak',
   ],
+  ...CRAFT_LAW_LAYER_NAMES,
 };
 
 export const CULTIVATION_PATHS_META: Record<CultivationPath, CultivationPathMeta> = {
@@ -461,6 +496,7 @@ export const SPECIALTY_PATHS_META: Record<SpecialtyCultivationPath, CultivationP
     combatBonusDesc: 'Boosts Tribulation Survival, Pill Luck & Loot Quality',
     accentColor: '#eab308',
   },
+  ...CRAFT_LAW_PATHS_META,
 };
 
 export const ALL_PATHS_META: Record<AnyCultivationPath, CultivationPathMeta> = {
@@ -1128,6 +1164,7 @@ function buildPathRealms(
       path,
       name: entry.name,
       chineseName: entry.cn,
+      cleanEnglishName: getCleanEnglishRealmName(path, index, entry.name),
       era: slot.era,
       macroTier: slot.macroTier,
       majorRealmNumber: slot.majorRealmNumber,
@@ -3527,6 +3564,7 @@ const SPECIALTY_PREFIX_TABLES: Record<
       ['Limitless Providence Supreme', '无极气运至尊'],
     ],
   },
+  ...CRAFT_LAW_PREFIX_TABLES,
 };
 
 function buildSpecialtyRealms(path: SpecialtyCultivationPath): CultivationRealmDef[] {
@@ -3566,6 +3604,10 @@ export const WEAPON_REALMS: CultivationRealmDef[] = buildPathRealms('weapon', WE
 export const BLOODLINE_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('bloodline');
 export const ARRAY_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('array');
 export const KARMA_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('karma');
+export const ALCHEMY_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('alchemy');
+export const TALISMAN_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('talisman');
+export const PUPPET_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('puppet');
+export const LAW_REALMS: CultivationRealmDef[] = buildSpecialtyRealms('law');
 
 export const CULTIVATION_REALMS: CultivationRealmDef[] = QI_REALMS;
 
@@ -3578,6 +3620,10 @@ export const PATH_REALMS_MAP: Record<AnyCultivationPath, CultivationRealmDef[]> 
   bloodline: BLOODLINE_REALMS,
   array: ARRAY_REALMS,
   karma: KARMA_REALMS,
+  alchemy: ALCHEMY_REALMS,
+  talisman: TALISMAN_REALMS,
+  puppet: PUPPET_REALMS,
+  law: LAW_REALMS,
 };
 
 export function getRealmsForPath(path: AnyCultivationPath): CultivationRealmDef[] {
@@ -3598,7 +3644,11 @@ export function getLayerNameForPath(path: AnyCultivationPath, layer: number): st
 
 export function getLuoshuLayerMeta(layer: number): LuoshuLayerMeta {
   const clamped = Math.max(1, Math.min(TOTAL_SUB_REALMS, Math.trunc(layer)));
-  return LUOSHU_LAYERS[clamped - 1];
+  const base = LUOSHU_LAYERS[clamped - 1];
+  return {
+    ...base,
+    cleanEnglishTitle: CLEAN_ENGLISH_LUOSHU_TITLES[clamped - 1] ?? base.title,
+  };
 }
 
 export function getMacroTierForRealmIndex(realmIndex: number): MacroTierMeta {

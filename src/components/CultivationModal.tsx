@@ -20,6 +20,8 @@ import {
   Search,
   Lock,
   Crown,
+  Globe,
+  Play,
 } from 'lucide-react';
 import {
   ALL_PATHS_META,
@@ -47,9 +49,16 @@ import {
   calculateRenormalizedLocalStats,
   createTransmissionSkillScroll,
   evaluateBreakthroughAttempt,
+  evaluateLifespanStatus,
   evaluatePvPKillKarma,
+  evaluateZonePressure,
+  formatPathTitle,
+  formatRealmTitle,
+  getBreakthroughTrialForRealm,
   getCultivationAuraVisualSpec,
+  getEcologicalZoneById,
   getLayerNameForPath,
+  getPathsForFilterGroup,
   getRealmDef,
   getRealmsForPath,
   getUnlockedHybridResonanceSkills,
@@ -61,8 +70,11 @@ import {
   AnyCultivationPath,
   BreakthroughGrade,
   BreakthroughMode,
+  BreakthroughTrialOutcome,
   CultivationEra,
+  CultivationNomenclaturePreset,
   CultivationPath,
+  CultivationPathFilterGroup,
   CultivationPathProgress,
   CultivationPill,
   DaoValidationDoctrine,
@@ -81,6 +93,8 @@ import {
 } from '../game/vipSubscription';
 import { CultivationLuoshuMandala } from './CultivationLuoshuMandala';
 import { CultivationRealmAtlas } from './CultivationRealmAtlas';
+import { BreakthroughMiniTrialRunner } from './BreakthroughMiniTrialRunner';
+import { CultivationWorldZonesPanel } from './CultivationWorldZonesPanel';
 import confetti from 'canvas-confetti';
 
 interface CultivationModalProps {
@@ -119,7 +133,14 @@ interface CultivationModalProps {
 }
 
 type TabType =
-  'dantian' | 'breakthrough' | 'manuals' | 'lineage_karma' | 'codex' | 'alchemy' | 'meridians';
+  | 'dantian'
+  | 'breakthrough'
+  | 'world_zones'
+  | 'manuals'
+  | 'lineage_karma'
+  | 'codex'
+  | 'alchemy'
+  | 'meridians';
 
 const ERA_THEMES: Record<
   CultivationEra,
@@ -212,6 +233,34 @@ const PATH_STYLES: Record<
     button: 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-amber-500/20',
     sphereBorder: 'border-amber-400 shadow-[0_0_30px_rgba(234,179,8,0.35)]',
   },
+  alchemy: {
+    activeCard: 'bg-green-950/45 border-green-400 text-green-100 shadow-md shadow-green-500/15',
+    badge: 'bg-green-500/20 text-green-300 border-green-400/40',
+    bar: 'from-green-500 via-emerald-400 to-lime-300',
+    button: 'bg-green-400 hover:bg-green-300 text-slate-950 shadow-green-500/20',
+    sphereBorder: 'border-green-400 shadow-[0_0_30px_rgba(34,197,94,0.35)]',
+  },
+  talisman: {
+    activeCard: 'bg-yellow-950/45 border-yellow-400 text-yellow-100 shadow-md shadow-yellow-500/15',
+    badge: 'bg-yellow-500/20 text-yellow-300 border-yellow-400/40',
+    bar: 'from-amber-500 via-yellow-400 to-orange-400',
+    button: 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow-yellow-500/20',
+    sphereBorder: 'border-yellow-400 shadow-[0_0_30px_rgba(245,158,11,0.35)]',
+  },
+  puppet: {
+    activeCard: 'bg-slate-800/80 border-slate-400 text-slate-100 shadow-md shadow-slate-500/15',
+    badge: 'bg-slate-500/20 text-slate-200 border-slate-400/40',
+    bar: 'from-slate-400 via-zinc-300 to-sky-300',
+    button: 'bg-slate-300 hover:bg-slate-200 text-slate-950 shadow-slate-400/20',
+    sphereBorder: 'border-slate-400 shadow-[0_0_30px_rgba(148,163,184,0.35)]',
+  },
+  law: {
+    activeCard: 'bg-indigo-950/55 border-sky-400 text-sky-100 shadow-md shadow-sky-500/15',
+    badge: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
+    bar: 'from-sky-400 via-indigo-400 to-fuchsia-400',
+    button: 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-sky-500/20',
+    sphereBorder: 'border-sky-400 shadow-[0_0_30px_rgba(56,189,248,0.35)]',
+  },
 };
 
 export const CultivationModal: React.FC<CultivationModalProps> = ({
@@ -238,6 +287,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   onClose,
 }) => {
   const [selectedPath, setSelectedPath] = useState<AnyCultivationPath>('qi');
+  const [pathFilterGroup, setPathFilterGroup] = useState<CultivationPathFilterGroup>('all');
   const [activeTab, setActiveTab] = useState<TabType>('dantian');
   const [selectedPillForBreakthrough, setSelectedPillForBreakthrough] = useState<string | null>(
     null
@@ -245,10 +295,26 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   const [breakthroughNotice, setBreakthroughNotice] = useState<string | null>(null);
   const [isTribulationModalOpen, setIsTribulationModalOpen] = useState<boolean>(false);
   const [tribulationStrikesDone, setTribulationStrikesDone] = useState<number>(0);
+  const [isTrialRunnerOpen, setIsTrialRunnerOpen] = useState<boolean>(false);
+  const [activeTrialOutcome, setActiveTrialOutcome] = useState<BreakthroughTrialOutcome | null>(
+    null
+  );
   const [codexEraFilter, setCodexEraFilter] = useState<CultivationEra | 'all'>('mortal');
   const [manualPathFilter, setManualPathFilter] = useState<CultivationPath | 'all'>('all');
   const [suppressionTargetRealm, setSuppressionTargetRealm] = useState<number>(0);
   const [lineageNotice, setLineageNotice] = useState<string | null>(null);
+
+  const nomenclaturePreset: CultivationNomenclaturePreset =
+    cultivation.nomenclaturePreset ?? 'bilingual';
+
+  const handleChangeNomenclature = (preset: CultivationNomenclaturePreset) => {
+    if (!onUpdateCultivation) return;
+    onUpdateCultivation((prev) => ({
+      ...prev,
+      nomenclaturePreset: preset,
+    }));
+    sound.playSwing();
+  };
 
   const isCorePath = (p: AnyCultivationPath): p is CultivationPath =>
     CULTIVATION_PATH_LIST.includes(p as CultivationPath);
@@ -398,10 +464,13 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
       mindBonusPct: mindBonuses.breakthroughBonusPct,
       manualBonusPct:
         activeManualSummary.breakthroughBoostPct + veteranScrollBonuses.breakthroughSuccessBonusPct,
+      trialBonusPct: activeTrialOutcome?.bonusChancePct ?? 0,
+      trialGradeSteps: activeTrialOutcome?.gradeSteps ?? 0,
       path: selectedPath,
       mode,
       isGodImmune,
     });
+    setActiveTrialOutcome(null);
 
     if (evaluation.needsTribulation) {
       setIsTribulationModalOpen(true);
@@ -447,31 +516,53 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
   };
 
   const weatherConf = WEATHER_CONFIGS[weather] || WEATHER_CONFIGS.clear;
+  const currentRealmTitle = formatRealmTitle(currentRealm, nomenclaturePreset);
+  const nextMajorRealmTitle = nextMajorRealmDef
+    ? formatRealmTitle(nextMajorRealmDef, nomenclaturePreset)
+    : null;
+  const lifespanEval = evaluateLifespanStatus(
+    fourPathSynergy.highestRealmIndex,
+    cultivation.lifespan,
+    cultivation.specialtyPaths?.alchemy?.realmIndex ?? 0
+  );
+  const activeEcoZone = getEcologicalZoneById(cultivation.activeEcologicalZoneId);
+  const activeZonePressure = evaluateZonePressure(
+    fourPathSynergy.highestRealmIndex,
+    activeEcoZone,
+    cultivation.specialtyPaths?.law?.realmIndex ?? 0
+  );
+  const visiblePaths = getPathsForFilterGroup(pathFilterGroup);
+  const visibleCorePaths = CULTIVATION_PATH_LIST.filter((p) => visiblePaths.includes(p));
+  const visibleSpecialtyPaths = SPECIALTY_PATH_LIST.filter((p) => visiblePaths.includes(p));
+  const assignedTrialSpec = getBreakthroughTrialForRealm(pathProgress.realmIndex);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="relative w-full max-w-5xl bg-slate-900 border-2 border-amber-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
         {/* Header */}
         <div
-          className={`shrink-0 relative px-4 sm:px-6 py-3.5 bg-gradient-to-r ${eraTheme.bg} border-b ${eraTheme.border} flex items-center justify-between`}
+          className={`shrink-0 relative px-4 sm:px-6 py-3.5 bg-gradient-to-r ${eraTheme.bg} border-b ${eraTheme.border} flex items-center justify-between gap-3`}
         >
-          <div className="flex items-center gap-3">
-            <span className="text-3xl p-2 rounded-2xl bg-slate-950/80 border border-amber-500/40 shadow-inner">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-3xl p-2 rounded-2xl bg-slate-950/80 border border-amber-500/40 shadow-inner shrink-0">
               {currentRealm.icon}
             </span>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className={`text-[11px] px-2 py-0.5 rounded-md font-mono font-bold border ${pathStyle.badge}`}
-                >
-                  {pathMeta.name}
+                <span className="text-xs font-mono font-semibold text-amber-300">
+                  {formatPathTitle(pathMeta, nomenclaturePreset)}
                 </span>
-                <h2 className="text-base sm:text-xl font-bold font-cinzel text-amber-100 flex items-center gap-2">
+                <span aria-hidden="true" className="text-slate-500">
+                  ·
+                </span>
+                <h2 className="text-base sm:text-xl font-bold font-cinzel text-amber-100 flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-amber-400 text-sm">{currentRealm.realmCode}</span>
-                  <span>{currentRealm.name}</span>
-                  <span className="text-xs font-mono text-slate-300">
-                    ({currentRealm.chineseName})
-                  </span>
+                  <span>{currentRealmTitle.primary}</span>
+                  {currentRealmTitle.secondary && (
+                    <span className="text-xs font-mono text-slate-300">
+                      ({currentRealmTitle.secondary})
+                    </span>
+                  )}
                 </h2>
                 <span className="text-xs font-mono font-bold text-amber-300 tabular-nums">
                   · L{pathProgress.layer}/15 ({currentLayerName})
@@ -484,19 +575,66 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                   x Multi-Path Power
                 </span>
               </div>
-              <p className="text-xs text-amber-200/80 mt-0.5 tabular-nums">
-                {eraTheme.label} · {localStatSpec.energyUnit}:{' '}
-                <span className="font-mono text-emerald-300 font-semibold">
-                  {localStatSpec.effectiveLocalStat.toLocaleString()}
-                </span>{' '}
-                · Secluded{' '}
-                <span className="font-mono text-sky-300">{cultivation.secludedYears}y</span>
+              <p className="text-xs text-amber-200/80 mt-0.5 tabular-nums flex items-center gap-2 flex-wrap">
+                <span>{eraTheme.label}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {localStatSpec.energyUnit}:{' '}
+                  <strong className="font-mono text-emerald-300">
+                    {localStatSpec.effectiveLocalStat.toLocaleString()}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-sky-300">
+                  {lifespanEval.mode === 'dao_eternal'
+                    ? 'Eternal Dao'
+                    : lifespanEval.mode === 'immortal_five_decays'
+                      ? `Five Decays ${lifespanEval.decayStacks}/5`
+                      : `Lifespan ${lifespanEval.ageYears}/${lifespanEval.maxLifespanYears}y`}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-amber-200">
+                  {nomenclaturePreset === 'english'
+                    ? activeEcoZone.cleanEnglishName
+                    : activeEcoZone.name}{' '}
+                  ({activeZonePressure.effectiveEnergyMult.toFixed(1)}x)
+                </span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-700 text-xs font-mono text-emerald-300 tabular-nums">
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Nomenclature Preset Switcher */}
+            <div
+              className="hidden md:flex items-center p-0.5 rounded-lg bg-slate-950/85 border border-slate-700"
+              role="group"
+              aria-label="Nomenclature preset"
+            >
+              <button
+                type="button"
+                onClick={() => handleChangeNomenclature('bilingual')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  nomenclaturePreset === 'bilingual'
+                    ? 'bg-amber-400 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                EN + 汉字
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeNomenclature('english')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  nomenclaturePreset === 'english'
+                    ? 'bg-amber-400 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                English
+              </button>
+            </div>
+
+            <div className="hidden lg:flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-700 text-xs font-mono text-emerald-300 tabular-nums">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />+{formatBigInt(passiveRate)}{' '}
               {pathMeta.energyName}/s
               {catchUpAuraMult > 1 && (
@@ -505,7 +643,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
             </div>
             <button
               onClick={onClose}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer"
               aria-label="Close modal"
             >
               <X className="w-6 h-6" />
@@ -513,86 +651,131 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
           </div>
         </div>
 
-        {/* MULTI-PATH SELECTOR: 5 CORE PATHS (Qi / Body / Soul / Mind / Weapon) + 3 SPECIALTY PATHS */}
+        {/* MULTI-PATH SELECTOR: 12 PATHS WITH VIEW FILTER (Classic 4 / Core+Specialty / Craft&Law / All 12) */}
         <div className="shrink-0 bg-slate-950/90 border-b border-slate-800 px-4 sm:px-6 py-2.5 space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            {CULTIVATION_PATH_LIST.map((pathKey) => {
-              const meta = CULTIVATION_PATH_META[pathKey];
-              const prog = getPathProgress(pathKey);
-              const realmDef = getRealmDef(pathKey, prog.realmIndex);
-              const isSelected = selectedPath === pathKey;
-              const style = PATH_STYLES[pathKey];
-
-              return (
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900 border border-slate-800">
+              {(
+                [
+                  { id: 'all', label: 'All 12 Paths' },
+                  { id: 'classic_4', label: 'Classic 4' },
+                  { id: 'core_specialty', label: 'Core + Specialty (8)' },
+                  { id: 'craft_law', label: 'Craft & Law (4)' },
+                ] as const
+              ).map((grp) => (
                 <button
                   type="button"
-                  key={pathKey}
-                  onClick={() => {
-                    setSelectedPath(pathKey);
-                    setBreakthroughNotice(null);
-                    sound.playSwing();
-                  }}
-                  className={`p-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                    isSelected
-                      ? style.activeCard
-                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                  key={grp.id}
+                  onClick={() => setPathFilterGroup(grp.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    pathFilterGroup === grp.id
+                      ? 'bg-slate-700 text-white font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xl shrink-0">{meta.icon}</span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold font-cinzel truncate">{meta.name}</div>
-                      <div className="text-[11px] font-mono text-slate-300 truncate">
-                        {realmDef.realmCode} {realmDef.name}
+                  {grp.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex md:hidden items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  handleChangeNomenclature(
+                    nomenclaturePreset === 'bilingual' ? 'english' : 'bilingual'
+                  )
+                }
+                className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-slate-900 border border-slate-700 text-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {nomenclaturePreset === 'bilingual' ? 'Preset: EN + 汉字' : 'Preset: English'}
+              </button>
+            </div>
+          </div>
+
+          {visibleCorePaths.length > 0 && (
+            <div
+              className={`grid grid-cols-2 sm:grid-cols-3 ${visibleCorePaths.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5'} gap-2`}
+            >
+              {visibleCorePaths.map((pathKey) => {
+                const meta = CULTIVATION_PATH_META[pathKey];
+                const prog = getPathProgress(pathKey);
+                const realmDef = getRealmDef(pathKey, prog.realmIndex);
+                const realmTitle = formatRealmTitle(realmDef, nomenclaturePreset);
+                const isSelected = selectedPath === pathKey;
+                const style = PATH_STYLES[pathKey];
+
+                return (
+                  <button
+                    type="button"
+                    key={pathKey}
+                    onClick={() => {
+                      setSelectedPath(pathKey);
+                      setBreakthroughNotice(null);
+                      sound.playSwing();
+                    }}
+                    className={`p-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                      isSelected
+                        ? style.activeCard
+                        : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xl shrink-0">{meta.icon}</span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold font-cinzel truncate">{meta.name}</div>
+                        <div className="text-[11px] font-mono text-slate-300 truncate">
+                          {realmDef.realmCode} {realmTitle.primary}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border shrink-0 tabular-nums ${style.badge}`}
+                    <span className="text-[11px] font-mono font-bold text-slate-200 shrink-0 tabular-nums">
+                      L{prog.layer}/15
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Specialty, Craft & Law Paths Strip (Bloodline / Array / Karma / Alchemy / Talisman / Puppet / Law) */}
+          {visibleSpecialtyPaths.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-mono text-slate-400 font-semibold mr-1">
+                {pathFilterGroup === 'craft_law' ? 'Craft & Law:' : 'Specialty & Craft:'}
+              </span>
+              {visibleSpecialtyPaths.map((spKey) => {
+                const meta = ALL_PATHS_META[spKey];
+                const awakened = Boolean(cultivation.specialtyPaths?.[spKey]);
+                const prog = getPathProgress(spKey);
+                const realmDef = getRealmDef(spKey, prog.realmIndex);
+                const isSelected = selectedPath === spKey;
+
+                return (
+                  <button
+                    type="button"
+                    key={spKey}
+                    onClick={() => {
+                      setSelectedPath(spKey);
+                      setBreakthroughNotice(null);
+                      sound.playSwing();
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-all flex items-center gap-1.5 cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
+                      isSelected
+                        ? PATH_STYLES[spKey].activeCard
+                        : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
                   >
-                    L{prog.layer}/15
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Specialty Paths Strip (Bloodline / Array & Formation / Karma & Destiny) */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
-              Specialty Paths:
-            </span>
-            {SPECIALTY_PATH_LIST.map((spKey) => {
-              const meta = ALL_PATHS_META[spKey];
-              const awakened = Boolean(cultivation.specialtyPaths?.[spKey]);
-              const prog = getPathProgress(spKey);
-              const realmDef = getRealmDef(spKey, prog.realmIndex);
-              const isSelected = selectedPath === spKey;
-
-              return (
-                <button
-                  type="button"
-                  key={spKey}
-                  onClick={() => {
-                    setSelectedPath(spKey);
-                    setBreakthroughNotice(null);
-                    sound.playSwing();
-                  }}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${
-                    isSelected
-                      ? PATH_STYLES[spKey].activeCard
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  <span>{meta.icon}</span>
-                  <span className="font-semibold">{meta.name}</span>
-                  <span className="text-[10px] text-slate-300">
-                    {awakened ? `${realmDef.realmCode} L${prog.layer}/15` : 'M01 · Awaken'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span>{meta.icon}</span>
+                    <span className="font-semibold">{meta.name}</span>
+                    <span className="text-[10px] text-slate-300">
+                      {awakened ? `${realmDef.realmCode} L${prog.layer}/15` : 'M01 · Awaken'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Tab Navigation */}
@@ -603,6 +786,11 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
               id: 'breakthrough',
               label: `Luoshu 15-Layer (L${pathProgress.layer}/15)`,
               icon: Zap,
+            },
+            {
+              id: 'world_zones',
+              label: 'Zones, Lifespan & Secret Realms',
+              icon: Globe,
             },
             {
               id: 'manuals',
@@ -995,6 +1183,9 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                 lastBreakthroughGrade={pathProgress.lastBreakthroughGrade}
                 spiritStones={cultivation.spiritStones ?? 0n}
                 onRecastFoundation={handleRecastFoundation}
+                nomenclaturePreset={nomenclaturePreset}
+                activeTrialOutcome={activeTrialOutcome}
+                onStartTrial={() => setIsTrialRunnerOpen(true)}
               />
 
               {/* Breakthrough Attempt Card */}
@@ -1004,8 +1195,8 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                     <h4 className="text-base font-bold text-white flex items-center gap-2 font-cinzel">
                       <Zap className="w-5 h-5 text-amber-400" />
                       {pathProgress.layer >= TOTAL_SUB_REALMS
-                        ? nextMajorRealmDef
-                          ? `Ascend to ${nextMajorRealmDef.realmCode} ${nextMajorRealmDef.name}`
+                        ? nextMajorRealmDef && nextMajorRealmTitle
+                          ? `Ascend to ${nextMajorRealmDef.realmCode} ${nextMajorRealmTitle.primary}`
                           : `${pathMeta.name} Limitless Peak Reached`
                         : canAscendMajor
                           ? `Choice Unlocked: Push Extreme L${pathProgress.layer + 1}/15 or Ascend Major Realm`
@@ -1013,14 +1204,14 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                     </h4>
                     <p className="text-xs text-slate-400 mt-0.5">
                       {canAscendMajor
-                        ? `Core Layer 9 achieved! You may immediately ascend to ${nextMajorRealmDef?.realmCode} ${nextMajorRealmDef?.name}, or push Extreme Layers 10–15 for permanent +5% Dao Foundation each.`
+                        ? `Core Layer 9 achieved! You may immediately ascend to ${nextMajorRealmDef?.realmCode} ${nextMajorRealmTitle?.primary}, or push Extreme Layers 10–15 for permanent +5% Dao Foundation each.`
                         : `Condense ${pathMeta.energyName} inside your ${pathMeta.vesselName} to advance to the next sub-realm.`}
                     </p>
                   </div>
 
-                  <div className="text-right tabular-nums">
+                  <div className="text-right tabular-nums flex flex-col items-end gap-1.5">
                     <div className="text-xs text-slate-400">
-                      Success Probability (incl. Mind & Manual)
+                      Success Probability (incl. Mind, Manual & Trial)
                     </div>
                     <div className="text-lg font-bold font-mono text-emerald-400">
                       {Math.min(
@@ -1032,6 +1223,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                             : 82) +
                           mindBonuses.breakthroughBonusPct +
                           activeManualSummary.breakthroughBoostPct +
+                          (activeTrialOutcome?.bonusChancePct ?? 0) +
                           (selectedPillForBreakthrough
                             ? CULTIVATION_PILLS.find((p) => p.id === selectedPillForBreakthrough)
                                 ?.successRateBoostPct || 0
@@ -1040,9 +1232,23 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                       %
                       <span className="text-xs text-purple-300 ml-1">
                         (+{mindBonuses.breakthroughBonusPct}% Mind · +
-                        {activeManualSummary.breakthroughBoostPct}% Manual)
+                        {activeManualSummary.breakthroughBoostPct}% Manual
+                        {activeTrialOutcome
+                          ? ` · +${activeTrialOutcome.bonusChancePct}% Trial`
+                          : ''}
+                        )
                       </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsTrialRunnerOpen(true)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {activeTrialOutcome
+                        ? `Trial Armed (+${activeTrialOutcome.bonusChancePct}%) · Replay`
+                        : 'Play Breakthrough Trial'}
+                    </button>
                   </div>
                 </div>
 
@@ -1146,6 +1352,17 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB 2.2: STATIC ECOLOGICAL ZONES, LIFESPAN / FIVE DECAYS & SECRET REALMS */}
+          {activeTab === 'world_zones' && (
+            <CultivationWorldZonesPanel
+              cultivation={cultivation}
+              activePath={selectedPath}
+              highestGlobalRealmIndex={fourPathSynergy.highestRealmIndex}
+              nomenclaturePreset={nomenclaturePreset}
+              onUpdateCultivation={onUpdateCultivation}
+            />
           )}
 
           {/* TAB 2.5: ANCIENT CULTIVATION MANUALS INVENTORY & PAVILION */}
@@ -1475,6 +1692,8 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
               onEraFilterChange={setCodexEraFilter}
               selectedDoctrine={cultivation.daoValidationDoctrine ?? 'force'}
               onSelectDoctrine={handleSelectDaoDoctrine}
+              nomenclaturePreset={nomenclaturePreset}
+              cultivation={cultivation}
             />
           )}
 
@@ -2541,6 +2760,28 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
               </button>
             </div>
           </div>
+        )}
+
+        {/* Interactive Breakthrough Mini-Trial Runner Overlay */}
+        {isTrialRunnerOpen && (
+          <BreakthroughMiniTrialRunner
+            realmIndex={pathProgress.realmIndex}
+            layer={pathProgress.layer}
+            assignedTrial={assignedTrialSpec}
+            nomenclaturePreset={nomenclaturePreset}
+            onComplete={(result) => {
+              setActiveTrialOutcome(result);
+              setIsTrialRunnerOpen(false);
+              setBreakthroughNotice(result.summary);
+              if (onUpdateCultivation) {
+                onUpdateCultivation((prev) => ({
+                  ...prev,
+                  completedTrialCount: (prev.completedTrialCount ?? 0) + 1,
+                }));
+              }
+            }}
+            onClose={() => setIsTrialRunnerOpen(false)}
+          />
         )}
       </div>
     </div>
