@@ -20,7 +20,7 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           stale-issue-message: >
             This issue has had no activity for 45 days and has been marked stale.
-            Please comment with updated reproduction logs (`v1.5.0+`) within 14 days
+            Please comment with updated reproduction logs (`v1.6.0+`) within 14 days
             or it will be closed automatically.
           stale-pr-message: >
             This pull request has had no activity for 30 days. Please rebase onto

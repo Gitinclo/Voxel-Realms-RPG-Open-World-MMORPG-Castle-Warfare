@@ -214,6 +214,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     antiCheatSanitizedWrites: 0,
     antiCheatStrikeLockouts: 0,
     chargeSafeBlocks: 0,
+    coordinationErrors: 0,
   };
   let shuttingDown = false;
   const peers = new Map<string, ConnectedSiegePeer>();
@@ -564,7 +565,11 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
     }
 
     // Hydrate remote Redis revocation state before synchronous route handlers check sessions.
-    if (coordinationStore.backendKind === 'redis_rest' && req.path.startsWith('/api/')) {
+    // On privileged routes or staff sessions, fail closed (HTTP 503) if Redis cannot confirm status.
+    if (
+      coordinationStore.backendKind === 'redis_rest' &&
+      (req.path.startsWith('/api/') || req.path === '/metrics')
+    ) {
       const token = extractSessionTokenFromHeaders({
         cookieHeader: req.headers.cookie,
         authorizationHeader: req.headers.authorization,
@@ -577,10 +582,48 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
           allowGodMode: options.securityConfig.allowProductionGodMode,
         });
         if (resolved.authenticated) {
+          const isPrivilegedTarget =
+            req.path.startsWith('/api/admin/') ||
+            req.path === '/api/ops/readiness' ||
+            req.path === '/metrics' ||
+            resolved.session.permissions.canAccessGmConsole;
           void coordinationStore
-            .isSessionRevokedAsync(resolved.session.sessionId)
-            .then(() => next())
-            .catch(() => next());
+            .checkSessionRevocationAsync(resolved.session.sessionId)
+            .then((check) => {
+              if (check.degraded) {
+                opsCounters.coordinationErrors += 1;
+                if (isPrivilegedTarget) {
+                  appendAuditEntry(
+                    createAuditEntry({
+                      eventType: 'AUTHZ_DENIED',
+                      actorEmail: resolved.session.email,
+                      actorRole: resolved.session.role,
+                      outcome: 'denied',
+                      detail: `Fail-closed on ${req.method} ${req.path}: Redis revocation store degraded (${check.error ?? 'unavailable'})`,
+                    })
+                  );
+                  res.status(503).json({
+                    ok: false,
+                    error:
+                      'Session revocation store is temporarily unavailable; privileged access is paused fail-closed.',
+                  });
+                  return;
+                }
+              }
+              next();
+            })
+            .catch(() => {
+              opsCounters.coordinationErrors += 1;
+              if (isPrivilegedTarget) {
+                res.status(503).json({
+                  ok: false,
+                  error:
+                    'Session revocation store is temporarily unavailable; privileged access is paused fail-closed.',
+                });
+                return;
+              }
+              next();
+            });
           return;
         }
       }

@@ -1773,3 +1773,45 @@ export function buildVoxelChunkDebugGridSnapshot(params: {
     rawKeys: uniqueRawKeys,
   };
 }
+
+/**
+ * Safely disposes owned Three.js BufferGeometries and Materials within an Object3D subtree.
+ * Deduplicates shared references via Sets and preserves module-cached geometries flagged with
+ * `userData.sharedCachedGeometry = true` as well as module-level procedural CanvasTextures.
+ */
+export function disposeObject3DResources(root: THREE.Object3D): {
+  geometriesDisposed: number;
+  materialsDisposed: number;
+} {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    const candidate = obj as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+    };
+    if (candidate.geometry && !candidate.geometry.userData?.sharedCachedGeometry) {
+      geometries.add(candidate.geometry);
+    }
+    if (Array.isArray(candidate.material)) {
+      for (const mat of candidate.material) {
+        if (mat) materials.add(mat);
+      }
+    } else if (candidate.material) {
+      materials.add(candidate.material);
+    }
+  });
+
+  for (const geo of geometries) {
+    geo.dispose();
+  }
+  for (const mat of materials) {
+    mat.dispose();
+  }
+
+  return {
+    geometriesDisposed: geometries.size,
+    materialsDisposed: materials.size,
+  };
+}

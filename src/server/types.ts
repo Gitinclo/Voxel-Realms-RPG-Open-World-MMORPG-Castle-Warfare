@@ -136,6 +136,7 @@ export interface OpsCounters {
   antiCheatSanitizedWrites: number;
   antiCheatStrikeLockouts: number;
   chargeSafeBlocks: number;
+  coordinationErrors: number;
 }
 
 export interface ServerContext {

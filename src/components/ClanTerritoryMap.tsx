@@ -700,7 +700,7 @@ export const ClanTerritoryMap: React.FC<ClanTerritoryMapProps> = ({
                   : 'bg-cyan-950/90 text-cyan-300 border border-cyan-500/50'
               }`}
             >
-              <Radio className="w-3.5 h-3.5 animate-pulse" />
+              <Radio className="w-3.5 h-3.5" />
               {wsConnected ? 'LIVE 20Hz WEBSOCKET (/ws/siege)' : '20Hz AUTHORITATIVE SIEGE ENGINE'}
             </span>
             <span className="text-slate-300">

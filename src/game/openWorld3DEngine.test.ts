@@ -19,6 +19,7 @@ import {
   buildSceneBVHTrees,
   buildVoxelChunkDebugGridSnapshot,
   computeCameraRelativeGpuTransform64,
+  disposeObject3DResources,
   disposeSceneBVHTrees,
   enableOpenWorldMeshBVH,
   evaluateChunkBoundaryProximity,
@@ -523,4 +524,35 @@ test('12. buildVoxelChunkDebugGridSnapshot maps 256x256 cached sectors, player s
   const cornerCell = wideSnapshot.cells.find((c) => c.key === '-3,-3');
   assert.ok(cornerCell);
   assert.equal(cornerCell.lodLabel, 'HLOD');
+});
+
+test('13. disposeObject3DResources frees owned geometries/materials while preserving shared cached geometry', () => {
+  const root = new THREE.Group();
+  const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
+  sharedGeo.userData.sharedCachedGeometry = true;
+  let sharedDisposed = false;
+  sharedGeo.dispose = () => {
+    sharedDisposed = true;
+  };
+
+  const ownedGeo = new THREE.SphereGeometry(1, 8, 8);
+  let ownedGeoDisposed = 0;
+  ownedGeo.dispose = () => {
+    ownedGeoDisposed += 1;
+  };
+
+  const ownedMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+  let ownedMatDisposed = 0;
+  ownedMat.dispose = () => {
+    ownedMatDisposed += 1;
+  };
+
+  root.add(new THREE.Mesh(sharedGeo, ownedMat));
+  root.add(new THREE.Mesh(ownedGeo, ownedMat));
+
+  const summary = disposeObject3DResources(root);
+  assert.equal(sharedDisposed, false);
+  assert.equal(ownedGeoDisposed, 1);
+  assert.equal(ownedMatDisposed, 1);
+  assert.deepEqual(summary, { geometriesDisposed: 1, materialsDisposed: 1 });
 });

@@ -31,7 +31,7 @@
         },
         "cultivationRealmIndex": {
           "type": "integer",
-          "description": "Current Four-Path Cultivation realm index (0 to 22)."
+          "description": "Current Four-Path Cultivation realm index (0 to 59)."
         },
         "vipRank": {
           "type": "integer",
@@ -133,7 +133,7 @@
         },
         "cultivationRealmIndex": {
           "type": "integer",
-          "description": "Cultivation realm index (0 to 22)."
+          "description": "Cultivation realm index (0 to 59)."
         },
         "allianceTag": {
           "type": "string",
@@ -418,7 +418,7 @@
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Non-PII global leaderboard standings readable by verified signed-in users and writable strictly by the owning commander or admins."
+      "description": "Non-PII global leaderboard standings readable by verified signed-in users (bounded limit <= 100) and writable strictly by server/admin pipelines."
     }
   }
 }

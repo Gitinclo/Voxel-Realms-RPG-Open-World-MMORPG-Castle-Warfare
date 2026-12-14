@@ -158,6 +158,7 @@ export async function syncUserAccountDocuments(
   const garrisonTroopsWire = sanitizeTroopsWire(payload.garrisonTroopsWire);
   const discoveredCodexIds = sanitizeCodexIds(payload.discoveredCodexIds);
 
+  const normalizedEmail = user.email.slice(0, 254);
   const privatePath = `users/${user.uid}/private/account`;
   const privateRef = doc(db, 'users', user.uid, 'private', 'account');
   try {
@@ -165,14 +166,14 @@ export async function syncUserAccountDocuments(
     if (!existingPrivate.exists()) {
       await setDoc(privateRef, {
         uid: user.uid,
-        email: user.email.slice(0, 254),
+        email: normalizedEmail,
         role: 'player',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } else if (existingPrivate.data()?.email !== normalizedEmail) {
       await updateDoc(privateRef, {
-        email: user.email.slice(0, 254),
+        email: normalizedEmail,
         updatedAt: serverTimestamp(),
       });
     }
@@ -358,6 +359,14 @@ export async function publishGlobalLeaderboardEntry(
   }
 ): Promise<void> {
   if (!ID_PATTERN.test(user.uid) || user.uid.length > 128 || !user.emailVerified) {
+    return;
+  }
+
+  // Standard players synchronize leaderboards authoritatively via /api/online/leaderboard/sync.
+  // Skip direct Firestore writes for non-admin accounts so client sync never wastes read/write
+  // quota on guaranteed permission-denied rule evaluations.
+  const isBootstrappedAdmin = user.email?.toLowerCase() === 'creatergame31@gmail.com';
+  if (!isBootstrappedAdmin) {
     return;
   }
 

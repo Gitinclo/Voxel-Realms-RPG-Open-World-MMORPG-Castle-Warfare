@@ -148,6 +148,7 @@ function createChamferedBlockGeometry(
   });
   geo.center();
   geo.computeVertexNormals();
+  geo.userData.sharedCachedGeometry = true;
   geometryCache.set(key, geo);
   return geo;
 }
@@ -177,6 +178,7 @@ function createSculptedTorsoGeometry(
   const geo = new THREE.LatheGeometry(points, radialSegments);
   geo.scale(1.15, 1.0, 0.78);
   geo.computeVertexNormals();
+  geo.userData.sharedCachedGeometry = true;
   geometryCache.set(key, geo);
   return geo;
 }

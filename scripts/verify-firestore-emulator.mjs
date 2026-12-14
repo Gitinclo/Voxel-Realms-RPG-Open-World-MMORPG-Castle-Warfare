@@ -493,8 +493,28 @@ async function main() {
     `Admin leaderboard write failed: ${JSON.stringify(adminLeaderboardWrite.body)}`
   );
 
+  // 12. Oversized saveId (>64 chars) rejected by isValidShortId()
+  const oversizedSaveId = 's'.repeat(65);
+  const oversizedSave = await commitWrite({
+    docPath: `users/player_alpha_01/saves/${oversizedSaveId}`,
+    fields: {
+      ownerId: 'player_alpha_01',
+      saveId: oversizedSaveId,
+      castleLevel: 1,
+      cultivationRealmIndex: 0,
+      allianceTag: 'VXR',
+      garrisonTroopsWire: '10',
+      discoveredCodexIds: [],
+      version: 1,
+    },
+    serverTimestampFields: ['createdAt', 'updatedAt'],
+    existsPrecondition: false,
+    token: playerA,
+  });
+  assert.equal(oversizedSave.status, 403, 'Oversized saveId (>64 chars) must be denied');
+
   console.log(
-    '[FirestoreEmulator] PASS: All 11 live Firestore Rules Emulator security & progression assertions passed.'
+    '[FirestoreEmulator] PASS: All 12 live Firestore Rules Emulator security & progression assertions passed.'
   );
 }
 

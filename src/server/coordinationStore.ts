@@ -10,11 +10,18 @@ import { validateOutboundUrl } from '../game/serverHardening';
  * Defaults to bounded in-memory storage for single-instance runs and supports an optional
  * Redis REST backend (`REDIS_REST_URL` + `REDIS_REST_TOKEN`) for multi-replica deployments.
  */
+export interface RevocationCheckResult {
+  revoked: boolean;
+  degraded: boolean;
+  error?: string;
+}
+
 export interface ServerCoordinationStore {
   readonly backendKind: 'memory' | 'redis_rest';
   revokeSession(sessionId: string, ttlMs: number): Promise<void>;
   isSessionRevoked(sessionId: string): boolean;
   isSessionRevokedAsync(sessionId: string): Promise<boolean>;
+  checkSessionRevocationAsync(sessionId: string): Promise<RevocationCheckResult>;
   sweepExpired(nowMs?: number): number;
   getRevokedCount(): number;
 }
@@ -50,6 +57,10 @@ export class InMemoryCoordinationStore implements ServerCoordinationStore {
       return false;
     }
     return true;
+  }
+
+  public async checkSessionRevocationAsync(sessionId: string): Promise<RevocationCheckResult> {
+    return { revoked: this.isSessionRevoked(sessionId), degraded: false };
   }
 
   public async isSessionRevokedAsync(sessionId: string): Promise<boolean> {
@@ -118,8 +129,10 @@ export class RedisRestCoordinationStore implements ServerCoordinationStore {
     return this.localMirror.isSessionRevoked(sessionId);
   }
 
-  public async isSessionRevokedAsync(sessionId: string): Promise<boolean> {
-    if (this.localMirror.isSessionRevoked(sessionId)) return true;
+  public async checkSessionRevocationAsync(sessionId: string): Promise<RevocationCheckResult> {
+    if (this.localMirror.isSessionRevoked(sessionId)) {
+      return { revoked: true, degraded: false };
+    }
     try {
       const response = await this.fetchImpl(
         `${this.restUrl}/get/${encodeURIComponent(`voxel:revoked:${sessionId}`)}`,
@@ -128,16 +141,31 @@ export class RedisRestCoordinationStore implements ServerCoordinationStore {
           signal: AbortSignal.timeout(1_500),
         }
       );
-      if (!response.ok) return false;
+      if (!response.ok) {
+        return {
+          revoked: false,
+          degraded: true,
+          error: `Redis REST revocation lookup returned HTTP ${response.status}`,
+        };
+      }
       const body = (await response.json()) as { result?: string | null };
       if (body.result === '1') {
         await this.localMirror.revokeSession(sessionId, 60_000);
-        return true;
+        return { revoked: true, degraded: false };
       }
-      return false;
-    } catch {
-      return false;
+      return { revoked: false, degraded: false };
+    } catch (err) {
+      return {
+        revoked: false,
+        degraded: true,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
+  }
+
+  public async isSessionRevokedAsync(sessionId: string): Promise<boolean> {
+    const result = await this.checkSessionRevocationAsync(sessionId);
+    return result.revoked;
   }
 
   public sweepExpired(nowMs?: number): number {

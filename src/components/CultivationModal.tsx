@@ -848,7 +848,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
 
                 <div className="relative z-10 space-y-3.5 max-w-xl w-full">
                   <div
-                    className={`relative inline-flex items-center justify-center p-5 rounded-full bg-slate-900/90 border-2 ${pathStyle.sphereBorder} mx-auto animate-pulse`}
+                    className={`relative inline-flex items-center justify-center p-5 rounded-full bg-slate-900/90 border-2 ${pathStyle.sphereBorder} mx-auto`}
                   >
                     <span className="text-5xl select-none">{currentRealm.icon}</span>
                   </div>
@@ -2047,7 +2047,7 @@ export const CultivationModal: React.FC<CultivationModalProps> = ({
                       <span
                         className={`text-[11px] px-2.5 py-0.5 rounded-full font-mono font-bold border ${
                           karmaState.alignment === 'red_fiend'
-                            ? 'bg-rose-600/30 border-rose-400 text-rose-200 animate-pulse'
+                            ? 'bg-rose-600/30 border-rose-400 text-rose-200'
                             : karmaState.alignment === 'gold_justice'
                               ? 'bg-amber-500/20 border-amber-400 text-amber-200'
                               : 'bg-emerald-500/20 border-emerald-400 text-emerald-200'

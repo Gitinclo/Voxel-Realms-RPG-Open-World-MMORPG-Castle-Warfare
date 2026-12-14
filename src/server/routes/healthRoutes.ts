@@ -137,6 +137,9 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
       '# HELP voxel_anticheat_rejections_total Total authoritative anti-cheat command rejections.',
       '# TYPE voxel_anticheat_rejections_total counter',
       `voxel_anticheat_rejections_total ${ctx.opsCounters.antiCheatRejections}`,
+      '# HELP voxel_coordination_errors_total Total Redis REST session revocation lookup failures.',
+      '# TYPE voxel_coordination_errors_total counter',
+      `voxel_coordination_errors_total ${ctx.opsCounters.coordinationErrors}`,
       '',
     ];
 
@@ -215,6 +218,7 @@ export function registerHealthRoutes(app: Express, ctx: ServerContext): void {
         antiCheatRejections: ctx.opsCounters.antiCheatRejections,
         antiCheatSanitizedWrites: ctx.opsCounters.antiCheatSanitizedWrites,
         antiCheatStrikeLockouts: ctx.opsCounters.antiCheatStrikeLockouts,
+        coordinationErrors: ctx.opsCounters.coordinationErrors,
       },
       deploymentTopologyBoundary:
         'Single-replica Node.js authoritative server backed by a PersistentVolumeClaim (RWO) with async SHA-256 atomic persistence (.bak failover) and optional PostgreSQL ACID economy ledger. Horizontal multi-pod scaling requires migrating remaining non-ledger state to PostgreSQL and adding a Redis pub/sub adapter.',

@@ -3695,7 +3695,7 @@ export default function App() {
                   aria-hidden="true"
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     isStreamingWorldChunks
-                      ? 'bg-amber-400 animate-pulse'
+                      ? 'bg-amber-400'
                       : worldMapStreamingProgress.isComplete
                         ? 'bg-emerald-400'
                         : currentBoundaryStatus.isNearChunkEdge

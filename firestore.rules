@@ -32,6 +32,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isOwner(userId) {
       return isEmailVerified() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -167,7 +171,7 @@ service cloud.firestore {
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.saveId is string &&
-        isValidId(data.saveId) &&
+        isValidShortId(data.saveId) &&
         data.saveId == saveId &&
         data.castleLevel is int &&
         data.castleLevel >= 0 &&
@@ -213,7 +217,7 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         data.ticketId is string &&
-        isValidId(data.ticketId) &&
+        isValidShortId(data.ticketId) &&
         data.ticketId == ticketId &&
         data.ownerId is string &&
         isValidId(data.ownerId) &&
@@ -383,12 +387,12 @@ service cloud.firestore {
     }
 
     match /users/{userId}/saves/{saveId} {
-      allow get: if isValidId(userId) && isValidId(saveId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && isValidShortId(saveId) && (isOwner(userId) || isAdmin());
       allow list: if isEmailVerified() && (
         resource.data.ownerId == request.auth.uid ||
         request.auth.token.email == 'creatergame31@gmail.com'
       );
-      allow create: if isValidId(saveId) &&
+      allow create: if isValidShortId(saveId) &&
         isValidCommanderRealmSave(incoming(), userId, saveId) &&
         incoming().createdAt == request.time && (
           isAdmin() || (
@@ -398,7 +402,7 @@ service cloud.firestore {
             incoming().cultivationRealmIndex <= 5
           )
         );
-      allow update: if isValidId(saveId) &&
+      allow update: if isValidShortId(saveId) &&
         isValidCommanderRealmSave(incoming(), userId, saveId) && (
           isAdmin() || (
             isOwner(userId) &&
@@ -421,11 +425,11 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(userId) && isValidId(saveId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && isValidShortId(saveId) && (isOwner(userId) || isAdmin());
     }
 
     match /supportTickets/{ticketId} {
-      allow get: if isValidId(ticketId) && (
+      allow get: if isValidShortId(ticketId) && (
         isAdmin() || (isEmailVerified() && existing().ownerId == request.auth.uid)
       );
       allow list: if isEmailVerified() && (
@@ -433,12 +437,12 @@ service cloud.firestore {
         request.auth.token.email == 'creatergame31@gmail.com'
       );
       allow create: if isEmailVerified() &&
-        isValidId(ticketId) &&
+        isValidShortId(ticketId) &&
         isValidSupportTicket(incoming(), ticketId) &&
         incoming().ownerId == request.auth.uid &&
         incoming().status == 'open' &&
         incoming().createdAt == request.time;
-      allow update: if isValidId(ticketId) &&
+      allow update: if isValidShortId(ticketId) &&
         isValidSupportTicket(incoming(), ticketId) && (
           (isAdmin() &&
             incoming().ticketId == existing().ticketId &&
@@ -454,7 +458,7 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'message', 'updatedAt']))
         );
-      allow delete: if isAdmin() && isValidId(ticketId);
+      allow delete: if isAdmin() && isValidShortId(ticketId);
     }
 
     match /admins/{userId} {

@@ -402,7 +402,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                       >
                         {/* Animated Concentric Particle Aura Rings */}
                         <div
-                          className={`absolute inset-1 rounded-xl border ${activeSkin.ringBorderClass} opacity-60 animate-pulse`}
+                          className={`absolute inset-1 rounded-xl border ${activeSkin.ringBorderClass} opacity-60`}
                         />
                         <div
                           className={`absolute inset-2.5 rounded-full border border-dashed ${activeSkin.ringBorderClass} opacity-45 animate-spin`}

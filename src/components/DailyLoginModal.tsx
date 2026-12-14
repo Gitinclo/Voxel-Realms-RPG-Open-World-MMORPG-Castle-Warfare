@@ -256,7 +256,7 @@ export const DailyLoginModal: React.FC<DailyLoginModalProps> = ({
                           <CheckCircle2 className="w-3 h-3" /> CLAIMED
                         </span>
                       ) : isToday && evaluation.canClaimToday ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-amber-300 animate-pulse">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-amber-300">
                           <Sparkles className="w-3 h-3" /> READY TODAY
                         </span>
                       ) : (

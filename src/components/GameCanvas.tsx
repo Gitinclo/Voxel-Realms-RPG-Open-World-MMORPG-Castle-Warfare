@@ -45,6 +45,7 @@ import { sound } from '../game/audio';
 import {
   OpenWorldChunkStreamingManager,
   buildSceneBVHTrees,
+  disposeObject3DResources,
   disposeSceneBVHTrees,
   enableOpenWorldMeshBVH,
   evaluateChunkBoundaryProximity,
@@ -679,10 +680,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       Math.floor(18 / 256)
     );
 
-    // Add Castle
+    // Add Castle + cache animated spire child references (zero per-frame getObjectByName traversal)
+    const resolveCastleAnimRefs = (mesh: THREE.Group) => {
+      const spire = mesh.getObjectByName('CastleSpire') ?? null;
+      return {
+        spire,
+        outerRing: spire?.getObjectByName('CastleSpireRingOuter') ?? null,
+        innerRing: spire?.getObjectByName('CastleSpireRingInner') ?? null,
+      };
+    };
     let lastBuiltCastleLevel = propsRef.current.castleLevel;
     let castleMesh = createVoxelCastle(lastBuiltCastleLevel);
     castleMesh.position.set(0, 0, 0);
+    let castleAnimRefs = resolveCastleAnimRefs(castleMesh);
     scene.add(castleMesh);
 
     // Add Resource Nodes
@@ -708,17 +718,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     });
     scene.add(npcGroup);
 
-    // Add Player Avatar with Cultivation Aura Visual Cues
+    // Add Player Avatar with Cultivation Aura Visual Cues + cached animated child refs
+    const resolvePlayerAnimRefs = (mesh: THREE.Group) => {
+      const godFlightMount = mesh.getObjectByName('GodFlightMountGroup') ?? null;
+      const godTeleportWarp = mesh.getObjectByName('GodTeleportWarpGroup') ?? null;
+      return {
+        godFlightMount,
+        outerHalo: godFlightMount?.getObjectByName('GodFlightHaloOuter') ?? null,
+        innerHalo: godFlightMount?.getObjectByName('GodFlightHaloInner') ?? null,
+        godTeleportWarp,
+        ringH: godTeleportWarp?.getObjectByName('GodTeleportRingHorizontal') ?? null,
+        ringV: godTeleportWarp?.getObjectByName('GodTeleportRingVertical') ?? null,
+        goldenCore: mesh.getObjectByName('CultivationGoldenCore') ?? null,
+        chestCore: mesh.getObjectByName('CultivationChestCore') ?? null,
+        nascentBaby: mesh.getObjectByName('CultivationNascentBaby') ?? null,
+        divineHalos: mesh.getObjectByName('CultivationDivineHalos') ?? null,
+      };
+    };
     let lastBuiltRealm = propsRef.current.cultivationRealmIndex;
     let lastBuiltDaos = propsRef.current.masteredGreatDaos;
     let lastBuiltRedName = propsRef.current.isRedName;
-    let lastBuiltAppearanceSig = JSON.stringify(propsRef.current.playerAppearance);
+    let lastAppearanceRef = propsRef.current.playerAppearance;
+    let lastBuiltAppearanceSig = JSON.stringify(lastAppearanceRef);
     let playerMesh = createPlayerMesh(
-      propsRef.current.playerAppearance,
+      lastAppearanceRef,
       lastBuiltRealm,
       lastBuiltDaos,
       lastBuiltRedName
     );
+    let playerAnimRefs = resolvePlayerAnimRefs(playerMesh);
     const initialY =
       propsRef.current.isFlying && propsRef.current.flightPermission?.allowed
         ? propsRef.current.flightTargetAltitude || GOD_FLIGHT_SPEC.defaultCruiseAltitude
@@ -906,6 +934,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (document.hidden) {
         clearAllKeys();
         chunkStreamer.disposeAll();
+        lastStreamedChunkKey = '';
         renderer.renderLists.dispose();
       }
     };
@@ -954,6 +983,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       isContextLost = true;
       clearAllKeys();
       chunkStreamer.disposeAll();
+      lastStreamedChunkKey = '';
       renderer.renderLists.dispose();
     };
     const onWebGlContextRestored = () => {
@@ -1173,13 +1203,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         postProfile.rimLightShaderStrength
       );
 
-      // Rebuild Castle if castleLevel changed
+      // Rebuild Castle if castleLevel changed (dispose previous GPU buffers cleanly)
       if (propsRef.current.castleLevel !== lastBuiltCastleLevel) {
         disposeSceneBVHTrees(castleMesh);
+        disposeObject3DResources(castleMesh);
         scene.remove(castleMesh);
         lastBuiltCastleLevel = propsRef.current.castleLevel;
         castleMesh = createVoxelCastle(lastBuiltCastleLevel);
         castleMesh.position.set(0, 0, 0);
+        castleAnimRefs = resolveCastleAnimRefs(castleMesh);
         buildSceneBVHTrees(castleMesh);
         scene.add(castleMesh);
       }
@@ -1632,78 +1664,77 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         chunkStreamer.updateStreamingAroundPlayer(playerPos.x, playerPos.z);
       }
 
-      // Sync Player Aura & Species Mesh if Realm, Great Dao Halo Count, Red-Name Karma, or Appearance changed
-      const currentAppearanceSig = JSON.stringify(propsRef.current.playerAppearance);
+      // Sync Player Aura & Species Mesh if Realm, Great Dao Halo Count, Red-Name Karma, or Appearance changed.
+      // Fast-path reference check avoids allocating JSON.stringify() strings on every 60fps tick.
+      let appearanceChanged = false;
+      let nextAppearanceSig = lastBuiltAppearanceSig;
+      if (propsRef.current.playerAppearance !== lastAppearanceRef) {
+        lastAppearanceRef = propsRef.current.playerAppearance;
+        nextAppearanceSig = JSON.stringify(lastAppearanceRef);
+        appearanceChanged = nextAppearanceSig !== lastBuiltAppearanceSig;
+      }
       if (
         propsRef.current.cultivationRealmIndex !== lastBuiltRealm ||
         propsRef.current.masteredGreatDaos !== lastBuiltDaos ||
         propsRef.current.isRedName !== lastBuiltRedName ||
-        currentAppearanceSig !== lastBuiltAppearanceSig
+        appearanceChanged
       ) {
         const prevRotY = playerMesh.rotation.y;
+        disposeObject3DResources(playerMesh);
         scene.remove(playerMesh);
         lastBuiltRealm = propsRef.current.cultivationRealmIndex;
         lastBuiltDaos = propsRef.current.masteredGreatDaos;
         lastBuiltRedName = propsRef.current.isRedName;
-        lastBuiltAppearanceSig = currentAppearanceSig;
+        lastBuiltAppearanceSig = nextAppearanceSig;
         playerMesh = createPlayerMesh(
-          propsRef.current.playerAppearance,
+          lastAppearanceRef,
           lastBuiltRealm,
           lastBuiltDaos,
           lastBuiltRedName
         );
+        playerAnimRefs = resolvePlayerAnimRefs(playerMesh);
         playerMesh.position.copy(playerPos);
         playerMesh.rotation.y = prevRotY;
         scene.add(playerMesh);
       }
 
       // Toggle & Animate Sovereign Nine-Heavens Imperial Flying Sword & Astral Cloud Halo
-      const godFlightMount = playerMesh.getObjectByName('GodFlightMountGroup');
-      if (godFlightMount) {
-        godFlightMount.visible = kinematics.isAirborne;
+      if (playerAnimRefs.godFlightMount) {
+        playerAnimRefs.godFlightMount.visible = kinematics.isAirborne;
         if (kinematics.isAirborne) {
-          const outerHalo = godFlightMount.getObjectByName('GodFlightHaloOuter');
-          if (outerHalo) outerHalo.rotation.z += dt * 2.4;
-          const innerHalo = godFlightMount.getObjectByName('GodFlightHaloInner');
-          if (innerHalo) innerHalo.rotation.z -= dt * 3.6;
+          if (playerAnimRefs.outerHalo) playerAnimRefs.outerHalo.rotation.z += dt * 2.4;
+          if (playerAnimRefs.innerHalo) playerAnimRefs.innerHalo.rotation.z -= dt * 3.6;
         }
       }
 
       // Animate Sovereign Spatial Teleport Warp Portal Rings when teleporting
-      const godTeleportWarp = playerMesh.getObjectByName('GodTeleportWarpGroup');
-      if (godTeleportWarp) {
+      if (playerAnimRefs.godTeleportWarp) {
         if (teleportFlashTimer > 0) {
           teleportFlashTimer = Math.max(0, teleportFlashTimer - dt);
-          godTeleportWarp.visible = true;
+          playerAnimRefs.godTeleportWarp.visible = true;
           const pulseScale = 1.0 + (0.65 - teleportFlashTimer) * 0.9;
-          godTeleportWarp.scale.set(pulseScale, pulseScale, pulseScale);
-          const ringH = godTeleportWarp.getObjectByName('GodTeleportRingHorizontal');
-          if (ringH) ringH.rotation.z += dt * 9.5;
-          const ringV = godTeleportWarp.getObjectByName('GodTeleportRingVertical');
-          if (ringV) ringV.rotation.y += dt * 11.0;
+          playerAnimRefs.godTeleportWarp.scale.set(pulseScale, pulseScale, pulseScale);
+          if (playerAnimRefs.ringH) playerAnimRefs.ringH.rotation.z += dt * 9.5;
+          if (playerAnimRefs.ringV) playerAnimRefs.ringV.rotation.y += dt * 11.0;
         } else {
-          godTeleportWarp.visible = false;
+          playerAnimRefs.godTeleportWarp.visible = false;
         }
       }
 
       // Animate Cultivator Aura Visual Cues
-      const goldenCore = playerMesh.getObjectByName('CultivationGoldenCore');
-      if (goldenCore) {
-        goldenCore.rotation.y += dt * 3.2;
-        goldenCore.rotation.z += dt * 1.8;
+      if (playerAnimRefs.goldenCore) {
+        playerAnimRefs.goldenCore.rotation.y += dt * 3.2;
+        playerAnimRefs.goldenCore.rotation.z += dt * 1.8;
       }
-      const chestCore = playerMesh.getObjectByName('CultivationChestCore');
-      if (chestCore) {
-        chestCore.rotation.y -= dt * 4.0;
+      if (playerAnimRefs.chestCore) {
+        playerAnimRefs.chestCore.rotation.y -= dt * 4.0;
       }
-      const nascentBaby = playerMesh.getObjectByName('CultivationNascentBaby');
-      if (nascentBaby) {
-        nascentBaby.position.y = 3.15 + Math.sin(now * 0.004) * 0.14;
-        nascentBaby.rotation.y = Math.sin(now * 0.002) * 0.35;
+      if (playerAnimRefs.nascentBaby) {
+        playerAnimRefs.nascentBaby.position.y = 3.15 + Math.sin(now * 0.004) * 0.14;
+        playerAnimRefs.nascentBaby.rotation.y = Math.sin(now * 0.002) * 0.35;
       }
-      const divineHalos = playerMesh.getObjectByName('CultivationDivineHalos');
-      if (divineHalos) {
-        divineHalos.rotation.z += dt * 1.4;
+      if (playerAnimRefs.divineHalos) {
+        playerAnimRefs.divineHalos.rotation.z += dt * 1.4;
       }
 
       // 3. Smooth Damped Third-Person Camera with Scroll Zoom, Pitch Orbit & Trauma Shake
@@ -1742,13 +1773,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.lookAt(lookAheadX, playerPos.y + 4.4, lookAheadZ);
 
       // 4. Animate World Elements (Castle spire & rings, Resource nodes, Monsters & NPCs)
-      const spire = castleMesh.getObjectByName('CastleSpire');
-      if (spire) {
-        spire.rotation.y += dt * 1.2;
-        const outerRing = spire.getObjectByName('CastleSpireRingOuter');
-        if (outerRing) outerRing.rotation.z += dt * 1.8;
-        const innerRing = spire.getObjectByName('CastleSpireRingInner');
-        if (innerRing) innerRing.rotation.x -= dt * 2.4;
+      if (castleAnimRefs.spire) {
+        castleAnimRefs.spire.rotation.y += dt * 1.2;
+        if (castleAnimRefs.outerRing) castleAnimRefs.outerRing.rotation.z += dt * 1.8;
+        if (castleAnimRefs.innerRing) castleAnimRefs.innerRing.rotation.x -= dt * 2.4;
       }
 
       // Animate Resource Node Windmills & Oil Pumpjacks
@@ -1881,6 +1909,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       chunkStreamer.disposeAll();
       disposeSceneBVHTrees(scene);
+      disposeObject3DResources(scene);
+      if (scene.environment) {
+        scene.environment.dispose();
+        scene.environment = null;
+      }
       renderer.dispose();
       container.replaceChildren();
     };
