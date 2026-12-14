@@ -2,7 +2,7 @@
 
 All notable changes to the **Voxel Realms RPG** project are documented in this file.
 
-> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.5.0]`) track implemented codebase milestones and `package.json` versions on the source branch. **No formal GitHub Releases or `v*` Git tags have been published yet**; once ready, tagging `v*.*.*` triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts.
+> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.5.1]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.5.1` is prepared in [`docs/releases/v1.5.1-evidence.md`](./docs/releases/v1.5.1-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Procedural dungeon delves with ancient Dao relics and heavenly tribulations (`src/game/dungeons.ts` & `src/game/dungeons.test.ts`).
 - WebGPU compute shader upgrade for 10,000+ simultaneous flocking entities.
+
+---
+
+## [1.5.1] - 2026-12-13 (13/12/2026)
+
+### Changed
+
+- **Runtime, Dev & Transitive Dependency Upgrades (`package.json`, `package-lock.json`, `bun.lock`)**: Upgraded all npm packages to latest compatible stable releases (`@google/genai` `3.6.1 → 3.9.0`, `firebase` `13.4.0 → 13.5.0`, `firebase-admin` `14.5.1 → 14.6.0`, `lucide-react` `1.89.0 → 1.91.0`, `motion` `14.14.0 → 15.0.2`, `three-mesh-bvh` `0.10.0 → 0.10.1`, `tsx` `4.23.15 → 4.23.16`, `autoprefixer` `10.7.0 → 10.7.1`, `eslint` `10.15.0 → 10.17.0`, `playwright` `1.65.2 → 1.66.0`, `prettier` `3.10.1 → 3.10.2`, `@types/node` `26.6.11 → 26.6.12`) with regenerated cross-platform `package-lock.json` and `bun.lock` (`0` outdated packages, `0` high/critical vulnerabilities).
+- **CI Security Tooling & Android Gradle Catalog Upgrades (`.github/workflows/security_audit.yml`, `android/gradle/libs.versions.toml`, `src/game/androidDependencies.ts`)**: Upgraded `firebase-tools` in `security_audit.yml` (`14 → 15`), bumped Android SDK target/compile (`35 → 37`), and upgraded `androidx.core:core-ktx` (`1.15.0 → 1.19.1`), `apollo-runtime` (`4.1.1 → 5.2.0`), `okhttp` (`4.12.0 → 5.5.1`), `coil` (`3.0.4 → 3.7.0`), `android-gif-drawable` (`1.2.29 → 1.2.32`), `pdfviewpager` (`1.1.2 → 1.1.3`), and `jsoup` (`1.18.3 → 1.24.1`).
+- **Documentation, Badges & Release Evidence Synchronization (`README.md`, `dependency.md`, `android.md`, `badges.md`, `AUDIT_REPORT.md`, `Justfile`, `SBOM.md`, `THIRD_PARTY_NOTICES.md`, `OPEN_SOURCE_LICENSES.md`, `docs/releases/v1.5.1-evidence.md`)**: Synchronized verified test counts (`340` tests across `63` files), dependency/license tables, and prepared the `v1.5.1` release evidence checklist.
+
+---
 
 ### Repository Audit, Express 5 Migration, Spatial Audio Cues, CI `@v7`/`@v11` Upgrades & High-Signal Documentation Overhaul (`20/11/2026` — `package.json`, `server.ts`, `src/middleware/auth.ts`, `src/hooks/useSpatialAudioCues.ts`, `.github/workflows/*.yml`, `.env.example`, `README.md`, `dependency.md`, `badges.md`)
 
