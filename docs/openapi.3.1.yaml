@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Voxel Realms RPG Authoritative Server API (3.1.0 Downlevel Copy)
-  version: 1.5.0
+  version: 1.6.0
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0

@@ -7,12 +7,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runFullSystemValidationReport } from './systemValidation';
 import { PRIMARY_ADMIN_EMAIL } from './adminModeration';
+import { APP_RELEASE_DATE_DISPLAY, APP_RELEASE_TAG } from './releaseMetadata';
 
 test('runFullSystemValidationReport passes all 9 engine validation pillars with 100% score', () => {
   const report = runFullSystemValidationReport();
 
-  assert.equal(report.releaseVersion, 'v1.5.0');
-  assert.equal(report.releaseDate, '17/11/2026');
+  assert.equal(report.releaseVersion, APP_RELEASE_TAG);
+  assert.equal(report.releaseDate, APP_RELEASE_DATE_DISPLAY);
   assert.equal(report.supremeAuthorEmail, PRIMARY_ADMIN_EMAIL);
   assert.equal(report.totalPillars, 9);
   assert.equal(report.passedPillars, 9);

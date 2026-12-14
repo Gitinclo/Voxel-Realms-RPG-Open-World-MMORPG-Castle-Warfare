@@ -150,7 +150,7 @@ function buildPlayerReleaseNotes({ tag, isPrerelease, webglZipName, linuxBundleN
     '- **Open-World 3D Voxel Biomes:** Explore dynamic day/night cycles, volumetric weather fronts, harvestable resource veins, and roaming World Boss Titan rallies.',
     '- **Castle Warfare & 1,000-Trillion Army Progression:** Upgrade your Citadel from Lv. 0 to Lv. 100 and muster T1–T20 siege legions.',
     '- **Four-Path Immortal Cultivation & Daily Missions:** Advance through Mortal, Immortal Sage, Chaos Dao, and Ultimate Origin eras with repeatable 5-task cultivation mission boards and milestone chests.',
-    '- **Character Creation & 10 Playable Species:** Customize commander appearance, clan banners, and species traits before entering the realm.',
+    '- **Character Creation & 100 Playable Species:** Customize commander appearance, clan banners, and procedural 3D species traits before entering the realm.',
     '- **Commodity Exchange & Liquidity Matrix:** Track real-time NPC trade volume and bulk liquidity ratings across commodities.',
     '- **Mobile & Desktop Adaptive HUD:** Automatically adapts typography, icon sizing, and touch targets between Desktop Precision and Mobile Readability modes.',
     '',
@@ -160,6 +160,7 @@ function buildPlayerReleaseNotes({ tag, isPrerelease, webglZipName, linuxBundleN
     '',
     '## Verification & Release Integrity',
     '- Verify downloaded assets against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`).',
+    `- Verify signed GitHub Artifact Attestations with \`gh attestation verify ${webglZipName} --repo Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare\`.`,
     '- Full public MMO launch roadmap target: **30/03/2030**.',
     '',
   ].join('\n');

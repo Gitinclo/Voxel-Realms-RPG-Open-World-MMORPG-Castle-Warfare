@@ -15,10 +15,18 @@ import {
 
 const ROOT = process.cwd();
 
-test('Layer 2 AsyncAPI 3.0.0 (docs/asyncapi.yaml) matches all live /ws/siege opcodes and sectors', () => {
+test('Layer 2 AsyncAPI 3.0.0 (docs/asyncapi.yaml) matches all live /ws/siege opcodes, sectors, and package.json version', () => {
   const yamlText = fs.readFileSync(path.join(ROOT, 'docs/asyncapi.yaml'), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
+    version: string;
+  };
   const result = validateAsyncApiSiegeContract(yamlText);
   assert.equal(result.ok, true, `AsyncAPI 3.0.0 validation errors:\n${result.errors.join('\n')}`);
+  assert.match(
+    yamlText,
+    new RegExp(`^  version:\\s*${pkg.version.replace(/\./g, '\\.')}\\s*$`, 'm'),
+    `Expected docs/asyncapi.yaml info.version to match package.json (${pkg.version})`
+  );
 });
 
 test('Layer 1 FlatBuffers (schemas/flatbuffers/voxel_siege_protocol.fbs) mirrors all SiegeNetOpcode and CohortDirtyBit flags', () => {

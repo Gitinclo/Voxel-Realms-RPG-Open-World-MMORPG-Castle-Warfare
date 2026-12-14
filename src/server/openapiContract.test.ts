@@ -158,6 +158,13 @@ test('AGENTS.md and OpenAPI/AsyncAPI specs preserve OpenAPI 3.2 hard rules and S
   assert.match(agentsText, /Express `5\.3\.0`/);
   assert.match(agentsText, /\/ws\/siege/);
 
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
+    version: string;
+  };
+  const versionRegex = new RegExp(`^  version:\\s*${pkg.version.replace(/\./g, '\\.')}\\s*$`, 'm');
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.yaml'), 'utf8'), versionRegex);
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.3.1.yaml'), 'utf8'), versionRegex);
+
   const cookieLine = new RegExp(`name:\\s*${SESSION_COOKIE_NAME}\\b`);
   assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.yaml'), 'utf8'), cookieLine);
   assert.match(fs.readFileSync(path.join(ROOT, 'docs/openapi.3.1.yaml'), 'utf8'), cookieLine);

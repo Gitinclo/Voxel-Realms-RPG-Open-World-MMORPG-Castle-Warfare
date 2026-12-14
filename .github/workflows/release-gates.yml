@@ -4,17 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Target release tag to validate (e.g. v1.5.0)'
+        description: 'Target release tag to validate (e.g. v1.6.0)'
+        default: 'v1.6.0'
         required: true
         type: string
       evidence_file:
-        description: 'Path to completed release evidence file (e.g. docs/release-evidence-template.md)'
-        default: 'docs/release-evidence-template.md'
+        description: 'Path to completed 24-gate release evidence file (e.g. docs/releases/v1.6.0-evidence.md)'
+        default: 'docs/releases/v1.6.0-evidence.md'
         required: true
         type: string
+      require_complete_evidence:
+        description: 'Fail closed unless all 24 gates and all 4 independent sign-off roles are complete'
+        default: true
+        type: boolean
       require_signed_tag:
         description: 'Require that release_tag already exists as an annotated GPG/SSH-signed tag'
-        default: false
+        default: true
         type: boolean
   workflow_call:
     inputs:
@@ -22,10 +27,13 @@ on:
         required: true
         type: string
       evidence_file:
-        default: 'docs/release-evidence-template.md'
+        default: 'docs/releases/v1.6.0-evidence.md'
         type: string
+      require_complete_evidence:
+        default: true
+        type: boolean
       require_signed_tag:
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -73,7 +81,7 @@ jobs:
       - name: Validate Kustomize staging & production overlays (no raw Secrets or placeholders)
         run: |
           set -euo pipefail
-          KUSTOMIZE_VERSION="5.6.0"
+          KUSTOMIZE_VERSION="5.8.3"
           KUSTOMIZE_TAR="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
           curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${KUSTOMIZE_TAR}"
           curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/checksums.txt"
@@ -145,12 +153,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify release evidence document exists and contains all 24 gates
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit
+
+      - name: Run cross-stack SemVer parity & 24-gate release evidence auditor
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           EVIDENCE_FILE: ${{ inputs.evidence_file }}
+          REQUIRE_COMPLETE: ${{ inputs.require_complete_evidence }}
         run: |
           set -euo pipefail
           test -f "$EVIDENCE_FILE"
+          if [ "${REQUIRE_COMPLETE}" = "true" ]; then
+            npm run release:check -- --tag "${RELEASE_TAG}" --evidence "${EVIDENCE_FILE}"
+          else
+            npm run release:prep -- --tag "${RELEASE_TAG}" --evidence "${EVIDENCE_FILE}"
+          fi
           node -e '
             const fs = require("fs");
             const content = fs.readFileSync(process.env.EVIDENCE_FILE, "utf8");

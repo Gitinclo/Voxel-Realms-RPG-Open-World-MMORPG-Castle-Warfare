@@ -1,7 +1,7 @@
 {
   "name": "voxel-realms-rpg",
   "private": true,
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "3D Open-World Voxel MMORPG, Castle Warfare Strategy, Single-Instance 20Hz WebSocket Siege Server & Anti-Cheat Authority (Simulated Regional Topology + Cloud SQL/Firestore), Four-Path Immortal Cultivation, 6-Tier Cosmic Hierarchy (COSMIC_LIMITS: 1 White Page -> 100 Overvoids -> Infinity Realities), D3 Cosmological Tree, Auto-Populating Open-World Lore Codex, 12 Dynastic Annals & 10^100-Word Akashic Stream built with React 19, Three.js 0.187, three-mesh-bvh, cannon-es, simplex-noise, D3.js, TypeScript, and C++20 SIMD guardrails (20/11/2026).",
   "author": "Voxel Realms RPG Team <creatergame31@gmail.com>",
   "license": "Apache-2.0",
@@ -37,6 +37,8 @@
     "lockfile:verify": "node scripts/regenerate-lockfile.mjs --verify",
     "verify:ops": "tsx scripts/verify-readiness.ts",
     "verify:e2e": "bash scripts/verify-e2e-browser.sh",
+    "release:prep": "tsx scripts/prepare-release.ts",
+    "release:check": "tsx scripts/prepare-release.ts --require-complete-evidence",
     "release:package": "node scripts/package-release.mjs",
     "validate": "npm run lockfile:verify && npm run lint && npm run lint:rules && npm run lint:hygiene && npm run format:check && npm test && npm run build"
   },
@@ -67,7 +69,7 @@
     "three": "0.187.0",
     "three-mesh-bvh": "0.10.1",
     "tsx": "4.23.16",
-    "vite": "8.4.2"
+    "vite": "8.4.3"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "0.0.2",
@@ -79,7 +81,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "playwright": "1.66.0",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2"
   },
@@ -92,7 +94,7 @@
     "cross-spawn": "7.1.2",
     "esbuild": "0.28.2",
     "minimatch": "11.0.13",
-    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
+    "picomatch": "4.0.7",
     "websocket-driver": "0.8.3",
     "ws": "8.23.2"
   }

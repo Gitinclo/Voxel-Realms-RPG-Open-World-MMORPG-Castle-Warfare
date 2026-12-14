@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "voxel-realms-rpg-engine",
-  "version-semver": "1.5.0",
+  "version-semver": "1.6.0",
   "description": "C++20 Android NDK & Desktop 3D Open-World MMORPG Engine Dependencies managed via vcpkg manifest mode",
   "homepage": "https://github.com/Gitinclo/Voxel-Realms-RPG-Open-World-MMORPG-Castle-Warfare",
   "license": "Apache-2.0",
@@ -10,19 +10,19 @@
   "dependencies": [
     {
       "name": "entt",
-      "version>=": "3.14.0"
+      "version>=": "4.0.0"
     },
     {
       "name": "fmt",
-      "version>=": "11.0.2"
+      "version>=": "12.1.0"
     },
     {
       "name": "glm",
-      "version>=": "1.0.1"
+      "version>=": "1.0.3"
     },
     {
       "name": "sdl2",
-      "version>=": "2.30.9"
+      "version>=": "2.32.10"
     },
     {
       "name": "bullet3",
@@ -42,11 +42,11 @@
     },
     {
       "name": "lz4",
-      "version>=": "1.10.0"
+      "version>=": "1.11.1"
     },
     {
       "name": "gtest",
-      "version>=": "1.15.2"
+      "version>=": "1.18.0"
     }
   ]
 }

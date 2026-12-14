@@ -185,6 +185,8 @@ test('CI/CD rollout, 4h soak, release-gate, and signed-release workflows enforce
   assert.match(releaseGates, /kustomize build k8s\/overlays\/production/);
   assert.match(releaseGates, /trivy-action/);
   assert.match(releaseGates, /sbom-action/);
+  assert.match(releaseGates, /npm run release:check/);
+  assert.match(releaseGates, /npm run release:prep/);
 
   assert.match(releaseYml, /attestations:\s*write/);
   assert.match(releaseYml, /id-token:\s*write/);
@@ -192,6 +194,9 @@ test('CI/CD rollout, 4h soak, release-gate, and signed-release workflows enforce
   assert.match(releaseYml, /workflow_dispatch:/);
   assert.match(releaseYml, /BEGIN \(PGP\|SSH\) SIGNATURE/);
   assert.match(releaseYml, /REQUIRE_SIGNED_TAGS/);
+  assert.match(releaseYml, /STRICT_SIGNED="true"/);
+  assert.match(releaseYml, /npm run release:check/);
+  assert.match(releaseYml, /npm run release:prep/);
   assert.match(releaseYml, /npm run release:package/);
   assert.match(
     releaseYml,

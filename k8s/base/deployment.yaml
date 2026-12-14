@@ -9,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/name: voxel-realms-rpg
     app.kubernetes.io/component: authoritative-server
-    app.kubernetes.io/version: '1.5.0'
+    app.kubernetes.io/version: '1.6.0'
 spec:
   # Single-replica RWO PVC topology prevents split-brain & data loss while non-ledger
   # state uses atomic disk persistence; raise replicas only after full Postgres + Redis pub/sub migration.
@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/gitinclo/voxel-realms-rpg:v1.5.0
+          image: ghcr.io/gitinclo/voxel-realms-rpg:v1.6.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -94,7 +94,7 @@ spec:
             - name: tmp-dir
               mountPath: /tmp
         - name: cloud-sql-proxy
-          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.15.2-alpine
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2-alpine
           args:
             - '--structured-logs'
             - '--port=5432'

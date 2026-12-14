@@ -9,6 +9,7 @@ import {
   applyModerationAction,
   INITIAL_MODERATED_PLAYERS,
 } from './adminModeration';
+import { APP_RELEASE_DATE_DISPLAY, APP_RELEASE_TAG } from './releaseMetadata';
 import {
   GOD_OMNI_ATTRIBUTES,
   GOD_OMNI_PILLAR_SPECS,
@@ -138,8 +139,8 @@ export interface ValidationPillarResult {
 }
 
 export interface FullSystemValidationReport {
-  releaseVersion: 'v1.5.0';
-  releaseDate: '17/11/2026';
+  releaseVersion: typeof APP_RELEASE_TAG;
+  releaseDate: typeof APP_RELEASE_DATE_DISPLAY;
   supremeAuthorEmail: string;
   allPassed: boolean;
   totalPillars: number;
@@ -858,8 +859,8 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
   const totalAssertionsPassed = pillars.reduce((sum, p) => sum + p.assertionsPassed, 0);
 
   return {
-    releaseVersion: 'v1.5.0',
-    releaseDate: '17/11/2026',
+    releaseVersion: APP_RELEASE_TAG,
+    releaseDate: APP_RELEASE_DATE_DISPLAY,
     supremeAuthorEmail: PRIMARY_ADMIN_EMAIL,
     allPassed: passedPillars === pillars.length,
     totalPillars: pillars.length,

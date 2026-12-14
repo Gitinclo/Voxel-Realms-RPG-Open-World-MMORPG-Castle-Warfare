@@ -27,6 +27,7 @@ import {
 import { sound } from '../game/audio';
 import { PRIMARY_ADMIN_EMAIL } from '../game/adminModeration';
 import { GAME_LAUNCH_DATE_DISPLAY } from '../game/launchSchedule';
+import { APP_RELEASE_TAG } from '../game/releaseMetadata';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface TitleScreenProps {
@@ -148,11 +149,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div className="shrink-0 w-full max-w-7xl mx-auto flex items-center justify-between gap-2 relative z-20">
         {/* Left: Version Emblem */}
         <div
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-amber-500/35 text-amber-300 text-[11px] font-mono font-bold shrink-0"
-          title={`v1.5.0 · Launch Date: ${GAME_LAUNCH_DATE_DISPLAY} · 245K PBR + HDR`}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-amber-500/35 text-amber-300 text-[11px] font-mono tabular-nums font-bold shrink-0"
+          title={`${APP_RELEASE_TAG} · Launch Date: ${GAME_LAUNCH_DATE_DISPLAY} · 245K PBR + HDR`}
         >
           <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span>v1.5.0</span>
+          <span>{APP_RELEASE_TAG}</span>
           <span className="hidden 2xl:inline text-amber-200/80">
             · Launch {GAME_LAUNCH_DATE_DISPLAY}
           </span>
@@ -541,8 +542,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <h2 className="text-base font-black font-cinzel text-amber-300">
                   Realm Systems &amp; Archives
                 </h2>
-                <p className="text-[10px] font-mono text-slate-400">
-                  v1.5.0 · Launch {GAME_LAUNCH_DATE_DISPLAY} · 245K PBR + HDR
+                <p className="text-[10px] font-mono tabular-nums text-slate-400">
+                  {APP_RELEASE_TAG} · Launch {GAME_LAUNCH_DATE_DISPLAY} · 245K PBR + HDR
                 </p>
               </div>
               <button

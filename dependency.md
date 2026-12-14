@@ -1,6 +1,6 @@
 # 📦 Dependency Inventory & Supply-Chain Ledger (`dependency.md`)
 
-> **Project:** Voxel Realms RPG: Open World MMORPG & Castle Warfare (`v1.5.0` · `13/12/2026`)  
+> **Project:** Voxel Realms RPG: Open World MMORPG & Castle Warfare (`v1.6.0` · `14/12/2026`)  
 > **Sovereign Root Owner:** [`creatergame31@gmail.com`](mailto:creatergame31@gmail.com) · **License:** Apache-2.0 (Source) / EULA v1.5.0 (Service) · **Engine:** Node.js `>=22.0.0`
 
 This document tracks every runtime dependency, development tool, transitive security override, native C++20 package, and Android client library declared in [`package.json`](./package.json), [`vcpkg.json`](./vcpkg.json), and [`android/gradle/libs.versions.toml`](./android/gradle/libs.versions.toml).
@@ -37,7 +37,7 @@ This document tracks every runtime dependency, development tool, transitive secu
 | `three`                  | `0.187.0`      | Runtime | Production dependency                                                                               |
 | `three-mesh-bvh`         | `0.10.1`       | Runtime | Production dependency                                                                               |
 | `tsx`                    | `4.23.16`      | Runtime | Production dependency                                                                               |
-| `vite`                   | `8.4.2`        | Runtime | Production dependency                                                                               |
+| `vite`                   | `8.4.3`        | Runtime | Production dependency                                                                               |
 
 ---
 
@@ -54,7 +54,7 @@ This document tracks every runtime dependency, development tool, transitive secu
 | `esbuild`                                | `0.28.2`       | Dev / Build | Toolchain / Type checking / Rules linting                          |
 | `eslint`                                 | `10.17.0`      | Dev / Build | Toolchain / Type checking / Rules linting                          |
 | `playwright`                             | `1.66.0`       | Dev / Build | Headless Chromium E2E & modal visual diff                          |
-| `prettier`                               | `3.10.2`       | Dev / Build | Toolchain / Type checking / Rules linting                          |
+| `prettier`                               | `3.10.3`       | Dev / Build | Toolchain / Type checking / Rules linting                          |
 | `tailwindcss`                            | `4.3.5`        | Dev / Build | Toolchain / Type checking / Rules linting                          |
 | `typescript`                             | `7.0.2`        | Dev / Build | Toolchain / Type checking / Rules linting                          |
 
@@ -62,19 +62,19 @@ This document tracks every runtime dependency, development tool, transitive secu
 
 ## 3. Security & Engine Overrides (`npm audit --audit-level=high` = `0` Vulnerabilities)
 
-| Package              | Forced Version                  | Mechanism           | Rationale                                                                               |
-| :------------------- | :------------------------------ | :------------------ | :-------------------------------------------------------------------------------------- |
-| `@grpc/grpc-js`      | `1.14.7`                        | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
-| `@tailwindcss/node`  | `4.3.5`                         | Transitive Override | Locks `@tailwindcss/node` to match `tailwindcss@4.3.5` & `@tailwindcss/vite@4.3.5`      |
-| `@tailwindcss/oxide` | `4.3.5`                         | Transitive Override | Locks `@tailwindcss/oxide` Rust/WASM engine to `4.3.5`                                  |
-| `@tailwindcss/vite`  | `4.3.5`                         | Transitive Override | Locks `@tailwindcss/vite` plugin to `4.3.5`                                             |
-| `@tweenjs/tween.js`  | `25.0.0`                        | Transitive Override | Deduplicates `@types/three` nested `~23.1.3` dependency onto `@tweenjs/tween.js@25.0.0` |
-| `cross-spawn`        | `7.1.2`                         | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
-| `esbuild`            | `0.28.2`                        | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
-| `minimatch`          | `11.0.13`                       | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
-| `picomatch`          | `npm:@ryotsu/picomatch@4.0.7-a` | Transitive Override | Mitigates `GHSA-fc5q-39xc-vjpf` single-branch extglob ReDoS (`0` high vulns)            |
-| `websocket-driver`   | `0.8.3`                         | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
-| `ws`                 | `8.23.2`                        | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| Package              | Forced Version | Mechanism           | Rationale                                                                               |
+| :------------------- | :------------- | :------------------ | :-------------------------------------------------------------------------------------- |
+| `@grpc/grpc-js`      | `1.14.7`       | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| `@tailwindcss/node`  | `4.3.5`        | Transitive Override | Locks `@tailwindcss/node` to match `tailwindcss@4.3.5` & `@tailwindcss/vite@4.3.5`      |
+| `@tailwindcss/oxide` | `4.3.5`        | Transitive Override | Locks `@tailwindcss/oxide` Rust/WASM engine to `4.3.5`                                  |
+| `@tailwindcss/vite`  | `4.3.5`        | Transitive Override | Locks `@tailwindcss/vite` plugin to `4.3.5`                                             |
+| `@tweenjs/tween.js`  | `25.0.0`       | Transitive Override | Deduplicates `@types/three` nested `~23.1.3` dependency onto `@tweenjs/tween.js@25.0.0` |
+| `cross-spawn`        | `7.1.2`        | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| `esbuild`            | `0.28.2`       | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| `minimatch`          | `11.0.13`      | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| `picomatch`          | `4.0.7`        | Transitive Override | Mitigates `GHSA-fc5q-39xc-vjpf` single-branch extglob ReDoS (`0` high vulns)            |
+| `websocket-driver`   | `0.8.3`        | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
+| `ws`                 | `8.23.2`       | Transitive Override | Mitigates upstream security advisories (`0` high vulns)                                 |
 
 ---
 
@@ -82,16 +82,16 @@ This document tracks every runtime dependency, development tool, transitive secu
 
 | Library            | Version Constraint (`>=`) | Baseline Commit                            | Architectural Purpose                                         |
 | :----------------- | :------------------------ | :----------------------------------------- | :------------------------------------------------------------ |
-| `entt`             | `>=3.14.0`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Entity-Component-System (ECS) sparse-set registry (`SoA`)     |
-| `fmt`              | `>=11.0.2`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Fast type-safe C++20 string & telemetry formatting            |
-| `glm`              | `>=1.0.1`                 | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | SIMD-aligned 3D vector, quaternion & matrix math              |
-| `sdl2`             | `>=2.30.9`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Cross-platform desktop/mobile windowing & gamepad input       |
+| `entt`             | `>=4.0.0`                 | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Entity-Component-System (ECS) sparse-set registry (`SoA`)     |
+| `fmt`              | `>=12.1.0`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Fast type-safe C++20 string & telemetry formatting            |
+| `glm`              | `>=1.0.3`                 | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | SIMD-aligned 3D vector, quaternion & matrix math              |
+| `sdl2`             | `>=2.32.10`               | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Cross-platform desktop/mobile windowing & gamepad input       |
 | `bullet3`          | `>=3.25`                  | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Native 3D rigid-body physics & siege ballistics               |
 | `fastnoise2`       | `>=0.10.0-alpha`          | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | SIMD-accelerated 2D/3D/4D Simplex & fBm terrain generation    |
 | `recastnavigation` | `>=1.6.0`                 | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | 3D NavMesh generation & A\* crowd pathfinding around keeps    |
 | `enet`             | `>=1.3.18`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | Reliable/unreliable UDP transport for native 20Hz siege ticks |
-| `lz4`              | `>=1.10.0`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | High-speed frame & snapshot delta compression                 |
-| `gtest`            | `>=1.15.2`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | C++20 CTest guardrail unit test framework                     |
+| `lz4`              | `>=1.11.1`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | High-speed frame & snapshot delta compression                 |
+| `gtest`            | `>=1.18.0`                | `b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01` | C++20 CTest guardrail unit test framework                     |
 
 ---
 
@@ -133,5 +133,5 @@ All 15 automated workflows under `.github/workflows/` declare explicit top-level
 ```bash
 npm audit --audit-level=high   # Verify 0 high/critical CVEs
 npm outdated                   # Verify 0 outdated direct dependencies
-npm run validate               # Verify lockfile:verify, tsc --noEmit, firestore.rules lint, Prettier, 340 tests (63 files) & Vite build
+npm run validate               # Verify lockfile:verify, tsc --noEmit, firestore.rules lint, lint:hygiene, Prettier, 346 tests (64 files) & Vite build
 ```

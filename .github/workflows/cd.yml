@@ -24,7 +24,7 @@ jobs:
       - name: Render & lint Kustomize staging and production overlays
         run: |
           set -euo pipefail
-          KUSTOMIZE_VERSION="5.6.0"
+          KUSTOMIZE_VERSION="5.8.3"
           KUSTOMIZE_TAR="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
           curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${KUSTOMIZE_TAR}"
           curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/checksums.txt"

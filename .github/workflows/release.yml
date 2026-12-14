@@ -1,11 +1,12 @@
 name: Release — Package WebGL/Server Builds, SBOM, Provenance & GitHub Release
 # Policy:
-#   - Protected GitHub Environment `production-release` should require >= 2 independent reviewers.
-#   - Recommended: Create GPG/SSH-signed tags locally (`git tag -s vX.Y.Z`) after completing
-#     all 24 gates in docs/release-evidence-template.md and runbooks/release-cut.md.
-#   - Lightweight or GitHub UI-created SemVer tags are permitted by default (and recorded honestly
-#     in release-attestation.json); set repository variable `REQUIRE_SIGNED_TAGS=true` (or pass
-#     `require_signed_tag=true` via workflow_dispatch) to strictly fail unsigned/lightweight tags.
+#   - Protected GitHub Environment `production-release` requires >= 2 independent reviewers.
+#   - Strict default: Create annotated GPG/SSH-signed tags locally (`git tag -s vX.Y.Z`) ONLY after
+#     completing all 24 gates and 4 independent sign-offs in `docs/releases/vX.Y.Z-evidence.md`
+#     (see `docs/release-evidence-template.md` and `runbooks/release-cut.md`).
+#   - Both signed tags and 24-gate evidence completion are enforced by default for stable tags.
+#     Explicit opt-out via `REQUIRE_SIGNED_TAGS=false` or `REQUIRE_COMPLETE_RELEASE_EVIDENCE=false`
+#     is only for non-production prerelease dry runs.
 
 on:
   push:
@@ -14,12 +15,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'SemVer release tag to build & publish (defaults to v<package.json version>, e.g. v1.5.0)'
+        description: 'SemVer release tag to build & publish (defaults to v<package.json version>, e.g. v1.6.0)'
         required: false
         type: string
       require_signed_tag:
         description: 'Strictly fail if the Git tag is not an annotated GPG/SSH-signed tag'
-        default: false
+        default: true
+        type: boolean
+      require_complete_evidence:
+        description: 'Strictly fail unless all 24 pre-tag gates and 4 independent sign-offs are complete'
+        default: true
         type: boolean
 
 permissions:
@@ -59,7 +64,7 @@ jobs:
           fi
 
           if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: Tag ${TAG} must follow Semantic Versioning (e.g. v0.1.0, v1.5.0, v1.5.0-beta.1)."
+            echo "ERROR: Tag ${TAG} must follow Semantic Versioning (e.g. v0.1.0, v1.6.0, v1.6.0-beta.1)."
             exit 1
           fi
 
@@ -79,25 +84,27 @@ jobs:
             fi
           fi
 
-          STRICT_SIGNED="false"
-          if [ "${REQUIRE_SIGNED_INPUT}" = "true" ] || [ "${REQUIRE_SIGNED_VAR}" = "true" ]; then
-            STRICT_SIGNED="true"
+          STRICT_SIGNED="true"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${REQUIRE_SIGNED_INPUT}" = "false" ]; then
+            STRICT_SIGNED="false"
+          elif [ "${REQUIRE_SIGNED_VAR}" = "false" ]; then
+            STRICT_SIGNED="false"
           fi
 
           if [ "${STRICT_SIGNED}" = "true" ] && [ "${SIGNED_TAG_CHECKED}" != "true" ]; then
             echo "ERROR: Strict signed-tag policy is enabled, but ${TAG} has status '${TAG_SIGNATURE_STATUS}'."
-            echo "Create a signed annotated tag via: git tag -s ${TAG} -m \"Release ${TAG}\" && git push origin ${TAG}"
+            echo "Create a signed annotated tag via: git tag -s ${TAG} -m \"Voxel Realms RPG ${TAG}\" && git verify-tag ${TAG} && git push origin ${TAG}"
             exit 1
           fi
 
           if [ "${SIGNED_TAG_CHECKED}" != "true" ]; then
-            echo "::warning::Tag ${TAG} is '${TAG_SIGNATURE_STATUS}' (not a GPG/SSH-signed annotated tag). Continuing with GitHub Artifact Attestations provenance; set repository variable REQUIRE_SIGNED_TAGS=true to enforce signed tags."
+            echo "::warning::Tag ${TAG} is '${TAG_SIGNATURE_STATUS}' (not a GPG/SSH-signed annotated tag). Continuing only because strict signed-tag enforcement was explicitly disabled."
             {
               echo "### Release Tag Signature Notice"
               echo ""
               echo "- **Tag:** \`${TAG}\` (\`${TAG_SIGNATURE_STATUS}\`)"
               echo "- **Build Provenance:** Cryptographically attested via \`actions/attest-build-provenance@v4\`."
-              echo "- **Optional Strict Mode:** Set repository variable \`REQUIRE_SIGNED_TAGS=true\` to require \`git tag -s\`."
+              echo "- **Strict Policy Default:** Leave \`REQUIRE_SIGNED_TAGS\` unset or \`true\` to enforce \`git tag -s\`."
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
 
@@ -130,6 +137,29 @@ jobs:
           if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
             echo "Mismatch: push tag v${PKG_VERSION} or update package.json before releasing."
             exit 1
+          fi
+
+      - name: Verify cross-stack SemVer parity & 24-gate release evidence checklist
+        env:
+          RELEASE_TAG: ${{ steps.tag_meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.tag_meta.outputs.is_prerelease }}
+          REQUIRE_EVIDENCE_INPUT: ${{ inputs.require_complete_evidence }}
+          REQUIRE_EVIDENCE_VAR: ${{ vars.REQUIRE_COMPLETE_RELEASE_EVIDENCE }}
+        run: |
+          set -euo pipefail
+          STRICT_EVIDENCE="true"
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            STRICT_EVIDENCE="false"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${REQUIRE_EVIDENCE_INPUT}" = "false" ]; then
+            STRICT_EVIDENCE="false"
+          elif [ "${REQUIRE_EVIDENCE_VAR}" = "false" ]; then
+            STRICT_EVIDENCE="false"
+          fi
+
+          if [ "${STRICT_EVIDENCE}" = "true" ]; then
+            npm run release:check -- --tag "${RELEASE_TAG}"
+          else
+            npm run release:prep -- --tag "${RELEASE_TAG}"
           fi
 
       - name: Run full validation, audit, live ops & E2E verification

@@ -2,7 +2,7 @@
 
 All notable changes to the **Voxel Realms RPG** project are documented in this file.
 
-> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.5.1]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.5.1` is prepared in [`docs/releases/v1.5.1-evidence.md`](./docs/releases/v1.5.1-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
+> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.6.0]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.6.0` is prepared in [`docs/releases/v1.6.0-evidence.md`](./docs/releases/v1.6.0-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -11,10 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned (`v1.6.0+` Roadmap)
+### Planned (`v1.7.0+` Roadmap)
 
-- Procedural dungeon delves with ancient Dao relics and heavenly tribulations (`src/game/dungeons.ts` & `src/game/dungeons.test.ts`).
+- Procedural dungeon delves with ancient Dao relics and heavenly tribulations (`src/game/secretRealms.ts` & `src/game/secretRealms.test.ts`).
 - WebGPU compute shader upgrade for 10,000+ simultaneous flocking entities.
+
+---
+
+## [1.6.0] - 2026-12-14 (14/12/2026)
+
+### Changed
+
+- **Core Toolchain & Security Override Upgrades (`package.json`, `package-lock.json`, `bun.lock`)**: Upgraded `vite` (`8.4.2 → 8.4.3`), `prettier` (`3.10.2 → 3.10.3`), and migrated the `picomatch` override from a scoped fork to upstream `4.0.7`; regenerated cross-platform `package-lock.json` and `bun.lock` (`0` outdated packages, `0` high/critical vulnerabilities).
+- **C++20 Native Manifests, Kubernetes & CI Tooling (`vcpkg.json`, `CMakeLists.txt`, `k8s/base/deployment.yaml`, `.github/workflows/cd.yml`, `.github/workflows/release-gates.yml`, `.github/workflows/release.yml`)**: Bumped `vcpkg.json` and `CMakeLists.txt` to `1.6.0` with updated C++20 dependency baselines (`entt 4.0.0`, `fmt 12.1.0`, `glm 1.0.3`, `sdl2 2.32.10`, `lz4 1.11.1`, `gtest 1.18.0`); upgraded Kubernetes base app image tag to `v1.6.0`, Cloud SQL Auth Proxy sidecar (`2.15.2-alpine → 2.28.2-alpine`), and CI Kustomize CLI (`5.6.0 → 5.8.3`).
+- **End-to-End `v1.6.0` Release Identity & Expanded Parity Auditor (`src/game/releaseMetadata.ts`, `scripts/prepare-release.ts`, `docs/openapi.yaml`, `docs/openapi.3.1.yaml`, `docs/asyncapi.yaml`, `docs/releases/v1.6.0-evidence.md`, `README.md`, `ROADMAP.md`, `RELEASE_NOTES.md`, `badges.md`, `docs/README.md`, `runbooks/release-cut.md`)**: Extended automated cross-stack SemVer parity checks to cover `vcpkg.json`, `CMakeLists.txt`, and `k8s/base/deployment.yaml` alongside web/API/docs surfaces, verified Android SDK `37` catalog parity, and prepared the 24-gate `v1.6.0` pre-tag evidence record.
 
 ---
 

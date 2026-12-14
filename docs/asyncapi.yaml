@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:voxelrealms:siege-websocket-gateway
 info:
   title: Voxel Realms RPG Authoritative 20Hz Siege WebSocket API
-  version: 1.5.0
+  version: 1.6.0
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0

@@ -1,8 +1,8 @@
 # Voxel Realms RPG — Documentation Index
 
-**Canonical Project Maturity:** `Pre-Production Prototype` (`v1.5.0`)
+**Canonical Project Maturity:** `Pre-Production Prototype` (`v1.6.0`)
 **Target Public Game Launch Date:** `30/03/2030` (`2030-03-30`)
-**Last Updated:** `20/11/2026`
+**Last Updated:** `14/12/2026`
 
 This index classifies repository documentation strictly into **Implemented**, **Simulated**, **Planned**, and **Experimental** tracks so human engineers and AI coding agents can distinguish executable code from architectural specifications.
 
@@ -14,7 +14,7 @@ This index classifies repository documentation strictly into **Implemented**, **
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | [`../README.md`](../README.md)                                                                       | High-signal quickstart, verified tech stack, repository map, commands, and env vars                                      |
 | [`../AGENTS.md`](../AGENTS.md)                                                                       | OpenAPI 3.2 Agent Reference & 4-Layer MMORPG protocol stack guardrails for coding agents                                 |
-| [`./openapi.yaml`](./openapi.yaml)                                                                   | Layer 4: OpenAPI 3.2.0 HTTP/REST contract (34 operations, hierarchical tags, `$self`) for `server.ts` + `src/server/*`   |
+| [`./openapi.yaml`](./openapi.yaml)                                                                   | Layer 4: OpenAPI 3.2.0 HTTP/REST contract (47 operations, hierarchical tags, `$self`) for `server.ts` + `src/server/*`   |
 | [`./openapi.3.1.yaml`](./openapi.3.1.yaml)                                                           | Layer 4 Fallback: OpenAPI 3.1.0 downlevel contract (strips 3.2-only fields for legacy generators/linters)                |
 | [`./asyncapi.yaml`](./asyncapi.yaml)                                                                 | Layer 2 (Live): AsyncAPI 3.0.0 contract for the RFC 6455 20Hz `/ws/siege` WebSocket gateway (`src/server/wsGateway.ts`)  |
 | [`../schemas/flatbuffers/voxel_siege_protocol.fbs`](../schemas/flatbuffers/voxel_siege_protocol.fbs) | Layer 1 (Binary Wire Spec): Zero-copy FlatBuffers schema mirroring `src/game/siegeNetProtocol.ts` (planned UDP/C++20)    |

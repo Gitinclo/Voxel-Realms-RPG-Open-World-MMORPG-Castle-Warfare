@@ -46,6 +46,7 @@ import { getSpeciesSpec } from '../game/species';
 import { GOD_TELEPORT_SPEC, GodTeleportWaypointId } from '../game/godModeCharacter';
 import { ChunkBoundaryProximityEvaluation } from '../game/openWorld3DEngine';
 import { getHudPlatformScale } from '../game/hudPlatformScale';
+import { APP_RELEASE_TAG } from '../game/releaseMetadata';
 import { Minimap } from './Minimap';
 import { sound } from '../game/audio';
 
@@ -924,9 +925,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               data-testid="hud-engine-settings-drawer"
               className="absolute right-0 top-full mt-2 w-72 p-3 rounded-2xl bg-slate-950/95 border border-slate-700 shadow-2xl z-50 space-y-2.5"
             >
-              <div className="flex items-center justify-between text-[11px] font-mono font-bold text-slate-400 border-b border-slate-800 pb-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums font-bold text-slate-400 border-b border-slate-800 pb-1.5">
                 <span>ARCHITECT PIPELINE (17/11/2026)</span>
-                <span className="text-emerald-400">v1.5.0 · 60 FPS</span>
+                <span className="text-emerald-400">{APP_RELEASE_TAG} · 60 FPS</span>
               </div>
 
               {onCycleGraphicsQuality && (
