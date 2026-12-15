@@ -2,7 +2,7 @@ openapi: 3.2.0
 $self: https://voxelrealms.example.com/docs/openapi.yaml
 info:
   title: Voxel Realms RPG Authoritative Server API
-  version: 1.6.0
+  version: 1.6.2
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -345,6 +345,316 @@ paths:
         '429':
           summary: Rate limit or anti-cheat quarantine
           description: Rate limit or anti-cheat quarantine active
+  /api/online/guild/war-state:
+    get:
+      operationId: getGuildWarState
+      summary: Retrieve live open-world Spirit Leyline Beacons, recent war rallies, tactical pings, and alliance standings
+      tags: [realm]
+      responses:
+        '200':
+          summary: Authoritative guild war snapshot
+          description: Live snapshot of all 4 open-world Spirit Leyline Beacons, recent rallies, bounded radar pings, and sorted standings
+  /api/online/guild/war-rally:
+    post:
+      operationId: launchGuildWarRally
+      summary: Launch idempotent server-authoritative world boss or clan war rally encounter
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                [
+                  idempotencyKey,
+                  targetId,
+                  targetName,
+                  targetLevel,
+                  shieldbearersCommitted,
+                  shootersCommitted,
+                  bombersCommitted,
+                ]
+              properties:
+                idempotencyKey:
+                  type: string
+                sector:
+                  $ref: '#/components/schemas/SectorCode'
+                targetId:
+                  type: string
+                targetName:
+                  type: string
+                targetLevel:
+                  type: integer
+                isWorldBoss:
+                  type: boolean
+                isRallyMode:
+                  type: boolean
+                weather:
+                  type: string
+                allianceTag:
+                  type: string
+                heroAttackBonusPct:
+                  type: integer
+                heroDefenseBonusPct:
+                  type: integer
+                vipRallyBonusPct:
+                  type: integer
+                shieldbearersCommitted:
+                  type: string
+                shootersCommitted:
+                  type: string
+                bombersCommitted:
+                  type: string
+      responses:
+        '200':
+          summary: Rally encounter resolved deterministically
+          description: Encounter outcome, ACID ledger loot balances, and updated guild war snapshot broadcast over /ws/siege
+        '400':
+          summary: Invalid rally payload
+          description: Missing idempotencyKey or zero troops committed
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+  /api/online/guild/tactical-action:
+    post:
+      operationId: submitGuildTacticalAction
+      summary: Capture an open-world Spirit Leyline Beacon or deploy a 3D tactical sector ping
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, idempotencyKey]
+              properties:
+                action:
+                  type: string
+                  enum: [capture_beacon, tactical_ping]
+                idempotencyKey:
+                  type: string
+                beaconId:
+                  type: string
+                sector:
+                  $ref: '#/components/schemas/SectorCode'
+                pingKind:
+                  type: string
+                  enum: [ASSAULT, DEFEND, REGROUP, BOSS, BEACON]
+                x:
+                  type: number
+                z:
+                  type: number
+                note:
+                  type: string
+                allianceTag:
+                  type: string
+      responses:
+        '200':
+          summary: Tactical beacon capture or radar ping accepted
+          description: Updated guild war state and optional capture rewards broadcast over /ws/siege
+        '400':
+          summary: Invalid tactical action payload
+          description: Unknown action or missing idempotencyKey
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '404':
+          summary: Unknown Spirit Beacon
+          description: Requested beaconId does not exist
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Beacon capture cooldown active
+          description: Spirit Beacon is warded for 15 seconds between captures
+  /api/online/arena/state:
+    get:
+      operationId: getDungeonArenaState
+      summary: Retrieve canonical Biome Dungeons, PvP Arena landmark, ranked ELO ladder, and recent raid/match history
+      tags: [realm]
+      responses:
+        '200':
+          summary: Live Dungeon & PvP Arena snapshot
+          description: Active season metadata, 3 biome dungeons, Coliseum landmark, ranked ELO ladder, and recent encounters
+  /api/online/raid/encounter:
+    post:
+      operationId: launchBiomeDungeonRaid
+      summary: Resolve deterministic multi-phase Biome Dungeon co-op raid (1P/2P/4P) and credit ACID ledger loot
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                [
+                  idempotencyKey,
+                  dungeonId,
+                  partySize,
+                  weather,
+                  shieldbearersCommitted,
+                  shootersCommitted,
+                  bombersCommitted,
+                ]
+              properties:
+                idempotencyKey:
+                  type: string
+                dungeonId:
+                  type: string
+                  enum: [dungeon-frostfang-vault, dungeon-obsidian-rift, dungeon-solar-sanctum]
+                partySize:
+                  type: integer
+                  enum: [1, 2, 4]
+                weather:
+                  type: string
+                  enum: [CLEAR, RAIN, SNOW, STORM]
+                allianceTag:
+                  type: string
+                heroAttackBonusPct:
+                  type: number
+                shieldbearersCommitted:
+                  type: string
+                shootersCommitted:
+                  type: string
+                bombersCommitted:
+                  type: string
+            examples:
+              frostfangCoop:
+                summary: 4-player Frostfang Vault raid during Snow alignment
+                dataValue:
+                  idempotencyKey: raid_frostfang_0001
+                  dungeonId: dungeon-frostfang-vault
+                  partySize: 4
+                  weather: SNOW
+                  allianceTag: SOL
+                  heroAttackBonusPct: 60
+                  shieldbearersCommitted: '1200'
+                  shootersCommitted: '1200'
+                  bombersCommitted: '1200'
+      responses:
+        '200':
+          summary: Biome Dungeon raid resolved
+          description: Phase-by-phase raid outcome, credited ACID ledger balances, and live arena snapshot broadcast over /ws/siege
+        '400':
+          summary: Invalid raid payload
+          description: Missing idempotencyKey or invalid troop quantities
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '404':
+          summary: Unknown Biome Dungeon
+          description: Requested dungeonId does not exist
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Raid cooldown active
+          description: Commander raid cooldown active between consecutive biome encounters
+  /api/online/arena/duel:
+    post:
+      operationId: launchPvpArenaDuel
+      summary: Resolve ranked Live PvP Arena duel (1v1 or 3v3 Skirmish) with fixed-point ELO update and ACID ledger rewards
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, mode, opponentTier, troopsCommitted]
+              properties:
+                idempotencyKey:
+                  type: string
+                mode:
+                  type: string
+                  enum: [duel_1v1, skirmish_3v3]
+                opponentTier:
+                  type: string
+                  enum: [vanguard, champion, sovereign]
+                allianceTag:
+                  type: string
+                heroAttackBonusPct:
+                  type: number
+                troopsCommitted:
+                  type: string
+      responses:
+        '200':
+          summary: Live PvP Arena duel settled
+          description: Fixed-point ELO delta, updated division ladder entry, credited rewards, and WebSocket broadcast
+        '400':
+          summary: Invalid arena duel payload
+          description: Missing idempotencyKey, invalid mode/tier, or zero troopsCommitted
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Arena cooldown active
+          description: Commander PvP arena cooldown active between consecutive matches
+  /api/online/guild/tournament:
+    get:
+      operationId: getSeasonalGuildTournament
+      summary: Retrieve seasonal 4-stage Guild War tournament bracket matchups and active alliance diplomacy treaties
+      tags: [realm]
+      responses:
+        '200':
+          summary: Seasonal Guild War tournament snapshot
+          description: Active season bracket matchups and enacted alliance diplomacy treaties
+  /api/online/guild/diplomacy:
+    post:
+      operationId: enactAllianceDiplomacyTreaty
+      summary: Enact server-authoritative alliance diplomacy treaty with self-treaty rejection, cooldown, and /ws/siege sync
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, targetAllianceTag, treatyKind]
+              properties:
+                idempotencyKey:
+                  type: string
+                actorAllianceTag:
+                  type: string
+                targetAllianceTag:
+                  type: string
+                treatyKind:
+                  type: string
+                  enum: [NON_AGGRESSION, TRADE_CHARTER, WAR_DECLARATION, CEASEFIRE]
+      responses:
+        '200':
+          summary: Alliance diplomacy treaty enacted
+          description: Recorded treaty and updated seasonal tournament snapshot broadcast over /ws/siege
+        '400':
+          summary: Invalid treaty payload or self-treaty rejected
+          description: Missing idempotencyKey, unknown treatyKind, or actorAllianceTag equals targetAllianceTag
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Diplomacy cooldown active
+          description: Alliance diplomacy cooldown active between consecutive decrees
   /api/online/economy/balance:
     get:
       operationId: getEconomyBalance

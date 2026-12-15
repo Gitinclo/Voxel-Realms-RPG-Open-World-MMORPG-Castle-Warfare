@@ -36,6 +36,8 @@ import type { ServerRuntimeSecurityConfig } from '../game/serverAuth';
 import type { ServerCoordinationStore } from './coordinationStore';
 import type { AuthoritativeEconomyService } from './economyService';
 import type { SectHierarchyState } from '../game/sectHierarchySystem';
+import type { PersistedGuildWarState } from '../game/guildWarSystem';
+import type { PersistedDungeonArenaState } from '../game/dungeonArenaSystem';
 
 export interface PersistedHeroRecord {
   id: string;
@@ -104,6 +106,8 @@ export interface PersistedMultiRegionStore {
   chargeSafeLocks?: Record<string, CommanderChargeSafeState>;
   craftingStatesByCommander?: Record<string, PersistedCraftingProgressState>;
   sectStatesByCommander?: Record<string, PersistedSectProgressState>;
+  guildWarState?: PersistedGuildWarState;
+  dungeonArenaState?: PersistedDungeonArenaState;
 }
 
 export interface ConnectedSiegePeer {

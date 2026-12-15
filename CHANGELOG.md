@@ -2,7 +2,7 @@
 
 All notable changes to the **Voxel Realms RPG** project are documented in this file.
 
-> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.6.0]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.6.0` is prepared in [`docs/releases/v1.6.0-evidence.md`](./docs/releases/v1.6.0-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
+> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.6.2]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.6.2` is prepared in [`docs/releases/v1.6.2-evidence.md`](./docs/releases/v1.6.2-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -15,6 +15,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Procedural dungeon delves with ancient Dao relics and heavenly tribulations (`src/game/secretRealms.ts` & `src/game/secretRealms.test.ts`).
 - WebGPU compute shader upgrade for 10,000+ simultaneous flocking entities.
+
+---
+
+## [1.6.2] - 2026-12-14 (14/12/2026)
+
+### Added
+
+- **Biome Dungeon Co-Op Raids, Live PvP Arena ELO & Seasonal Alliance Diplomacy (`src/game/dungeonArenaSystem.ts`, `src/game/dungeonArenaSystem.test.ts`, `src/server/routes/dungeonArenaRoutes.ts`, `src/server/dungeonArenaRoutes.test.ts`, `src/lib/apiClient.ts`, `src/lib/siegeWsClient.ts`)**: Added 5 live Express 5 HTTP endpoints (`GET /api/online/arena/state`, `POST /api/online/raid/encounter`, `POST /api/online/arena/duel`, `GET /api/online/guild/tournament`, `POST /api/online/guild/diplomacy` — 55 HTTP operations across 12 route modules) featuring deterministic fixed-point (`10,000` bps) multi-phase dungeon raids (`1P/2P/4P`), ranked PvP Arena ELO (`duel_1v1` K=32 / `skirmish_3v3` K=40, divisions `Bronze..Sovereign`), 4-stage seasonal tournament brackets, alliance diplomacy treaties with self-treaty rejection, Charge-Safe USB Guard `423` enforcement, idempotency deduplication, ACID ledger reward crediting, and live `/ws/siege` broadcasts.
+- **3D Biome Dungeon Portals, Sovereign Coliseum PvP Ring & Spatial Audio (`src/game/dungeonArena3DVisuals.ts`, `src/game/dungeonArena3DVisuals.test.ts`, `src/game/audio.ts`, `src/components/GameCanvas.tsx`)**: Mounted 3 composite 8-part grounded Biome Dungeon Portals and 1 composite 10-part Sovereign Coliseum PvP Arena Ring with zero-GC per-frame updates, raycast click-to-open callbacks, full GPU `dispose()` cleanup, and new procedural WebAudio cues (`playDungeonPortalChime`, `playArenaDuelHorn`, `playTreatyFanfare`).
+- **Dungeon/Arena Console, Seasonal Diplomacy UI & Combat Strip Controls (`src/components/DungeonArenaModal.tsx`, `src/components/ClanModal.tsx`, `src/components/ActionCombatOverlay.tsx`, `src/App.tsx`)**: Added lazy-loaded `DungeonArenaModal` (Biome Raids, Live PvP Arena, filterable Seasonal Ladder), integrated the seasonal tournament & alliance diplomacy console in `ClanModal`, and added one-tap Audio Mute and Raids/Arena triggers on the action combat strip.
+- **C++20 Fixed-Point Raid & PvP ELO Parity (`cpp/ProgressionEconomyKernel.hpp`, `cpp/engine_full_suite_test.cpp`)**: Added `computePvpEloDeltaFixedPoint` and `resolveBiomeDungeonRaidFixedPoint` in 128-bit fixed-point C++20 matching TypeScript `dungeonArenaSystem.ts` bit-for-bit under `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion`.
+
+### Changed
+
+- **Cross-Stack `v1.6.2` Sync (`package.json`, `package-lock.json`, `bun.lock`, `src/game/releaseMetadata.ts`, `docs/openapi.yaml`, `docs/openapi.3.1.yaml`, `docs/asyncapi.yaml`, `CMakeLists.txt`, `vcpkg.json`, `k8s/base/deployment.yaml`, `.github/workflows/*.yml`, `AGENTS.md`, `README.md`, `ROADMAP.md`, `RELEASE_NOTES.md`, `badges.md`, `docs/releases/v1.6.2-evidence.md`)**: Bumped canonical SemVer to `1.6.2`, documented all 55 live HTTP endpoints across OpenAPI `3.2.0` and `3.1.0` with 100% route parity, and generated the `v1.6.2` 24-gate release evidence record.
+
+---
+
+## [1.6.1] - 2026-12-14 (14/12/2026)
+
+### Added
+
+- **Server-Authoritative Guild War, Spirit Leyline Beacons & Tactical Pings (`src/game/guildWarSystem.ts`, `src/game/guildWarSystem.test.ts`, `src/server/routes/guildWarRoutes.ts`, `src/server/guildWarRoutes.test.ts`, `src/lib/apiClient.ts`, `src/lib/siegeWsClient.ts`)**: Added 3 Express 5 endpoints (`GET /api/online/guild/war-state`, `POST /api/online/guild/war-rally`, `POST /api/online/guild/tactical-action` — 50 HTTP operations across 11 modules) with fixed-point (`10,000` bps) deterministic rally resolution, 15-second Spirit Beacon capture wards, Charge-Safe USB Guard `423` enforcement, ACID/ledger loot crediting, and live `/ws/siege` `S2C_RALLY_STATUS_SYNC` broadcasts.
+- **3D Open-World Spirit Beacons & Zero-GC Pooled Combat VFX (`src/game/guildWar3DVisuals.ts`, `src/game/guildWar3DVisuals.test.ts`, `src/components/GameCanvas.tsx`)**: Added 4 composite 7-part procedural 3D Spirit Leyline Beacons with live alliance tinting and raycast selection, pooled ground shockwaves, crescent slash arcs, smoothly damped `TargetLockReticle`, vertical Tactical Sector Ping beams, damped combat FOV punch, and full GPU resource disposal.
+- **Zen Mode HUD, Roster Filtering & Live War UI (`src/App.tsx`, `src/components/ActionCombatOverlay.tsx`, `src/components/HeroModal.tsx`, `src/components/WorldBossRallyModal.tsx`, `src/components/ClanModal.tsx`)**: Added `[H]` hotkey and button Zen Mode HUD toggle (no `backdrop-filter` over WebGL), Hero roster search + rarity filter controls, interactive Spirit Beacon Action Card, Clan War live beacons/standings panel, and server-authoritative World Boss rally dispatch with offline fallback.
+- **C++20 Fixed-Point Guild War Kernel Parity (`cpp/ProgressionEconomyKernel.hpp`, `cpp/engine_full_suite_test.cpp`)**: Added `resolveGuildWarRallyFixedPoint` and `computeSpiritBeaconCaptureScore` in 128-bit fixed-point C++20 matching TypeScript `guildWarSystem.ts` bit-for-bit under `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion`.
+
+### Changed
+
+- **Cross-Stack `v1.6.1` Sync (`package.json`, `package-lock.json`, `bun.lock`, `src/game/releaseMetadata.ts`, `docs/openapi.yaml`, `docs/openapi.3.1.yaml`, `docs/asyncapi.yaml`, `CMakeLists.txt`, `vcpkg.json`, `k8s/base/deployment.yaml`, `.github/workflows/*.yml`, `AGENTS.md`, `README.md`, `ROADMAP.md`, `RELEASE_NOTES.md`, `badges.md`, `docs/releases/v1.6.1-evidence.md`)**: Bumped canonical SemVer to `1.6.1`, documented all 50 live HTTP endpoints across OpenAPI `3.2.0` and `3.1.0` with 100% route parity, and generated the `v1.6.1` 24-gate release evidence record.
 
 ---
 

@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'SemVer release tag to build & publish (defaults to v<package.json version>, e.g. v1.6.0)'
+        description: 'SemVer release tag to build & publish (defaults to v<package.json version>, e.g. v1.6.2)'
         required: false
         type: string
       require_signed_tag:
@@ -64,7 +64,7 @@ jobs:
           fi
 
           if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: Tag ${TAG} must follow Semantic Versioning (e.g. v0.1.0, v1.6.0, v1.6.0-beta.1)."
+            echo "ERROR: Tag ${TAG} must follow Semantic Versioning (e.g. v0.1.0, v1.6.2, v1.6.2-beta.1)."
             exit 1
           fi
 

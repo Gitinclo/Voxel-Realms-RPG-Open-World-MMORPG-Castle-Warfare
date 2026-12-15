@@ -4,6 +4,7 @@
  */
 
 import type { AuthoritativeGameplayActionType, LedgerResourceKey } from '../game/economyLedger';
+export type { LedgerResourceKey };
 
 export type AuthoritativeCommandResult<TData> =
   | { ok: true; status: number; data: TData }
@@ -220,5 +221,199 @@ export const authoritativeEconomyClient = {
     fetchImpl?: typeof fetch
   ): Promise<AuthoritativeCommandResult<ClaimActionCommandResponse>> {
     return postAuthoritativeJson('/api/online/economy/claim-action', req, fetchImpl);
+  },
+};
+
+export interface GuildWarSnapshotPayload {
+  beacons: import('../game/guildWarSystem').SpiritBeaconState[];
+  recentRallies: import('../game/guildWarSystem').GuildWarRallyRecord[];
+  tacticalPings: import('../game/guildWarSystem').GuildTacticalPing[];
+  standings: import('../game/guildWarSystem').GuildWarAllianceStanding[];
+  updatedAtIso: string;
+}
+
+export interface GuildWarStateResponse {
+  ok: true;
+  activeSector: import('../game/siegeNetProtocol').TerritorySectorCode;
+  guildWar: GuildWarSnapshotPayload;
+}
+
+export interface GuildWarRallyRequest {
+  idempotencyKey: string;
+  sector?: import('../game/siegeNetProtocol').TerritorySectorCode;
+  targetId: string;
+  targetName: string;
+  targetLevel: number;
+  isWorldBoss: boolean;
+  isRallyMode: boolean;
+  weather: import('../game/weather').WeatherType;
+  allianceTag?: string;
+  heroAttackBonusPct?: number;
+  heroDefenseBonusPct?: number;
+  vipRallyBonusPct?: number;
+  shieldbearersCommitted: string;
+  shootersCommitted: string;
+  bombersCommitted: string;
+}
+
+export interface GuildWarRallyResponse {
+  ok: true;
+  replayed: boolean;
+  rally: import('../game/guildWarSystem').GuildWarRallyRecord;
+  balances: Record<LedgerResourceKey, string>;
+  guildWar: GuildWarSnapshotPayload;
+}
+
+export interface GuildTacticalActionRequest {
+  action: 'capture_beacon' | 'tactical_ping';
+  idempotencyKey: string;
+  beaconId?: string;
+  sector?: import('../game/siegeNetProtocol').TerritorySectorCode;
+  pingKind?: import('../game/guildWarSystem').TacticalPingKind;
+  x?: number;
+  z?: number;
+  note?: string;
+  allianceTag?: string;
+}
+
+export interface GuildTacticalActionResponse {
+  ok: true;
+  replayed: boolean;
+  action: 'capture_beacon' | 'tactical_ping';
+  beacon?: import('../game/guildWarSystem').SpiritBeaconState;
+  ping?: import('../game/guildWarSystem').GuildTacticalPing;
+  warScoreDelta?: number;
+  balances?: Record<LedgerResourceKey, string>;
+  guildWar: GuildWarSnapshotPayload;
+}
+
+export const authoritativeGuildWarClient = {
+  fetchWarState(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<GuildWarStateResponse>> {
+    return getAuthoritativeJson('/api/online/guild/war-state', fetchImpl);
+  },
+
+  launchWarRally(
+    req: GuildWarRallyRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<GuildWarRallyResponse>> {
+    return postAuthoritativeJson('/api/online/guild/war-rally', req, fetchImpl);
+  },
+
+  submitTacticalAction(
+    req: GuildTacticalActionRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<GuildTacticalActionResponse>> {
+    return postAuthoritativeJson('/api/online/guild/tactical-action', req, fetchImpl);
+  },
+};
+
+export interface DungeonArenaSnapshotPayload {
+  seasonId: string;
+  seasonName: string;
+  dungeons: import('../game/dungeonArenaSystem').BiomeDungeonDefinition[];
+  arenaLandmark: import('../game/dungeonArenaSystem').PvpArenaLandmark;
+  ladder: import('../game/dungeonArenaSystem').ArenaLadderEntry[];
+  recentMatches: import('../game/dungeonArenaSystem').PvpArenaMatchOutcome[];
+  recentRaids: import('../game/dungeonArenaSystem').DungeonRaidOutcome[];
+  updatedAtIso: string;
+}
+
+export interface ArenaStateResponse {
+  ok: true;
+  activeSector: import('../game/siegeNetProtocol').TerritorySectorCode;
+  arena: DungeonArenaSnapshotPayload;
+}
+
+export interface DungeonRaidEncounterRequest {
+  idempotencyKey: string;
+  dungeonId: string;
+  partySize: import('../game/dungeonArenaSystem').DungeonPartySize;
+  weather: import('../game/weather').WeatherType;
+  allianceTag?: string;
+  heroAttackBonusPct?: number;
+  shieldbearersCommitted: string;
+  shootersCommitted: string;
+  bombersCommitted: string;
+}
+
+export interface DungeonRaidEncounterResponse {
+  ok: true;
+  replayed: boolean;
+  raid: import('../game/dungeonArenaSystem').DungeonRaidOutcome;
+  balances: Record<LedgerResourceKey, string>;
+  arena: DungeonArenaSnapshotPayload;
+}
+
+export interface PvpArenaDuelRequest {
+  idempotencyKey: string;
+  mode: import('../game/dungeonArenaSystem').PvpArenaMode;
+  opponentTier: import('../game/dungeonArenaSystem').PvpOpponentTier;
+  allianceTag?: string;
+  heroAttackBonusPct?: number;
+  troopsCommitted: string;
+}
+
+export interface PvpArenaDuelResponse {
+  ok: true;
+  replayed: boolean;
+  match: import('../game/dungeonArenaSystem').PvpArenaMatchOutcome;
+  ladderEntry?: import('../game/dungeonArenaSystem').ArenaLadderEntry;
+  balances: Record<LedgerResourceKey, string>;
+  arena: DungeonArenaSnapshotPayload;
+}
+
+export interface GuildTournamentResponse {
+  ok: true;
+  tournament: import('../game/dungeonArenaSystem').SeasonalTournamentSnapshot;
+}
+
+export interface AllianceDiplomacyRequest {
+  idempotencyKey: string;
+  actorAllianceTag?: string;
+  targetAllianceTag: string;
+  treatyKind: import('../game/dungeonArenaSystem').DiplomacyTreatyKind;
+}
+
+export interface AllianceDiplomacyResponse {
+  ok: true;
+  replayed: boolean;
+  treaty: import('../game/dungeonArenaSystem').AllianceDiplomacyTreaty;
+  tournament: import('../game/dungeonArenaSystem').SeasonalTournamentSnapshot;
+}
+
+export const authoritativeDungeonArenaClient = {
+  fetchArenaState(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<ArenaStateResponse>> {
+    return getAuthoritativeJson('/api/online/arena/state', fetchImpl);
+  },
+
+  launchDungeonRaid(
+    req: DungeonRaidEncounterRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<DungeonRaidEncounterResponse>> {
+    return postAuthoritativeJson('/api/online/raid/encounter', req, fetchImpl);
+  },
+
+  launchArenaDuel(
+    req: PvpArenaDuelRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<PvpArenaDuelResponse>> {
+    return postAuthoritativeJson('/api/online/arena/duel', req, fetchImpl);
+  },
+
+  fetchTournamentState(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<GuildTournamentResponse>> {
+    return getAuthoritativeJson('/api/online/guild/tournament', fetchImpl);
+  },
+
+  enactDiplomacyTreaty(
+    req: AllianceDiplomacyRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<AllianceDiplomacyResponse>> {
+    return postAuthoritativeJson('/api/online/guild/diplomacy', req, fetchImpl);
   },
 };

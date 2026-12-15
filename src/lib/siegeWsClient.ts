@@ -16,6 +16,23 @@ import {
   quantizeCoordInt16,
 } from '../game/siegeNetProtocol';
 
+import type {
+  GuildTacticalPing,
+  GuildWarAllianceStanding,
+  GuildWarRallyRecord,
+  SpiritBeaconState,
+} from '../game/guildWarSystem';
+import type { SeasonalTournamentSnapshot } from '../game/dungeonArenaSystem';
+import type { DungeonArenaSnapshotPayload } from './apiClient';
+
+export interface LiveGuildWarSnapshot {
+  beacons: SpiritBeaconState[];
+  recentRallies: GuildWarRallyRecord[];
+  tacticalPings: GuildTacticalPing[];
+  standings: GuildWarAllianceStanding[];
+  updatedAtIso: string;
+}
+
 export interface LiveSiegeTelemetry {
   connected: boolean;
   reconnecting: boolean;
@@ -26,6 +43,9 @@ export interface LiveSiegeTelemetry {
   packetsReceived: number;
   lastPacketBytes: number;
   cohorts: AuthoritativeCohortState[];
+  guildWar: LiveGuildWarSnapshot | null;
+  arena: DungeonArenaSnapshotPayload | null;
+  tournament: SeasonalTournamentSnapshot | null;
   lastError: string | null;
 }
 
@@ -51,6 +71,9 @@ export class SiegeWebSocketClient {
       packetsReceived: 0,
       lastPacketBytes: 0,
       cohorts: [],
+      guildWar: null,
+      arena: null,
+      tournament: null,
       lastError: null,
     };
   }
@@ -192,6 +215,26 @@ export class SiegeWebSocketClient {
             this.emit({
               connectedPeers,
               authenticatedPeers,
+              packetsReceived: this.state.packetsReceived + 1,
+              lastPacketBytes: packetBytes,
+            });
+            return;
+          }
+
+          if (msg.opcode === SiegeNetOpcode.S2C_RALLY_STATUS_SYNC) {
+            const guildWar = msg.payload?.guildWar as LiveGuildWarSnapshot | undefined;
+            const arena = msg.payload?.arena as DungeonArenaSnapshotPayload | undefined;
+            const tournament = msg.payload?.tournament as SeasonalTournamentSnapshot | undefined;
+            this.emit({
+              serverTick:
+                typeof msg.serverTick === 'number' ? msg.serverTick : this.state.serverTick,
+              guildWar:
+                guildWar && Array.isArray(guildWar.beacons) ? guildWar : this.state.guildWar,
+              arena: arena && Array.isArray(arena.dungeons) ? arena : this.state.arena,
+              tournament:
+                tournament && Array.isArray(tournament.matchups)
+                  ? tournament
+                  : this.state.tournament,
               packetsReceived: this.state.packetsReceived + 1,
               lastPacketBytes: packetBytes,
             });

@@ -17,6 +17,7 @@ import {
   Ghost,
   ShieldAlert,
   Activity,
+  Search,
 } from 'lucide-react';
 import { Hero, HeroRarity } from '../types/game';
 import {
@@ -80,8 +81,23 @@ export const HeroModal: React.FC<HeroModalProps> = ({
 }) => {
   const [selectedHeroId, setSelectedHeroId] = useState<string>(heroes[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'commanders' | 'avatar_clone_shadow'>('commanders');
+  const [rosterSearch, setRosterSearch] = useState<string>('');
+  const [rarityFilter, setRarityFilter] = useState<
+    'all' | 'divine' | 'mythic' | 'legendary' | 'epic'
+  >('all');
 
-  const hero = heroes.find((h) => h.id === selectedHeroId) || heroes[0];
+  const filteredHeroes = heroes.filter((h) => {
+    const matchesRarity = rarityFilter === 'all' || h.rarity === rarityFilter;
+    const q = rosterSearch.trim().toLowerCase();
+    const matchesQuery =
+      q.length === 0 ||
+      h.name.toLowerCase().includes(q) ||
+      h.title.toLowerCase().includes(q) ||
+      h.rarity.toLowerCase().includes(q);
+    return matchesRarity && matchesQuery;
+  });
+
+  const hero = heroes.find((h) => h.id === selectedHeroId) || filteredHeroes[0] || heroes[0];
   const activeSkin = hero ? resolveHeroActiveSkin(hero) : null;
   const availableSkins = hero ? getHeroSkinsForHero(hero) : [];
   const auraParticles = activeSkin ? generateAuraParticles(activeSkin.id) : [];
@@ -325,63 +341,120 @@ export const HeroModal: React.FC<HeroModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Your Commanders ({heroes.length})</span>
+                <span className="tabular-nums">
+                  Your Commanders ({filteredHeroes.length}/{heroes.length})
+                </span>
                 <span className="font-mono text-[11px] text-indigo-300">Select to Manage</span>
               </div>
 
-              <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                {heroes.map((h) => {
-                  const isSelected = h.id === selectedHeroId;
-                  const hSkin = resolveHeroActiveSkin(h);
-                  return (
+              {/* Roster Search & Rarity Filter Bar */}
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    data-testid="hero-search-input"
+                    placeholder="Search commanders by name or title..."
+                    aria-label="Search commanders"
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-hidden focus:border-indigo-400"
+                  />
+                </div>
+                <div
+                  className="flex flex-wrap gap-1"
+                  role="group"
+                  aria-label="Filter commanders by rarity"
+                >
+                  {(['all', 'divine', 'mythic', 'legendary', 'epic'] as const).map((tier) => (
                     <button
-                      key={h.id}
-                      data-testid={`roster-hero-card-${h.id}`}
-                      onClick={() => {
-                        setSelectedHeroId(h.id);
-                        sound.playSwing();
-                      }}
-                      className={`w-full p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-indigo-950/70 border-indigo-400 ring-2 ring-indigo-500/30'
-                          : 'bg-slate-800/60 border-slate-700 hover:bg-slate-800'
+                      key={tier}
+                      type="button"
+                      data-testid={`hero-filter-${tier}`}
+                      onClick={() => setRarityFilter(tier)}
+                      className={`px-2 py-1 rounded-md text-[10px] font-mono uppercase font-bold border transition-colors cursor-pointer ${
+                        rarityFilter === tier
+                          ? 'bg-indigo-600 border-indigo-400 text-white'
+                          : 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`relative text-2xl p-2 rounded-lg bg-slate-900 border ${hSkin.ringBorderClass}`}
-                          data-testid={`roster-hero-icon-${h.id}`}
-                        >
-                          <span>{h.avatarIcon}</span>
-                          <span className="absolute -top-1.5 -right-1.5 text-[10px]">
-                            {hSkin.particleSymbols[0]}
-                          </span>
-                        </div>
-                        <div>
-                          <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
-                            <span>{h.name}</span>
-                            <span
-                              className={`text-[10px] uppercase font-mono px-1.5 py-0.2 rounded border ${getRarityBadge(
-                                h.rarity
-                              )}`}
-                            >
-                              {h.rarity}
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                {filteredHeroes.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-center space-y-2">
+                    <p className="text-xs text-slate-400">
+                      No commanders match the active search or rarity filter.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRosterSearch('');
+                        setRarityFilter('all');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/50 text-xs font-semibold text-indigo-200 cursor-pointer"
+                    >
+                      Reset Filters
+                    </button>
+                  </div>
+                ) : (
+                  filteredHeroes.map((h) => {
+                    const isSelected = h.id === selectedHeroId;
+                    const hSkin = resolveHeroActiveSkin(h);
+                    return (
+                      <button
+                        key={h.id}
+                        data-testid={`roster-hero-card-${h.id}`}
+                        onClick={() => {
+                          setSelectedHeroId(h.id);
+                          sound.playSwing();
+                        }}
+                        className={`w-full p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-950/70 border-indigo-400 ring-2 ring-indigo-500/30'
+                            : 'bg-slate-800/60 border-slate-700 hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`relative text-2xl p-2 rounded-lg bg-slate-900 border ${hSkin.ringBorderClass}`}
+                            data-testid={`roster-hero-icon-${h.id}`}
+                          >
+                            <span>{h.avatarIcon}</span>
+                            <span className="absolute -top-1.5 -right-1.5 text-[10px]">
+                              {hSkin.particleSymbols[0]}
                             </span>
                           </div>
-                          <div className="text-xs text-slate-400 font-mono">
-                            Level {h.level} · {formatBigInt(h.power)} Power
-                          </div>
-                          <div className="text-[10px] text-indigo-300/90 font-mono mt-0.5">
-                            Skin: {hSkin.name} ({hSkin.auraName})
+                          <div>
+                            <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                              <span>{h.name}</span>
+                              <span
+                                className={`text-[10px] uppercase font-mono px-1.5 py-0.2 rounded border ${getRarityBadge(
+                                  h.rarity
+                                )}`}
+                              >
+                                {h.rarity}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-400 font-mono tabular-nums">
+                              Level {h.level} · {formatBigInt(h.power)} Power
+                            </div>
+                            <div className="text-[10px] text-indigo-300/90 font-mono mt-0.5">
+                              Skin: {hSkin.name} ({hSkin.auraName})
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <ChevronRight
-                        className={`w-5 h-5 ${isSelected ? 'text-indigo-400' : 'text-slate-600'}`}
-                      />
-                    </button>
-                  );
-                })}
+                        <ChevronRight
+                          className={`w-5 h-5 ${isSelected ? 'text-indigo-400' : 'text-slate-600'}`}
+                        />
+                      </button>
+                    );
+                  })
+                )}
               </div>
             </div>
 

@@ -230,8 +230,59 @@ int main() {
         return fail("unlockChargeSafeSession failed to clear Charge-Safe Lock");
     }
 
+    // ------------------------------------------------------------------------
+    // 7. Guild War Fixed-Point Rally & Spirit Beacon Capture Parity (v1.6.1)
+    // ------------------------------------------------------------------------
+    const GuildWarRallyOutcome rallyWin = resolveGuildWarRallyFixedPoint(GuildWarRallyParams{
+        .targetLevel = 80U,
+        .castleLevel = 30U,
+        .isWorldBoss = true,
+        .isRallyMode = true,
+        .weather = GuildWarWeather::Clear,
+        .heroAttackBonusPct = 80U,
+        .heroDefenseBonusPct = 100U,
+        .vipRallyBonusPct = 20U,
+        .shieldbearersCommitted = 8'000ULL,
+        .shootersCommitted = 8'000ULL,
+        .bombersCommitted = 8'000ULL,
+    });
+    if (!rallyWin.victory || rallyWin.warScoreDelta != 265U || rallyWin.shieldLoss != 320ULL ||
+        rallyWin.targetPower != static_cast<u128>(420'000ULL + 80ULL * 80ULL * 480ULL)) {
+        return fail("Guild War fixed-point rally victory parity mismatch");
+    }
+    if (computeSpiritBeaconCaptureScore(4U) != 200U || computeSpiritBeaconCaptureScore(2U) != 140U) {
+        return fail("Spirit Beacon capture war score formula mismatch");
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. Biome Dungeon Raid & PvP Arena Fixed-Point ELO Parity (v1.6.2)
+    // ------------------------------------------------------------------------
+    if (computePvpEloDeltaFixedPoint(1400, 1400, true, false) != 16 ||
+        computePvpEloDeltaFixedPoint(1400, 1400, false, false) != -16 ||
+        computePvpEloDeltaFixedPoint(1200, 1600, true, true) != 36 ||
+        computePvpEloDeltaFixedPoint(2200, 1200, true, false) != 6) {
+        return fail("PvP Arena fixed-point ELO delta parity mismatch");
+    }
+
+    const BiomeDungeonRaidOutcome raidClear = resolveBiomeDungeonRaidFixedPoint(BiomeDungeonRaidParams{
+        .recommendedLevel = 25U,
+        .castleLevel = 30U,
+        .partySize = 4U,
+        .totalPhases = 3U,
+        .heroAttackBonusPct = 60U,
+        .favoredWeatherMatched = true,
+        .baseBossPower = 180'000ULL,
+        .shieldbearersCommitted = 1'000ULL,
+        .shootersCommitted = 1'000ULL,
+        .bombersCommitted = 1'000ULL,
+    });
+    if (!raidClear.victory || raidClear.phasesCleared != 3U || raidClear.lootDiamonds != 61ULL ||
+        raidClear.warScoreDelta != 170U) {
+        return fail("Biome Dungeon Raid fixed-point victory parity mismatch");
+    }
+
     std::cout << "[PASS] C++20 Engine Suite: 10,000 AOI cohorts, " << deltaPkt.size()
               << "B delta vs " << fullPkt.size()
-              << "B snapshot, HDR10+ PQ, Android JNI, USB Guard, 1,000T Castle math OK\n";
+              << "B snapshot, HDR10+ PQ, Android JNI, USB Guard, Guild War, Dungeon/Arena & 1,000T Castle math OK\n";
     return 0;
 }

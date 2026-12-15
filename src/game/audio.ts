@@ -490,6 +490,94 @@ class SoundEngine {
       shimmer.stop(start + duration + 0.02);
     });
   }
+
+  /**
+   * Procedural crystalline harmonic swell when selecting or entering a Biome Dungeon Portal.
+   */
+  public playDungeonPortalChime() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = [392.0, 587.33, 783.99, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.07;
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.58);
+    });
+  }
+
+  /**
+   * Procedural double-brass PvP Arena Duel Horn cue.
+   */
+  public playArenaDuelHorn() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 196.0, offset: 0, dur: 0.42 },
+      { freq: 293.66, offset: 0.18, dur: 0.62 },
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const start = now + n.offset;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(n.freq, start);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(860, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.14, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + n.dur);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + n.dur + 0.02);
+    }
+  }
+
+  /**
+   * Procedural diplomatic treaty seal triad.
+   */
+  public playTreatyFanfare() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const triad = [440.0, 554.37, 659.25];
+    triad.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.08;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.1, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.5);
+    });
+  }
 }
 
 export const sound = new SoundEngine();

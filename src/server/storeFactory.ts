@@ -11,6 +11,8 @@ import {
   createInitialAuthoritativeSiegeSectorState,
 } from '../game/siegeNetProtocol';
 import type { PersistedMultiRegionStore } from './types';
+import { createInitialGuildWarState } from '../game/guildWarSystem';
+import { createInitialDungeonArenaState } from '../game/dungeonArenaSystem';
 
 export function isValidPersistedStore(raw: unknown): raw is PersistedMultiRegionStore {
   if (!raw || typeof raw !== 'object') return false;
@@ -65,6 +67,8 @@ export function createDefaultStore(): PersistedMultiRegionStore {
     chargeSafeLocks: {},
     craftingStatesByCommander: {},
     sectStatesByCommander: {},
+    guildWarState: createInitialGuildWarState(nowIso),
+    dungeonArenaState: createInitialDungeonArenaState(nowIso),
     leaderboardEntries: {
       'sovereign-han-jue': {
         commanderId: 'sovereign-han-jue',

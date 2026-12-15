@@ -28,6 +28,8 @@ import {
   UserX,
   Info,
   Handshake,
+  Radio,
+  Crosshair,
 } from 'lucide-react';
 import {
   Clan,
@@ -61,7 +63,14 @@ import { ClanEmblemView } from './ClanEmblemView';
 import { ClanTerritoryMap } from './ClanTerritoryMap';
 import { ClanDiplomacyTab } from './ClanDiplomacyTab';
 import { SectHierarchyBondTab } from './SectHierarchyBondTab';
+import {
+  ALLOWED_DIPLOMACY_TREATY_KINDS,
+  type DiplomacyTreatyKind,
+  type SeasonalTournamentSnapshot,
+} from '../game/dungeonArenaSystem';
 import { SectHierarchyState, createInitialSectHierarchyState } from '../game/sectHierarchySystem';
+import type { GuildWarSnapshotPayload } from '../lib/apiClient';
+import type { TacticalPingKind } from '../game/guildWarSystem';
 
 interface ClanModalProps {
   clan: Clan;
@@ -131,6 +140,19 @@ interface ClanModalProps {
     amount?: number;
     companionId?: string;
   }) => void;
+  guildWar?: GuildWarSnapshotPayload | null;
+  tournament?: SeasonalTournamentSnapshot | null;
+  onCaptureSpiritBeacon?: (beaconId: string) => Promise<void> | void;
+  onDeployTacticalPing?: (params: {
+    kind: TacticalPingKind;
+    x: number;
+    z: number;
+    note: string;
+  }) => Promise<void> | void;
+  onEnactDiplomacyTreaty?: (params: {
+    targetAllianceTag: string;
+    treatyKind: DiplomacyTreatyKind;
+  }) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -208,8 +230,15 @@ export const ClanModal: React.FC<ClanModalProps> = ({
   playerSpiritStones = 0n,
   onUpdateSectState,
   onSyncSectActionToServer,
+  guildWar,
+  tournament,
+  onCaptureSpiritBeacon,
+  onDeployTacticalPing,
+  onEnactDiplomacyTreaty,
   onClose,
 }) => {
+  const [treatyTargetTag, setTreatyTargetTag] = useState<string>('VALOR');
+  const [treatyKind, setTreatyKind] = useState<DiplomacyTreatyKind>('TRADE_CHARTER');
   const [fallbackSectState, setFallbackSectState] = useState<SectHierarchyState>(() =>
     createInitialSectHierarchyState(clan.name)
   );
@@ -1261,6 +1290,238 @@ export const ClanModal: React.FC<ClanModalProps> = ({
                     onAssaultOutpost={onAssaultOutpost}
                     onSendTacticalPing={(msg) => onSendChatMessage(msg, true, 'TERRITORY MAP')}
                   />
+                </div>
+              )}
+
+              {/* Live Authoritative Open-World Spirit Leyline Beacons & War Standings */}
+              {guildWar && (
+                <div
+                  data-testid="clan-war-beacons-panel"
+                  className="p-5 rounded-2xl bg-slate-900/95 border border-cyan-500/40 space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold font-cinzel text-cyan-200 flex items-center gap-2">
+                        <Radio className="w-4 h-4 text-cyan-400" />
+                        Open-World Spirit Leyline Beacons (Live 3D Control)
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Capture beacons in 3D or directly here to earn alliance war score and
+                        server-verified treasury spoils.
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-cyan-300 tabular-nums">
+                      {guildWar.beacons.length} Active Beacons · {guildWar.tacticalPings.length}{' '}
+                      Radar Pings
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {guildWar.beacons.map((beacon) => {
+                      const isOwnedByClan =
+                        beacon.ownerAllianceTag.toUpperCase() === clan.tag.toUpperCase();
+                      return (
+                        <div
+                          key={beacon.id}
+                          data-testid={`clan-beacon-row-${beacon.id}`}
+                          className={`p-3.5 rounded-xl border space-y-2.5 ${
+                            isOwnedByClan
+                              ? 'bg-emerald-950/35 border-emerald-500/45'
+                              : 'bg-slate-950/85 border-slate-700/80'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-bold text-white flex items-center gap-2">
+                                <span>{beacon.name}</span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                                  T{beacon.tier} · {beacon.sector}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-400 tabular-nums mt-0.5">
+                                Holder: [{beacon.ownerAllianceTag}] {beacon.ownerCommanderName} · (
+                                {beacon.x}, {beacon.z})
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono text-amber-300 tabular-nums shrink-0">
+                              💎 +{beacon.rewardDiamondsWire}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid={`clan-capture-beacon-${beacon.id}`}
+                              onClick={() => {
+                                sound.playUpgradeFanfare();
+                                void onCaptureSpiritBeacon?.(beacon.id);
+                              }}
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              {isOwnedByClan ? 'Reinforce Beacon' : 'Capture Beacon'}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`clan-ping-beacon-${beacon.id}`}
+                              onClick={() => {
+                                sound.playSwing();
+                                void onDeployTacticalPing?.({
+                                  kind: 'BEACON',
+                                  x: beacon.x,
+                                  z: beacon.z,
+                                  note: `Rally at ${beacon.name}`,
+                                });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Crosshair className="w-3.5 h-3.5 text-amber-300" />
+                              Ping
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {guildWar.standings.length > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-amber-300 font-mono">
+                        Season Alliance War Standings
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {guildWar.standings.slice(0, 6).map((row, idx) => (
+                          <div
+                            key={row.allianceTag}
+                            className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-mono tabular-nums"
+                          >
+                            <span className="font-bold text-slate-100">
+                              #{idx + 1} [{row.allianceTag}]
+                            </span>
+                            <span className="text-amber-300 font-bold">{row.warScore} pts</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {tournament && (
+                    <div
+                      data-testid="clan-tournament-diplomacy-panel"
+                      className="p-4 rounded-xl bg-slate-950/90 border border-amber-500/40 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-amber-200">
+                            {tournament.seasonName} · {tournament.currentStage}
+                          </h4>
+                          <p className="text-xs text-slate-400">
+                            Live seasonal bracket seeded from authoritative war standings and active
+                            alliance treaties.
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                          {tournament.matchups.length} Bracket Matches ·{' '}
+                          {tournament.activeTreaties.length} Active Treaties
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        {tournament.matchups.map((m) => (
+                          <div
+                            key={m.matchId}
+                            className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-xs font-mono tabular-nums"
+                          >
+                            <div className="flex items-center justify-between text-[10px] text-slate-400">
+                              <span>{m.round}</span>
+                              <span
+                                className={
+                                  m.status === 'LIVE' ? 'text-emerald-400' : 'text-amber-300'
+                                }
+                              >
+                                {m.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-slate-100">
+                              <span>
+                                #{m.seedA} [{m.allianceA}]
+                              </span>
+                              <span className="text-amber-300">{m.scoreA}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-slate-300">
+                              <span>
+                                #{m.seedB} [{m.allianceB}]
+                              </span>
+                              <span className="text-amber-300">{m.scoreB}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {onEnactDiplomacyTreaty && (
+                        <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                          <div className="text-xs font-semibold text-slate-200">
+                            Enact Server-Verified Alliance Diplomacy Treaty
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label="Target alliance tag"
+                              value={treatyTargetTag}
+                              onChange={(e) => setTreatyTargetTag(e.target.value)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              {['DAO', 'VALOR', 'AETHER', 'SOL']
+                                .filter((t) => t !== clan.tag.toUpperCase())
+                                .map((tag) => (
+                                  <option key={tag} value={tag}>
+                                    Alliance [{tag}]
+                                  </option>
+                                ))}
+                            </select>
+                            <select
+                              aria-label="Diplomacy treaty kind"
+                              value={treatyKind}
+                              onChange={(e) => setTreatyKind(e.target.value as DiplomacyTreatyKind)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              {ALLOWED_DIPLOMACY_TREATY_KINDS.map((kind) => (
+                                <option key={kind} value={kind}>
+                                  {kind.replace(/_/g, ' ')}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              data-testid="enact-diplomacy-treaty-btn"
+                              onClick={() => {
+                                sound.playTreatyFanfare();
+                                void onEnactDiplomacyTreaty({
+                                  targetAllianceTag: treatyTargetTag,
+                                  treatyKind,
+                                });
+                              }}
+                              className="min-h-[40px] px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              Seal Treaty
+                            </button>
+                          </div>
+                          {tournament.activeTreaties.length > 0 && (
+                            <div className="space-y-1.5">
+                              {tournament.activeTreaties.slice(0, 4).map((t) => (
+                                <div
+                                  key={t.id}
+                                  className="px-3 py-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <span className="text-slate-200 truncate">{t.summary}</span>
+                                  <span className="text-[10px] font-mono text-cyan-300 shrink-0 tabular-nums">
+                                    +{(t.warScoreModifierBps / 100).toFixed(0)}%
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

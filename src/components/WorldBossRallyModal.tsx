@@ -4,12 +4,27 @@
  */
 
 import React, { useState } from 'react';
-import { X, Flame, Shield, Swords, Users, Trophy, Sparkles, Brain } from 'lucide-react';
+import { X, Flame, Shield, Swords, Users, Trophy, Sparkles, Brain, Radio } from 'lucide-react';
 import { MonsterTarget, PlayerTroopRoster, Hero, ResourceType } from '../types/game';
 import { WeatherType, WEATHER_CONFIGS } from '../game/weather';
 import { simulateBattle, formatBigInt, calculateRallyCapacity, BattleResult } from '../game/math';
 import { getMonsterComplexityByLevel } from '../game/worldAI';
+import type { TacticalPingKind } from '../game/guildWarSystem';
+import type { GuildWarRallyResponse } from '../lib/apiClient';
+import { parseBigIntWireSafe } from '../game/progressionSystem';
 import { sound } from '../game/audio';
+
+export interface AuthoritativeRallyDispatchParams {
+  monster: MonsterTarget;
+  isRallyMode: boolean;
+  weather: WeatherType;
+  heroAttackBonusPct: number;
+  heroDefenseBonusPct: number;
+  vipRallyBonusPct: number;
+  shieldCommit: bigint;
+  shooterCommit: bigint;
+  bomberCommit: bigint;
+}
 
 interface WorldBossRallyModalProps {
   monster: MonsterTarget;
@@ -18,6 +33,11 @@ interface WorldBossRallyModalProps {
   heroes: Hero[];
   weather?: WeatherType;
   vipRallyBonusPct?: number;
+  allianceTag?: string;
+  onLaunchAuthoritativeRally?: (
+    params: AuthoritativeRallyDispatchParams
+  ) => Promise<GuildWarRallyResponse | null>;
+  onDeployTacticalPing?: (kind: TacticalPingKind, note: string) => Promise<void> | void;
   onVictoryLoot: (loot: Partial<Record<ResourceType, bigint>>, exp: bigint) => void;
   onCasualties: (casualties: { shieldbearers: bigint; shooters: bigint; bombers: bigint }) => void;
   onClose: () => void;
@@ -30,6 +50,9 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
   heroes,
   weather = 'clear',
   vipRallyBonusPct = 0,
+  allianceTag,
+  onLaunchAuthoritativeRally,
+  onDeployTacticalPing,
   onVictoryLoot,
   onCasualties,
   onClose,
@@ -39,6 +62,8 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
     monster.isWorldBoss || monster.level > 200
   );
   const [battleReport, setBattleReport] = useState<BattleResult | null>(null);
+  const [serverWarScoreDelta, setServerWarScoreDelta] = useState<number | null>(null);
+  const [pingNotice, setPingNotice] = useState<string | null>(null);
   const [isBattling, setIsBattling] = useState<boolean>(false);
   const weatherConfig = WEATHER_CONFIGS[weather] || WEATHER_CONFIGS.clear;
   const aiProfile = getMonsterComplexityByLevel(monster.level);
@@ -75,13 +100,73 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
 
   const totalArmyCount = shieldCommit + shooterCommit + bomberCommit;
 
-  const handleLaunchAttack = () => {
+  const handleLaunchAttack = async () => {
     if (totalArmyCount === 0n || isBattling) return;
 
     setIsBattling(true);
+    setServerWarScoreDelta(null);
     sound.playExplosion();
 
-    // If rally mode, clan members add extra rally troops
+    const heroAtk = leadHero?.statBonus.attackBonusPct || 50;
+    const heroDef = leadHero?.statBonus.defenseBonusPct || 50;
+
+    if (onLaunchAuthoritativeRally) {
+      try {
+        const authResult = await onLaunchAuthoritativeRally({
+          monster,
+          isRallyMode,
+          weather,
+          heroAttackBonusPct: heroAtk,
+          heroDefenseBonusPct: heroDef,
+          vipRallyBonusPct,
+          shieldCommit,
+          shooterCommit,
+          bomberCommit,
+        });
+        if (authResult) {
+          const rally = authResult.rally;
+          const lootAwarded: Partial<Record<ResourceType, bigint>> = {};
+          const wood = parseBigIntWireSafe(rally.lootWoodWire);
+          const steel = parseBigIntWireSafe(rally.lootSteelWire);
+          const copper = parseBigIntWireSafe(rally.lootCopperWire);
+          const diamond = parseBigIntWireSafe(rally.lootDiamondsWire);
+          if (wood > 0n) lootAwarded.wood = wood;
+          if (steel > 0n) lootAwarded.steel = steel;
+          if (copper > 0n) lootAwarded.copper = copper;
+          if (diamond > 0n) lootAwarded.diamond = diamond;
+
+          const dealt = parseBigIntWireSafe(rally.bossDamageWire);
+          const serverReport: BattleResult = {
+            victory: rally.victory,
+            rounds: rally.isWorldBoss ? 8 : 5,
+            damageDealt: dealt,
+            damageTaken: 0n,
+            remainingEnemyHp: rally.victory ? 0n : monster.hp > dealt ? monster.hp - dealt : 0n,
+            playerCasualties: {
+              shieldbearers: parseBigIntWireSafe(rally.casualties.shieldbearers),
+              shooters: parseBigIntWireSafe(rally.casualties.shooters),
+              bombers: parseBigIntWireSafe(rally.casualties.bombers),
+            },
+            lootAwarded,
+            expGained: parseBigIntWireSafe(rally.expGainedWire),
+          };
+          setBattleReport(serverReport);
+          setServerWarScoreDelta(rally.warScoreDelta);
+          setIsBattling(false);
+          if (serverReport.victory) {
+            sound.playUpgradeFanfare();
+          } else {
+            sound.playSwing();
+          }
+          onCasualties(serverReport.playerCasualties);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to offline local battle simulation
+      }
+    }
+
+    // Offline fallback: deterministic local simulation
     const clanReinforcementMult = isRallyMode ? 2.5 : 1.0;
 
     const army = {
@@ -97,11 +182,11 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
         tier: 6,
         count: BigInt(Math.floor(Number(bomberCommit) * clanReinforcementMult)),
       },
-      heroAttackBonusPct: leadHero?.statBonus.attackBonusPct || 50,
-      heroDefenseBonusPct: leadHero?.statBonus.defenseBonusPct || 50,
+      heroAttackBonusPct: heroAtk,
+      heroDefenseBonusPct: heroDef,
     };
 
-    setTimeout(() => {
+    window.setTimeout(() => {
       const result = simulateBattle(army, monster, weather);
       setBattleReport(result);
       setIsBattling(false);
@@ -114,11 +199,11 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
       }
 
       onCasualties(result.playerCasualties);
-    }, 1200);
+    }, 650);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-in fade-in duration-200">
       <div className="relative w-full max-w-4xl bg-slate-900 border-2 border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="shrink-0 relative px-6 py-5 bg-gradient-to-r from-red-950/90 via-slate-900 to-amber-950/90 border-b border-red-500/40 flex items-center justify-between">
@@ -235,12 +320,22 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
                     }`}
                   />
                   <div>
-                    <h3 className="text-xl font-bold font-cinzel text-white">
-                      {battleReport.victory ? 'Glorious Victory!' : 'Defeat - Troops Retreated!'}
+                    <h3 className="text-xl font-bold font-cinzel text-white flex items-center gap-2 flex-wrap">
+                      <span>
+                        {battleReport.victory ? 'Glorious Victory!' : 'Defeat - Troops Retreated!'}
+                      </span>
+                      {serverWarScoreDelta !== null && (
+                        <span
+                          data-testid="rally-server-war-score-badge"
+                          className="text-xs px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono tabular-nums"
+                        >
+                          Server-Verified · +{serverWarScoreDelta} War Score
+                        </span>
+                      )}
                     </h3>
                     <p className="text-xs text-slate-300">
                       Battle concluded in {battleReport.rounds} combat rounds. Damage dealt:{' '}
-                      <span className="font-mono font-bold text-white">
+                      <span className="font-mono font-bold text-white tabular-nums">
                         {formatBigInt(battleReport.damageDealt)}
                       </span>
                     </p>
@@ -248,7 +343,7 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
                 </div>
                 <div className="text-right">
                   <div className="text-xs text-slate-400">EXP Acquired</div>
-                  <div className="text-lg font-bold font-mono text-emerald-300">
+                  <div className="text-lg font-bold font-mono text-emerald-300 tabular-nums">
                     +{formatBigInt(battleReport.expGained)}
                   </div>
                 </div>
@@ -448,6 +543,54 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
           </div>
         </div>
 
+        {/* Tactical Ping Strip */}
+        {onDeployTacticalPing && (
+          <div className="px-5 py-2.5 bg-slate-900/95 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-cyan-300 font-mono font-semibold">
+              <Radio className="w-3.5 h-3.5" />
+              <span>Broadcast 3D Sector Ping {allianceTag ? `[${allianceTag}]` : ''}:</span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  {
+                    kind: 'BOSS' as const,
+                    label: 'Ping Boss',
+                    note: `Focus fire on ${monster.name}`,
+                  },
+                  {
+                    kind: 'ASSAULT' as const,
+                    label: 'All-Out Assault',
+                    note: `Rally assault at ${monster.name}`,
+                  },
+                  {
+                    kind: 'REGROUP' as const,
+                    label: 'Regroup',
+                    note: `Regroup near ${monster.name}`,
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  data-testid={`rally-ping-${item.kind.toLowerCase()}`}
+                  onClick={() => {
+                    sound.playSwing();
+                    setPingNotice(`Broadcasted ${item.kind} ping to alliance radar.`);
+                    void onDeployTacticalPing(item.kind, item.note);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-200 font-mono text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+              {pingNotice && (
+                <span className="text-[11px] font-mono text-emerald-300">{pingNotice}</span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Footer Actions */}
         <div className="p-5 bg-slate-950/90 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -474,7 +617,7 @@ export const WorldBossRallyModal: React.FC<WorldBossRallyModalProps> = ({
           </div>
 
           <button
-            onClick={handleLaunchAttack}
+            onClick={() => void handleLaunchAttack()}
             disabled={totalArmyCount === 0n || isBattling}
             className={`px-8 py-3 rounded-xl font-bold flex items-center gap-2 transition-all ${
               totalArmyCount > 0n && !isBattling

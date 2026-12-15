@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Target release tag to validate (e.g. v1.6.0)'
-        default: 'v1.6.0'
+        description: 'Target release tag to validate (e.g. v1.6.2)'
+        default: 'v1.6.2'
         required: true
         type: string
       evidence_file:
-        description: 'Path to completed 24-gate release evidence file (e.g. docs/releases/v1.6.0-evidence.md)'
-        default: 'docs/releases/v1.6.0-evidence.md'
+        description: 'Path to completed 24-gate release evidence file (e.g. docs/releases/v1.6.2-evidence.md)'
+        default: 'docs/releases/v1.6.2-evidence.md'
         required: true
         type: string
       require_complete_evidence:
@@ -27,7 +27,7 @@ on:
         required: true
         type: string
       evidence_file:
-        default: 'docs/releases/v1.6.0-evidence.md'
+        default: 'docs/releases/v1.6.2-evidence.md'
         type: string
       require_complete_evidence:
         default: true

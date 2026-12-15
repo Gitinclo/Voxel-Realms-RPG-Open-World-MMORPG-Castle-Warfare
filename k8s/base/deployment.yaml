@@ -9,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/name: voxel-realms-rpg
     app.kubernetes.io/component: authoritative-server
-    app.kubernetes.io/version: '1.6.0'
+    app.kubernetes.io/version: '1.6.2'
 spec:
   # Single-replica RWO PVC topology prevents split-brain & data loss while non-ledger
   # state uses atomic disk persistence; raise replicas only after full Postgres + Redis pub/sub migration.
@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/gitinclo/voxel-realms-rpg:v1.6.0
+          image: ghcr.io/gitinclo/voxel-realms-rpg:v1.6.2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

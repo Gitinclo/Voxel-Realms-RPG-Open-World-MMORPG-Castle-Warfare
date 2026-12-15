@@ -49,16 +49,16 @@ function buildFullySignedEvidenceFixture(tag: string): string {
 }
 
 test('Canonical release metadata matches SemVer and ISO/display dates', () => {
-  assert.equal(APP_RELEASE_VERSION, '1.6.0');
-  assert.equal(APP_RELEASE_TAG, 'v1.6.0');
+  assert.equal(APP_RELEASE_VERSION, '1.6.2');
+  assert.equal(APP_RELEASE_TAG, 'v1.6.2');
   assert.equal(APP_RELEASE_DATE_DISPLAY, '14/12/2026');
   assert.equal(APP_RELEASE_DATE_ISO, '2026-12-14');
   assert.equal(REQUIRED_RELEASE_GATE_COUNT, 24);
 });
 
 test('auditReleaseEvidenceDocument passes when all 24 gates and 4 independent sign-offs are complete', () => {
-  const fixture = buildFullySignedEvidenceFixture('v1.6.0');
-  const audit = auditReleaseEvidenceDocument(fixture, 'v1.6.0');
+  const fixture = buildFullySignedEvidenceFixture('v1.6.2');
+  const audit = auditReleaseEvidenceDocument(fixture, 'v1.6.2');
 
   assert.equal(audit.tagMatches, true);
   assert.equal(audit.totalGatesFound, 24);
@@ -72,12 +72,12 @@ test('auditReleaseEvidenceDocument passes when all 24 gates and 4 independent si
 });
 
 test('auditReleaseEvidenceDocument fails closed on unchecked gates, placeholders, and missing sign-offs', () => {
-  const incomplete = buildFullySignedEvidenceFixture('v1.6.0')
+  const incomplete = buildFullySignedEvidenceFixture('v1.6.2')
     .replace('- [x] **9. Gate 9 verified**', '- [ ] **9. Gate 9 verified**')
     .replace('Artifact digest sha256:abc123def456', '<PENDING>')
     .replace('@approver4 | 13/12/2026 | APR-104', '<PENDING> | |');
 
-  const audit = auditReleaseEvidenceDocument(incomplete, 'v1.6.0');
+  const audit = auditReleaseEvidenceDocument(incomplete, 'v1.6.2');
   assert.equal(audit.readyToTag, false);
   assert.ok(audit.pendingGateIds.includes(9));
   assert.ok(audit.pendingGateIds.includes(1));
@@ -87,36 +87,36 @@ test('auditReleaseEvidenceDocument fails closed on unchecked gates, placeholders
 
 test('evaluateReleaseVersionParity catches drift across manifest, API contracts, native/K8s, and docs', () => {
   const okResult = evaluateReleaseVersionParity({
-    packageJsonVersion: '1.6.0',
-    packageLockVersion: '1.6.0',
-    appReleaseVersion: '1.6.0',
-    openApi32Version: '1.6.0',
-    openApi31Version: '1.6.0',
-    asyncApiVersion: '1.6.0',
-    readmeVersion: '1.6.0',
-    roadmapVersion: '1.6.0',
-    releaseNotesVersion: '1.6.0',
-    badgesVersion: '1.6.0',
-    vcpkgVersion: '1.6.0',
-    cmakeVersion: '1.6.0',
-    k8sDeploymentVersion: '1.6.0',
+    packageJsonVersion: '1.6.2',
+    packageLockVersion: '1.6.2',
+    appReleaseVersion: '1.6.2',
+    openApi32Version: '1.6.2',
+    openApi31Version: '1.6.2',
+    asyncApiVersion: '1.6.2',
+    readmeVersion: '1.6.2',
+    roadmapVersion: '1.6.2',
+    releaseNotesVersion: '1.6.2',
+    badgesVersion: '1.6.2',
+    vcpkgVersion: '1.6.2',
+    cmakeVersion: '1.6.2',
+    k8sDeploymentVersion: '1.6.2',
   });
   assert.equal(okResult.ok, true);
   assert.equal(okResult.mismatches.length, 0);
 
   const drifted = evaluateReleaseVersionParity({
-    packageJsonVersion: '1.6.0',
+    packageJsonVersion: '1.6.2',
     packageLockVersion: '1.5.1',
-    appReleaseVersion: '1.6.0',
+    appReleaseVersion: '1.6.2',
     openApi32Version: '1.5.1',
-    openApi31Version: '1.6.0',
+    openApi31Version: '1.6.2',
     asyncApiVersion: null,
-    readmeVersion: '1.6.0',
-    roadmapVersion: '1.6.0',
-    releaseNotesVersion: '1.6.0',
-    badgesVersion: '1.6.0',
+    readmeVersion: '1.6.2',
+    roadmapVersion: '1.6.2',
+    releaseNotesVersion: '1.6.2',
+    badgesVersion: '1.6.2',
     vcpkgVersion: '1.5.0',
-    cmakeVersion: '1.6.0',
+    cmakeVersion: '1.6.2',
     k8sDeploymentVersion: '1.5.0',
   });
   assert.equal(drifted.ok, false);
@@ -124,14 +124,14 @@ test('evaluateReleaseVersionParity catches drift across manifest, API contracts,
 });
 
 test('buildSignedTagCommands produces valid signed git tag, verify, push, and attestation commands', () => {
-  const cmds = buildSignedTagCommands('1.6.0');
-  assert.equal(cmds[0], 'git tag -s v1.6.0 -m "Voxel Realms RPG v1.6.0"');
-  assert.equal(cmds[1], 'git verify-tag v1.6.0');
-  assert.equal(cmds[2], 'git push origin v1.6.0');
-  assert.match(cmds[3], /VoxelRealmsRPG-v1\.6\.0-WebGL\.zip/);
+  const cmds = buildSignedTagCommands('1.6.2');
+  assert.equal(cmds[0], 'git tag -s v1.6.2 -m "Voxel Realms RPG v1.6.2"');
+  assert.equal(cmds[1], 'git verify-tag v1.6.2');
+  assert.equal(cmds[2], 'git push origin v1.6.2');
+  assert.match(cmds[3], /VoxelRealmsRPG-v1\.6\.2-WebGL\.zip/);
 });
 
-test('Live workspace files maintain 100% v1.6.0 cross-stack version parity and valid 24-gate evidence structure', () => {
+test('Live workspace files maintain 100% v1.6.2 cross-stack version parity and valid 24-gate evidence structure', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
     version: string;
   };

@@ -82,7 +82,11 @@ export interface SecurityAuditEntry {
     | 'VIP_ENTITLEMENT_UPDATED'
     | 'VIP_WEBHOOK_VERIFIED'
     | 'USB_GUARD_ALERT'
-    | 'CHARGE_SAFE_LOCKDOWN';
+    | 'CHARGE_SAFE_LOCKDOWN'
+    | 'GUILD_WAR_ACTION'
+    | 'DUNGEON_RAID'
+    | 'ARENA_DUEL'
+    | 'GUILD_DIPLOMACY';
   actorEmail: string;
   actorRole: StaffRole | 'anonymous';
   outcome: 'allowed' | 'denied' | 'clamped';

@@ -69,6 +69,8 @@ import { registerPrivacyRoutes } from './routes/privacyRoutes';
 import { registerVipRoutes, type RawBodyRequest } from './routes/vipRoutes';
 import { registerProgressionRoutes } from './routes/progressionRoutes';
 import { registerUsbGuardRoutes } from './routes/usbGuardRoutes';
+import { registerGuildWarRoutes } from './routes/guildWarRoutes';
+import { registerDungeonArenaRoutes } from './routes/dungeonArenaRoutes';
 import { attachSiegeWebSocketGateway, startSiegeTickLoop } from './wsGateway';
 import { logStructured } from './logger';
 
@@ -642,6 +644,8 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   registerVipRoutes(app, ctx);
   registerProgressionRoutes(app, ctx);
   registerUsbGuardRoutes(app, ctx);
+  registerGuildWarRoutes(app, ctx);
+  registerDungeonArenaRoutes(app, ctx);
 
   const siegeTickInterval = options.enableTickLoop === false ? null : startSiegeTickLoop(ctx);
   const sweepInterval = setInterval(() => {

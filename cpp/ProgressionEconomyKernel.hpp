@@ -187,4 +187,224 @@ inline void rankLeaderboard(std::vector<LeaderboardRecord>& records,
                      });
 }
 
+// ----------------------------------------------------------------------------
+// Deterministic Fixed-Point (10,000 bps) Guild War Rally & Spirit Beacon Parity
+// Mirrors src/game/guildWarSystem.ts (resolveGuildWarRallyEncounter & beacon score)
+// ----------------------------------------------------------------------------
+enum class GuildWarWeather : uint8_t {
+    Clear = 0,
+    Rain = 1,
+    Snow = 2,
+    Storm = 3,
+};
+
+struct GuildWarRallyParams final {
+    uint16_t targetLevel{1U};
+    uint16_t castleLevel{1U};
+    bool isWorldBoss{false};
+    bool isRallyMode{false};
+    GuildWarWeather weather{GuildWarWeather::Clear};
+    uint16_t heroAttackBonusPct{50U};
+    uint16_t heroDefenseBonusPct{50U};
+    uint16_t vipRallyBonusPct{0U};
+    uint64_t shieldbearersCommitted{0ULL};
+    uint64_t shootersCommitted{0ULL};
+    uint64_t bombersCommitted{0ULL};
+};
+
+struct GuildWarRallyOutcome final {
+    u128 effectivePower{0U};
+    u128 targetPower{0U};
+    u128 bossDamage{0U};
+    bool victory{false};
+    uint32_t warScoreDelta{0U};
+    uint64_t shieldLoss{0ULL};
+    uint64_t shooterLoss{0ULL};
+    uint64_t bomberLoss{0ULL};
+};
+
+[[nodiscard]] constexpr uint32_t computeSpiritBeaconCaptureScore(uint8_t tier) noexcept {
+    const uint32_t safeTier = static_cast<uint32_t>(std::clamp<uint8_t>(tier, uint8_t{1U}, uint8_t{10U}));
+    return 80U + safeTier * 30U;
+}
+
+[[nodiscard]] inline GuildWarRallyOutcome resolveGuildWarRallyFixedPoint(
+    const GuildWarRallyParams& input) noexcept {
+    const uint32_t safeLevel =
+        static_cast<uint32_t>(std::clamp<uint16_t>(input.targetLevel, uint16_t{1U}, uint16_t{1000U}));
+    const uint32_t safeCastle =
+        static_cast<uint32_t>(std::clamp<uint16_t>(input.castleLevel, uint16_t{1U}, uint16_t{200U}));
+    const uint32_t clampedAtk = std::min<uint32_t>(500U, static_cast<uint32_t>(input.heroAttackBonusPct));
+    const uint32_t clampedDef = std::min<uint32_t>(500U, static_cast<uint32_t>(input.heroDefenseBonusPct));
+    const uint32_t clampedVip = std::min<uint32_t>(200U, static_cast<uint32_t>(input.vipRallyBonusPct));
+
+    const u128 heroAtkBps = static_cast<u128>(10'000U + clampedAtk * 100U);
+    const u128 heroDefBps = static_cast<u128>(10'000U + clampedDef * 100U);
+    const u128 vipRallyBps = static_cast<u128>(10'000U + clampedVip * 100U);
+    const u128 rallyMultBps = input.isRallyMode ? static_cast<u128>(22'500U) : static_cast<u128>(10'000U);
+
+    u128 shieldBps = 10'000U;
+    u128 shooterBps = 10'000U;
+    u128 bomberBps = 10'000U;
+    switch (input.weather) {
+        case GuildWarWeather::Storm:
+            shieldBps = 10'500U;
+            shooterBps = 8'800U;
+            bomberBps = 11'200U;
+            break;
+        case GuildWarWeather::Snow:
+            shieldBps = 11'000U;
+            shooterBps = 9'200U;
+            bomberBps = 9'400U;
+            break;
+        case GuildWarWeather::Rain:
+            shieldBps = 10'200U;
+            shooterBps = 9'500U;
+            bomberBps = 10'400U;
+            break;
+        case GuildWarWeather::Clear:
+            break;
+    }
+
+    const u128 shieldScore = (static_cast<u128>(input.shieldbearersCommitted) * 120U * shieldBps) / 10'000U;
+    const u128 shooterScore = (static_cast<u128>(input.shootersCommitted) * 145U * shooterBps) / 10'000U;
+    const u128 bomberScore = (static_cast<u128>(input.bombersCommitted) * 175U * bomberBps) / 10'000U;
+    const u128 baseArmyPower = shieldScore + shooterScore + bomberScore;
+
+    const u128 castleScaleBps = static_cast<u128>(10'000U + safeCastle * 150U);
+    const u128 bps4 = static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL) *
+                      static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL);
+    const u128 effectivePower =
+        (baseArmyPower * rallyMultBps * heroAtkBps * vipRallyBps * castleScaleBps) / bps4;
+
+    const u128 bossBase = input.isWorldBoss ? static_cast<u128>(420'000U) : static_cast<u128>(85'000U);
+    const u128 lvl = static_cast<u128>(safeLevel);
+    const u128 targetPower = bossBase + lvl * lvl * (input.isWorldBoss ? 480U : 120U);
+
+    const bool victory = effectivePower >= targetPower;
+    const u128 damageCap = targetPower * 3U;
+    const u128 bossDamage = effectivePower > damageCap ? damageCap : effectivePower;
+
+    const u128 rawLossBps = victory ? 800U : 2400U;
+    const u128 mitigatedLossBps = (rawLossBps * 10'000U) / heroDefBps;
+    const u128 clampedLossBps =
+        mitigatedLossBps < 200U ? 200U : (mitigatedLossBps > 3500U ? 3500U : mitigatedLossBps);
+
+    const uint64_t shieldLoss =
+        static_cast<uint64_t>((static_cast<u128>(input.shieldbearersCommitted) * clampedLossBps) / 10'000U);
+    const uint64_t shooterLoss =
+        static_cast<uint64_t>((static_cast<u128>(input.shootersCommitted) * clampedLossBps) / 10'000U);
+    const uint64_t bomberLoss =
+        static_cast<uint64_t>((static_cast<u128>(input.bombersCommitted) * clampedLossBps) / 10'000U);
+
+    const uint32_t warScoreDelta =
+        victory ? ((input.isWorldBoss ? 220U : 90U) + (input.isRallyMode ? 45U : 0U)) : 15U;
+
+    return GuildWarRallyOutcome{
+        .effectivePower = effectivePower,
+        .targetPower = targetPower,
+        .bossDamage = bossDamage,
+        .victory = victory,
+        .warScoreDelta = warScoreDelta,
+        .shieldLoss = shieldLoss,
+        .shooterLoss = shooterLoss,
+        .bomberLoss = bomberLoss,
+    };
+}
+
+// ----------------------------------------------------------------------------
+// Deterministic Fixed-Point (10,000 bps) Biome Dungeon Raid & PvP Arena ELO (v1.6.2)
+// Mirrors src/game/dungeonArenaSystem.ts (computeFixedPointEloDelta & resolveBiomeDungeonRaid)
+// ----------------------------------------------------------------------------
+[[nodiscard]] constexpr int32_t computePvpEloDeltaFixedPoint(
+    int32_t playerElo, int32_t opponentElo, bool victory, bool isSkirmish3v3) noexcept {
+    const int32_t kFactor = isSkirmish3v3 ? 40 : 32;
+    const int32_t diff = std::clamp<int32_t>(opponentElo - playerElo, -400, 400);
+    const int32_t expectedBps = std::clamp<int32_t>(5000 - diff * 10, 1000, 9000);
+    const int32_t actualBps = victory ? 10'000 : 0;
+    const int32_t rawDelta = ((actualBps - expectedBps) * kFactor) / 10'000;
+    if (victory) {
+        return std::max<int32_t>(6, rawDelta);
+    }
+    return std::min<int32_t>(-5, rawDelta);
+}
+
+struct BiomeDungeonRaidParams final {
+    uint16_t recommendedLevel{25U};
+    uint16_t castleLevel{1U};
+    uint8_t partySize{1U};
+    uint8_t totalPhases{3U};
+    uint16_t heroAttackBonusPct{50U};
+    bool favoredWeatherMatched{false};
+    uint64_t baseBossPower{180'000ULL};
+    uint64_t shieldbearersCommitted{0ULL};
+    uint64_t shootersCommitted{0ULL};
+    uint64_t bombersCommitted{0ULL};
+};
+
+struct BiomeDungeonRaidOutcome final {
+    u128 attackerPower{0U};
+    u128 bossPower{0U};
+    uint8_t phasesCleared{0U};
+    bool victory{false};
+    uint64_t lootDiamonds{0ULL};
+    uint32_t warScoreDelta{0U};
+};
+
+[[nodiscard]] inline BiomeDungeonRaidOutcome resolveBiomeDungeonRaidFixedPoint(
+    const BiomeDungeonRaidParams& input) noexcept {
+    const uint32_t safeCastle =
+        static_cast<uint32_t>(std::clamp<uint16_t>(input.castleLevel, uint16_t{1U}, uint16_t{1000U}));
+    const uint32_t heroAtkBps =
+        std::min<uint32_t>(50'000U, static_cast<uint32_t>(input.heroAttackBonusPct) * 100U);
+    const uint32_t safeParty = input.partySize >= 4U ? 4U : (input.partySize >= 2U ? 2U : 1U);
+    const uint32_t partySynergyBps =
+        safeParty == 4U ? 13'500U : (safeParty == 2U ? 11'500U : 10'000U);
+    const uint32_t weatherAlignmentBps = input.favoredWeatherMatched ? 11'000U : 10'000U;
+
+    const u128 baseTroopPower =
+        static_cast<u128>(input.shieldbearersCommitted) * 16U +
+        static_cast<u128>(input.shootersCommitted) * 22U +
+        static_cast<u128>(input.bombersCommitted) * 28U;
+    const u128 castleMultiplierBps = static_cast<u128>(10'000U + safeCastle * 180U);
+    const u128 bps4 = static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL) *
+                      static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL);
+
+    const u128 attackerPower =
+        (baseTroopPower * static_cast<u128>(10'000U + heroAtkBps) *
+         static_cast<u128>(partySynergyBps) * castleMultiplierBps *
+         static_cast<u128>(weatherAlignmentBps)) /
+        bps4;
+
+    const uint8_t safePhases = std::max<uint8_t>(uint8_t{1U}, input.totalPhases);
+    const u128 bossPower = static_cast<u128>(input.baseBossPower);
+    const u128 phaseThreshold = bossPower / static_cast<u128>(safePhases);
+
+    uint8_t phasesCleared = 0U;
+    for (uint8_t i = 0U; i < safePhases; ++i) {
+        if (attackerPower >= phaseThreshold * static_cast<u128>(i + 1U)) {
+            ++phasesCleared;
+        }
+    }
+
+    const bool victory = (phasesCleared == safePhases);
+    const uint64_t lootDiamonds =
+        victory
+            ? (12ULL + static_cast<uint64_t>(input.recommendedLevel) + static_cast<uint64_t>(safeParty) * 6ULL)
+            : (static_cast<uint64_t>(phasesCleared) * 2ULL);
+    const uint32_t warScoreDelta =
+        victory
+            ? (60U + static_cast<uint32_t>(input.recommendedLevel) * 2U + safeParty * 15U)
+            : (static_cast<uint32_t>(phasesCleared) * 10U);
+
+    return BiomeDungeonRaidOutcome{
+        .attackerPower = attackerPower,
+        .bossPower = bossPower,
+        .phasesCleared = phasesCleared,
+        .victory = victory,
+        .lootDiamonds = lootDiamonds,
+        .warScoreDelta = warScoreDelta,
+    };
+}
+
 } // namespace voxel::progression

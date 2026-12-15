@@ -18,6 +18,18 @@ import {
   createHeavenlyTribulationVfxRig,
   createSpiritVeinSanctuaryLandmark,
 } from '../game/cultivation3DVisuals';
+import type { GuildTacticalPing, SpiritBeaconState } from '../game/guildWarSystem';
+import {
+  createCombatAndTacticalVfxRig,
+  createSpiritBeaconFieldRig,
+  resolveAllianceHexColor,
+} from '../game/guildWar3DVisuals';
+import {
+  type BiomeDungeonDefinition,
+  PVP_ARENA_LANDMARK,
+  getDungeonById,
+} from '../game/dungeonArenaSystem';
+import { createDungeonArena3DVisualsRig } from '../game/dungeonArena3DVisuals';
 import {
   GraphicsQualityPreset,
   applyCrossPlatformPipeline,
@@ -197,6 +209,12 @@ interface GameCanvasProps {
   zoneFogTintHex?: number;
   activePocketRealmId?: string | null;
   tribulationVisualEvent?: TribulationVisualEvent | null;
+  spiritBeacons?: readonly SpiritBeaconState[];
+  tacticalPings?: readonly GuildTacticalPing[];
+  onSelectBeacon?: (beacon: SpiritBeaconState) => void;
+  onSelectDungeonPortal?: (dungeon: BiomeDungeonDefinition) => void;
+  onSelectPvpArena?: () => void;
+  onToggleZenMode?: () => void;
 }
 
 export const GameCanvas: React.FC<GameCanvasProps> = ({
@@ -242,6 +260,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   zoneFogTintHex,
   activePocketRealmId = null,
   tribulationVisualEvent = null,
+  spiritBeacons = [],
+  tacticalPings = [],
+  onSelectBeacon,
+  onSelectDungeonPortal,
+  onSelectPvpArena,
+  onToggleZenMode,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -289,6 +313,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     zoneFogTintHex,
     activePocketRealmId,
     tribulationVisualEvent,
+    spiritBeacons,
+    tacticalPings,
+    onSelectBeacon,
+    onSelectDungeonPortal,
+    onSelectPvpArena,
+    onToggleZenMode,
   });
 
   useEffect(() => {
@@ -335,6 +365,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       zoneFogTintHex,
       activePocketRealmId,
       tribulationVisualEvent,
+      spiritBeacons,
+      tacticalPings,
+      onSelectBeacon,
+      onSelectDungeonPortal,
+      onSelectPvpArena,
+      onToggleZenMode,
     };
   }, [
     castleLevel,
@@ -379,6 +415,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     zoneFogTintHex,
     activePocketRealmId,
     tribulationVisualEvent,
+    spiritBeacons,
+    tacticalPings,
+    onSelectBeacon,
+    onSelectDungeonPortal,
+    onSelectPvpArena,
+    onToggleZenMode,
   ]);
 
   useEffect(() => {
@@ -859,6 +901,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     scene.add(tribulationRig.group);
     let lastHandledTribulationId = 0;
 
+    // Composite 7-part 3D Spirit Leyline Beacons + Zero-GC Combat Slash/Target-Lock/Ping Rig
+    const spiritBeaconRig = createSpiritBeaconFieldRig(propsRef.current.spiritBeacons ?? []);
+    scene.add(spiritBeaconRig.group);
+    const dungeonArenaRig = createDungeonArena3DVisualsRig();
+    scene.add(dungeonArenaRig.rootGroup);
+    const combatVfxRig = createCombatAndTacticalVfxRig();
+    scene.add(combatVfxRig.group);
+    let fovKickOffset = 0;
+
     // GPU-Instanced Live /ws/siege Marching Troop Cohorts (supports up to 128 visible battalions in 1 draw call)
     const MAX_LIVE_COHORT_INSTANCES = 128;
     const cohortBannerGeo = new THREE.ConeGeometry(0.42, 1.85, 4);
@@ -916,7 +967,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         propsRef.current.onForwardBlink?.(playerMesh.rotation.y);
       }
       if (!e.repeat) {
-        if (lower === 'z') propsRef.current.onCombatHotkey?.('strike');
+        if (lower === 'h') propsRef.current.onToggleZenMode?.();
+        else if (lower === 'z') propsRef.current.onCombatHotkey?.('strike');
         else if (lower === 'x') propsRef.current.onCombatHotkey?.('power');
         else if (lower === 'c') propsRef.current.onCombatHotkey?.('heal');
         else if (lower === 'control') propsRef.current.onCombatHotkey?.('dash');
@@ -1023,11 +1075,57 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             propsRef.current.onSelectCastle();
             return;
           }
+          if (hitObj.name.startsWith('SpiritBeacon_')) {
+            const beaconId = hitObj.name.replace('SpiritBeacon_', '');
+            const found = propsRef.current.spiritBeacons?.find((b) => b.id === beaconId);
+            if (found) {
+              combatVfxRig.setTargetLock({
+                x: found.x,
+                z: found.z,
+                radius: 2.35,
+                colorHex: resolveAllianceHexColor(found.ownerAllianceTag),
+              });
+              propsRef.current.onSelectBeacon?.(found);
+              return;
+            }
+          }
+          if (hitObj.name.startsWith('DungeonPortal_')) {
+            const dungeonId = hitObj.name.replace('DungeonPortal_', '');
+            const foundDungeon = getDungeonById(dungeonId);
+            if (foundDungeon) {
+              combatVfxRig.setTargetLock({
+                x: foundDungeon.x,
+                z: foundDungeon.z,
+                radius: 3.4,
+                colorHex: foundDungeon.accentColorHex,
+              });
+              sound.playDungeonPortalChime();
+              propsRef.current.onSelectDungeonPortal?.(foundDungeon);
+              return;
+            }
+          }
+          if (hitObj.name.startsWith('PvpArenaRing_')) {
+            combatVfxRig.setTargetLock({
+              x: PVP_ARENA_LANDMARK.x,
+              z: PVP_ARENA_LANDMARK.z,
+              radius: 5.5,
+              colorHex: PVP_ARENA_LANDMARK.accentColorHex,
+            });
+            sound.playArenaDuelHorn();
+            propsRef.current.onSelectPvpArena?.();
+            return;
+          }
           if (hitObj.name.startsWith('ResourceNode_')) {
             const parts = hitObj.name.split('_');
             const type = parts[1];
             const found = propsRef.current.resourceNodes.find((n) => n.type === type);
             if (found) {
+              combatVfxRig.setTargetLock({
+                x: found.x,
+                z: found.z,
+                radius: 1.65,
+                colorHex: 0x10b981,
+              });
               propsRef.current.onSelectResourceNode(found);
               return;
             }
@@ -1036,6 +1134,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const mId = hitObj.name.replace('Monster_', '');
             const found = propsRef.current.monsters.find((m) => m.id === mId);
             if (found) {
+              combatVfxRig.setTargetLock({
+                x: found.x,
+                z: found.z,
+                radius: found.isWorldBoss ? 2.6 : 1.7,
+                colorHex: 0xef4444,
+              });
               propsRef.current.onSelectMonster(found);
               return;
             }
@@ -1510,6 +1614,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (vfxCmd && vfxCmd.seq !== lastHandledCombatVfxSeq) {
         lastHandledCombatVfxSeq = vfxCmd.seq;
         cameraTrauma = Math.min(1.0, cameraTrauma + vfxCmd.shakeIntensity);
+        combatVfxRig.triggerSkillVfx({
+          kind: vfxCmd.kind,
+          x: playerPos.x,
+          y: playerPos.y,
+          z: playerPos.z,
+          facingYaw: playerMesh.rotation.y,
+          colorHex: vfxCmd.colorHex,
+        });
+        if (vfxCmd.kind === 'dash') {
+          fovKickOffset = Math.min(7.5, fovKickOffset + 5.5);
+        } else if (vfxCmd.kind === 'power' || vfxCmd.kind === 'domain') {
+          fovKickOffset = Math.min(6.0, fovKickOffset + 3.5);
+        }
         if (vfxCmd.kind === 'strike') {
           spawnCombatBurst(
             playerPos.x,
@@ -1772,6 +1889,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const lookAheadZ = playerPos.z - Math.cos(cameraOrbitAngle) * 8;
       camera.lookAt(lookAheadX, playerPos.y + 4.4, lookAheadZ);
 
+      // Smooth exponential FOV kick damping on high-impact dash/power/domain skills
+      const prevFovKick = fovKickOffset;
+      fovKickOffset = THREE.MathUtils.damp(fovKickOffset, 0, 7.5, dt);
+      if (Math.abs(fovKickOffset - prevFovKick) > 0.01) {
+        const baseFov = 58;
+        camera.fov = baseFov + fovKickOffset;
+        camera.updateProjectionMatrix();
+      }
+
+      // Sync 3D Spirit Leyline Beacons, Combat Slash/Shockwave Pool, Target-Lock & Tactical Pings
+      const timeSec = now * 0.001;
+      spiritBeaconRig.sync(propsRef.current.spiritBeacons ?? [], timeSec, dt);
+      dungeonArenaRig.update(dt, timeSec);
+      combatVfxRig.syncTacticalPings(propsRef.current.tacticalPings ?? [], timeSec);
+      combatVfxRig.update(dt, timeSec);
+
       // 4. Animate World Elements (Castle spire & rings, Resource nodes, Monsters & NPCs)
       if (castleAnimRefs.spire) {
         castleAnimRefs.spire.rotation.y += dt * 1.2;
@@ -1904,6 +2037,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       cohortBannerMat.dispose();
       spiritVeinRig.dispose();
       tribulationRig.dispose();
+      spiritBeaconRig.dispose();
+      dungeonArenaRig.dispose();
+      combatVfxRig.dispose();
       if (composer) {
         composer.dispose();
       }

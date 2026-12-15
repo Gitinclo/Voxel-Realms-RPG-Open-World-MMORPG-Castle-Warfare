@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import { useAuth } from './contexts/AuthContext';
 import {
@@ -74,7 +74,36 @@ import { useSovereignFlightAndTeleport } from './hooks/useSovereignFlightAndTele
 import { useDailySystems } from './hooks/useDailySystems';
 import { useLoreAndEula } from './hooks/useLoreAndEula';
 import { useUsbJuiceJackGuard } from './hooks/useUsbJuiceJackGuard';
-import { authoritativeEconomyClient, createDeterministicEventId } from './lib/apiClient';
+import {
+  authoritativeDungeonArenaClient,
+  authoritativeEconomyClient,
+  authoritativeGuildWarClient,
+  createDeterministicEventId,
+  type DungeonArenaSnapshotPayload,
+  type GuildWarRallyResponse,
+  type GuildWarSnapshotPayload,
+  type LedgerResourceKey,
+} from './lib/apiClient';
+import {
+  CANONICAL_BIOME_DUNGEONS,
+  PVP_ARENA_LANDMARK,
+  buildSeasonalTournamentSnapshot,
+  createInitialDungeonArenaState,
+  sortArenaLadder,
+  type DiplomacyTreatyKind,
+  type DungeonPartySize,
+  type DungeonRaidOutcome,
+  type PvpArenaMatchOutcome,
+  type PvpArenaMode,
+  type PvpOpponentTier,
+  type SeasonalTournamentSnapshot,
+} from './game/dungeonArenaSystem';
+import {
+  createInitialGuildWarState,
+  sortGuildWarStandings,
+  type SpiritBeaconState,
+  type TacticalPingKind,
+} from './game/guildWarSystem';
 import {
   computeAscendedHero,
   computeResourceNodeHarvest,
@@ -144,6 +173,10 @@ const MODAL_LOADERS = {
     import('./components/UsbSecurityShieldModal').then((m) => ({
       default: m.UsbSecurityShieldModal,
     })),
+  dungeon_arena: () =>
+    import('./components/DungeonArenaModal').then((m) => ({
+      default: m.DungeonArenaModal,
+    })),
 } as const;
 
 type PrefetchableModalKey = keyof typeof MODAL_LOADERS;
@@ -200,6 +233,7 @@ const EulaModal = lazy(MODAL_LOADERS.eula);
 const MarketplaceModal = lazy(MODAL_LOADERS.marketplace);
 const OrbitalPlanetOverlay = lazy(MODAL_LOADERS.orbital_planet);
 const UsbSecurityShieldModal = lazy(MODAL_LOADERS.usb_shield);
+const DungeonArenaModal = lazy(MODAL_LOADERS.dungeon_arena);
 import { ChunkGridDebugOverlay } from './components/ChunkGridDebugOverlay';
 import { ActionCombatOverlay, ActionCombatTrigger } from './components/ActionCombatOverlay';
 import { PauseMenuModal } from './components/PauseMenuModal';
@@ -334,7 +368,8 @@ type ActiveModal =
   | 'eula'
   | 'marketplace'
   | 'orbital_planet'
-  | 'usb_shield';
+  | 'usb_shield'
+  | 'dungeon_arena';
 
 export default function App() {
   const {
@@ -458,8 +493,50 @@ export default function App() {
     packetsReceived: 0,
     lastPacketBytes: 0,
     cohorts: [],
+    guildWar: null,
+    arena: null,
+    tournament: null,
     lastError: null,
   });
+  const [isZenMode, setIsZenMode] = useState<boolean>(false);
+  const [guildWarState, setGuildWarState] = useState<GuildWarSnapshotPayload>(() => {
+    const initial = createInitialGuildWarState();
+    return {
+      beacons: initial.beacons,
+      recentRallies: initial.recentRallies,
+      tacticalPings: initial.tacticalPings,
+      standings: sortGuildWarStandings(initial.standings),
+      updatedAtIso: initial.updatedAtIso,
+    };
+  });
+  const [arenaState, setArenaState] = useState<DungeonArenaSnapshotPayload>(() => {
+    const initial = createInitialDungeonArenaState();
+    return {
+      seasonId: initial.seasonId,
+      seasonName: initial.seasonName,
+      dungeons: [...CANONICAL_BIOME_DUNGEONS],
+      arenaLandmark: PVP_ARENA_LANDMARK,
+      recentRaids: initial.recentRaidRuns,
+      recentMatches: initial.recentArenaMatches,
+      ladder: sortArenaLadder(initial.arenaLadder),
+      updatedAtIso: initial.updatedAtIso,
+    };
+  });
+  const [tournamentState, setTournamentState] = useState<SeasonalTournamentSnapshot>(() => {
+    const initialWar = createInitialGuildWarState();
+    const initialArena = createInitialDungeonArenaState();
+    return buildSeasonalTournamentSnapshot({
+      standings: initialWar.standings,
+      arenaState: initialArena,
+    });
+  });
+  const [dungeonArenaTab, setDungeonArenaTab] = useState<'raids' | 'arena' | 'ladder'>('raids');
+  const [selectedDungeonId, setSelectedDungeonId] = useState<string>(
+    CANONICAL_BIOME_DUNGEONS[0].id
+  );
+  const [arenaActionBusy, setArenaActionBusy] = useState<boolean>(false);
+  const [selectedBeaconId, setSelectedBeaconId] = useState<string | null>(null);
+  const [beaconActionBusy, setBeaconActionBusy] = useState<boolean>(false);
   const [selectedNpcId, setSelectedNpcId] = useState<string>(INITIAL_NPCS[0].id);
   const playerWorldPosRef = useRef<{ x: number; z: number }>({ x: 0, z: 18 });
   const cameraYawRef = useRef<number>(0);
@@ -3195,6 +3272,15 @@ export default function App() {
     siegeWsRef.current = client;
     const unsubscribe = client.subscribe((snapshot) => {
       setLiveWsTelemetry(snapshot);
+      if (snapshot.guildWar) {
+        setGuildWarState(snapshot.guildWar);
+      }
+      if (snapshot.arena) {
+        setArenaState(snapshot.arena);
+      }
+      if (snapshot.tournament) {
+        setTournamentState(snapshot.tournament);
+      }
     });
     client.connect('B2');
     return () => {
@@ -3203,6 +3289,287 @@ export default function App() {
       siegeWsRef.current = null;
     };
   }, []);
+
+  // Load initial authoritative Open-World Guild War, Dungeon/Arena, and Tournament state
+  useEffect(() => {
+    let active = true;
+    void authoritativeGuildWarClient.fetchWarState().then((res) => {
+      if (active && res.ok && res.data?.guildWar) {
+        setGuildWarState(res.data.guildWar);
+      }
+    });
+    void authoritativeDungeonArenaClient.fetchArenaState().then((res) => {
+      if (active && res.ok && res.data?.arena) {
+        setArenaState(res.data.arena);
+      }
+    });
+    void authoritativeDungeonArenaClient.fetchTournamentState().then((res) => {
+      if (active && res.ok && res.data?.tournament) {
+        setTournamentState(res.data.tournament);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const syncLedgerBalancesToResources = useCallback(
+    (balances?: Record<LedgerResourceKey, string>) => {
+      if (!balances) return;
+      setResources((prev) => ({
+        ...prev,
+        wood: balances.wood ? parseBigIntWireSafe(balances.wood) : prev.wood,
+        steel: balances.steel ? parseBigIntWireSafe(balances.steel) : prev.steel,
+        copper: balances.copper ? parseBigIntWireSafe(balances.copper) : prev.copper,
+        grain: balances.grain ? parseBigIntWireSafe(balances.grain) : prev.grain,
+        oil: balances.oil ? parseBigIntWireSafe(balances.oil) : prev.oil,
+        diamond: balances.diamonds ? parseBigIntWireSafe(balances.diamonds) : prev.diamond,
+      }));
+    },
+    []
+  );
+
+  const handleCaptureSpiritBeacon = useCallback(
+    async (beaconId: string) => {
+      if (beaconActionBusy) return;
+      setBeaconActionBusy(true);
+      try {
+        const res = await authoritativeGuildWarClient.submitTacticalAction({
+          action: 'capture_beacon',
+          idempotencyKey: createDeterministicEventId(`beacon_${beaconId}`),
+          beaconId,
+          allianceTag: clan.tag,
+        });
+        if (res.ok) {
+          setGuildWarState(res.data.guildWar);
+          syncLedgerBalancesToResources(res.data.balances);
+          const captured = res.data.beacon;
+          setToastMessage(
+            `⚡ ${captured?.name || 'Spirit Beacon'} captured for [${clan.tag}]! (+${res.data.warScoreDelta ?? 0} War Score)`
+          );
+        } else {
+          setToastMessage(
+            `⚠️ ${res.error || 'Beacon capture requires an active server commander session.'}`
+          );
+        }
+      } finally {
+        setBeaconActionBusy(false);
+      }
+    },
+    [beaconActionBusy, clan.tag, syncLedgerBalancesToResources]
+  );
+
+  const handleDeployTacticalPing = useCallback(
+    async (params: { kind: TacticalPingKind; x: number; z: number; note: string }) => {
+      const res = await authoritativeGuildWarClient.submitTacticalAction({
+        action: 'tactical_ping',
+        idempotencyKey: createDeterministicEventId(`ping_${params.kind}`),
+        pingKind: params.kind,
+        x: params.x,
+        z: params.z,
+        note: params.note,
+        allianceTag: clan.tag,
+      });
+      if (res.ok) {
+        setGuildWarState(res.data.guildWar);
+        setToastMessage(
+          `📡 [${clan.tag}] ${params.kind} Ping deployed at (${Math.round(params.x)}, ${Math.round(params.z)}).`
+        );
+      } else {
+        setToastMessage(`📡 Local ${params.kind} Ping noted (${res.error || 'offline session'}).`);
+      }
+    },
+    [clan.tag]
+  );
+
+  const handleLaunchAuthoritativeRally = useCallback(
+    async (params: {
+      monster: MonsterTarget;
+      isRallyMode: boolean;
+      weather: WeatherType;
+      heroAttackBonusPct: number;
+      heroDefenseBonusPct: number;
+      vipRallyBonusPct: number;
+      shieldCommit: bigint;
+      shooterCommit: bigint;
+      bomberCommit: bigint;
+    }): Promise<GuildWarRallyResponse | null> => {
+      const res = await authoritativeGuildWarClient.launchWarRally({
+        idempotencyKey: createDeterministicEventId(`rally_${params.monster.id}`),
+        targetId: params.monster.id,
+        targetName: params.monster.name,
+        targetLevel: params.monster.level,
+        isWorldBoss: Boolean(params.monster.isWorldBoss),
+        isRallyMode: params.isRallyMode,
+        weather: params.weather,
+        allianceTag: clan.tag,
+        heroAttackBonusPct: params.heroAttackBonusPct,
+        heroDefenseBonusPct: params.heroDefenseBonusPct,
+        vipRallyBonusPct: params.vipRallyBonusPct,
+        shieldbearersCommitted: params.shieldCommit.toString(),
+        shootersCommitted: params.shooterCommit.toString(),
+        bombersCommitted: params.bomberCommit.toString(),
+      });
+      if (!res.ok) {
+        return null;
+      }
+      setGuildWarState(res.data.guildWar);
+      syncLedgerBalancesToResources(res.data.balances);
+      const expGain = parseBigIntWireSafe(res.data.rally.expGainedWire);
+      if (expGain > 0n) {
+        setPlayerExp((prev) => prev + expGain);
+      }
+      setToastMessage(
+        res.data.rally.victory
+          ? `🏆 Server-Verified Rally Victory vs ${params.monster.name}! (+${res.data.rally.warScoreDelta} War Score)`
+          : `⚔️ Rally Strike Logged vs ${params.monster.name} (+${res.data.rally.warScoreDelta} War Score)`
+      );
+      return res.data;
+    },
+    [clan.tag, syncLedgerBalancesToResources]
+  );
+
+  const selectedSpiritBeacon: SpiritBeaconState | null = selectedBeaconId
+    ? guildWarState.beacons.find((b) => b.id === selectedBeaconId) || null
+    : null;
+
+  const totalTroopsCommittedWire = useMemo(() => {
+    const total = Object.values(troops).reduce((sum, count) => sum + count, 0n);
+    return (total > 0n ? total : 500n).toString();
+  }, [troops]);
+
+  const handleRefreshArenaAndTournament = useCallback(async () => {
+    const [arenaRes, tournamentRes] = await Promise.all([
+      authoritativeDungeonArenaClient.fetchArenaState(),
+      authoritativeDungeonArenaClient.fetchTournamentState(),
+    ]);
+    if (arenaRes.ok && arenaRes.data?.arena) {
+      setArenaState(arenaRes.data.arena);
+    }
+    if (tournamentRes.ok && tournamentRes.data?.tournament) {
+      setTournamentState(tournamentRes.data.tournament);
+    }
+  }, []);
+
+  const handleLaunchDungeonRaid = useCallback(
+    async (params: {
+      dungeonId: string;
+      partySize: DungeonPartySize;
+    }): Promise<DungeonRaidOutcome | null> => {
+      if (arenaActionBusy) return null;
+      setArenaActionBusy(true);
+      try {
+        const total = parseBigIntWireSafe(totalTroopsCommittedWire);
+        const third = total > 3n ? total / 3n : 100n;
+        const res = await authoritativeDungeonArenaClient.launchDungeonRaid({
+          idempotencyKey: createDeterministicEventId(`raid_${params.dungeonId}`),
+          dungeonId: params.dungeonId,
+          partySize: params.partySize,
+          shieldbearersCommitted: third.toString(),
+          shootersCommitted: third.toString(),
+          bombersCommitted: third.toString(),
+          weather,
+          heroAttackBonusPct: Math.min(250, Math.max(0, heroes.length * 8)),
+          allianceTag: clan.tag,
+        });
+        if (!res.ok) {
+          setToastMessage(
+            `⚠️ ${res.error || 'Biome dungeon raid requires an active server commander session.'}`
+          );
+          return null;
+        }
+        setArenaState(res.data.arena);
+        syncLedgerBalancesToResources(res.data.balances);
+        sound.playDungeonPortalChime();
+        setToastMessage(
+          res.data.raid.victory
+            ? `🌀 Raid Cleared: ${res.data.raid.dungeonName} (${params.partySize}P) · +${res.data.raid.lootDiamondsWire} Diamonds!`
+            : `⚔️ Raid Repelled in ${res.data.raid.dungeonName} — ${res.data.raid.phasesCleared}/${res.data.raid.totalPhases} phases cleared`
+        );
+        return res.data.raid;
+      } finally {
+        setArenaActionBusy(false);
+      }
+    },
+    [
+      arenaActionBusy,
+      clan.tag,
+      heroes.length,
+      syncLedgerBalancesToResources,
+      totalTroopsCommittedWire,
+      weather,
+    ]
+  );
+
+  const handleLaunchArenaDuel = useCallback(
+    async (params: {
+      mode: PvpArenaMode;
+      opponentTier: PvpOpponentTier;
+    }): Promise<PvpArenaMatchOutcome | null> => {
+      if (arenaActionBusy) return null;
+      setArenaActionBusy(true);
+      try {
+        const res = await authoritativeDungeonArenaClient.launchArenaDuel({
+          idempotencyKey: createDeterministicEventId(`arena_${params.mode}_${params.opponentTier}`),
+          mode: params.mode,
+          opponentTier: params.opponentTier,
+          troopsCommitted: totalTroopsCommittedWire,
+          heroAttackBonusPct: Math.min(250, Math.max(0, heroes.length * 8)),
+          allianceTag: clan.tag,
+        });
+        if (!res.ok) {
+          setToastMessage(
+            `⚠️ ${res.error || 'PvP arena duel requires an active server commander session.'}`
+          );
+          return null;
+        }
+        setArenaState(res.data.arena);
+        syncLedgerBalancesToResources(res.data.balances);
+        sound.playArenaDuelHorn();
+        const deltaPrefix = res.data.match.eloDelta >= 0 ? '+' : '';
+        setToastMessage(
+          res.data.match.victory
+            ? `🏆 Arena Victory vs ${res.data.match.opponentName} (${deltaPrefix}${res.data.match.eloDelta} ELO · ${res.data.match.division})`
+            : `⚔️ Arena Defeat vs ${res.data.match.opponentName} (${deltaPrefix}${res.data.match.eloDelta} ELO)`
+        );
+        return res.data.match;
+      } finally {
+        setArenaActionBusy(false);
+      }
+    },
+    [
+      arenaActionBusy,
+      clan.tag,
+      heroes.length,
+      syncLedgerBalancesToResources,
+      totalTroopsCommittedWire,
+    ]
+  );
+
+  const handleEnactDiplomacyTreaty = useCallback(
+    async (params: { targetAllianceTag: string; treatyKind: DiplomacyTreatyKind }) => {
+      const res = await authoritativeDungeonArenaClient.enactDiplomacyTreaty({
+        idempotencyKey: createDeterministicEventId(
+          `treaty_${params.treatyKind}_${params.targetAllianceTag}`
+        ),
+        actorAllianceTag: clan.tag,
+        targetAllianceTag: params.targetAllianceTag,
+        treatyKind: params.treatyKind,
+      });
+      if (res.ok) {
+        setTournamentState(res.data.tournament);
+        sound.playTreatyFanfare();
+        setToastMessage(
+          `🕊️ Treaty Enacted: [${res.data.treaty.actorAllianceTag}] ${res.data.treaty.kind.replace(/_/g, ' ')} with [${res.data.treaty.targetAllianceTag}].`
+        );
+      } else {
+        setToastMessage(
+          `⚠️ ${res.error || 'Alliance diplomacy requires an active server commander session.'}`
+        );
+      }
+    },
+    [clan.tag]
+  );
 
   // Subscribe to Global Firestore Leaderboard when authenticated & email-verified
   useEffect(() => {
@@ -3371,6 +3738,24 @@ export default function App() {
         hdPackMounted={hdPackMounted}
         hdr10Preset={hdr10Preset}
         liveMarchingCohorts={liveMarchingCohorts}
+        spiritBeacons={guildWarState.beacons}
+        tacticalPings={guildWarState.tacticalPings}
+        onSelectBeacon={(beacon) => {
+          sound.playSwing();
+          setSelectedBeaconId(beacon.id);
+        }}
+        onSelectDungeonPortal={(dungeon) => {
+          sound.playDungeonPortalChime();
+          setSelectedDungeonId(dungeon.id);
+          setDungeonArenaTab('raids');
+          setActiveModal('dungeon_arena');
+        }}
+        onSelectPvpArena={() => {
+          sound.playArenaDuelHorn();
+          setDungeonArenaTab('arena');
+          setActiveModal('dungeon_arena');
+        }}
+        onToggleZenMode={() => setIsZenMode((prev) => !prev)}
         onSelectMonster={(m) => {
           setSelectedMonster(m);
           setLoreCodexState((prev) => {
@@ -3530,8 +3915,8 @@ export default function App() {
         />
       )}
 
-      {/* HUD Layer (When playing) */}
-      {gameState === 'playing' && (
+      {/* HUD Layer (When playing & not in Zen Mode) */}
+      {gameState === 'playing' && !isZenMode && (
         <GameHUD
           playerAppearance={playerAppearance}
           castleLevel={castleLevel}
@@ -3657,13 +4042,99 @@ export default function App() {
       )}
 
       {/* Real-Time Action Combat Strip & Low-HP / Domain Screen Vignette */}
-      {gameState === 'playing' && activeModal === 'none' && (
+      {gameState === 'playing' && activeModal === 'none' && !isZenMode && (
         <ActionCombatOverlay
           combatState={actionCombat}
           zone={activeWorldZone}
           onTriggerAction={handleActionCombatTrigger}
           onOpenPause={() => setGameState('paused')}
+          onToggleZenMode={() => setIsZenMode(true)}
+          isAudioMuted={isMuted}
+          onToggleAudioMute={() => setIsMuted(sound.toggleMute())}
+          onOpenDungeonArena={() => {
+            setDungeonArenaTab('raids');
+            setActiveModal('dungeon_arena');
+          }}
         />
+      )}
+
+      {/* Zen Mode Restore HUD Pill (No backdrop-filter over WebGL) */}
+      {gameState === 'playing' && activeModal === 'none' && isZenMode && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40">
+          <button
+            type="button"
+            data-testid="restore-hud-btn"
+            onClick={() => setIsZenMode(false)}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-950/92 hover:bg-slate-900 border border-amber-400/60 text-amber-200 text-xs font-mono font-bold shadow-2xl transition-colors cursor-pointer"
+          >
+            Show HUD [H]
+          </button>
+        </div>
+      )}
+
+      {/* Selected Open-World Spirit Leyline Beacon Action Card */}
+      {gameState === 'playing' && activeModal === 'none' && selectedSpiritBeacon && (
+        <div
+          data-testid="spirit-beacon-card"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-40 w-[320px] sm:w-[380px] rounded-2xl bg-slate-950/95 border border-cyan-400/60 shadow-2xl p-4 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-bold">
+                Spirit Leyline Beacon · T{selectedSpiritBeacon.tier} ({selectedSpiritBeacon.sector})
+              </div>
+              <h3 className="text-base font-cinzel font-bold text-white mt-0.5">
+                {selectedSpiritBeacon.name}
+              </h3>
+              <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                Owner: [{selectedSpiritBeacon.ownerAllianceTag}]{' '}
+                {selectedSpiritBeacon.ownerCommanderName} · ({selectedSpiritBeacon.x},{' '}
+                {selectedSpiritBeacon.z})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedBeaconId(null)}
+              aria-label="Close Spirit Beacon card"
+              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-amber-200">
+            <span>Capture Spoils</span>
+            <span>
+              🌲+{selectedSpiritBeacon.rewardWoodWire} · 🔩+{selectedSpiritBeacon.rewardSteelWire} ·
+              💎+{selectedSpiritBeacon.rewardDiamondsWire}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="beacon-card-capture-btn"
+              disabled={beaconActionBusy}
+              onClick={() => void handleCaptureSpiritBeacon(selectedSpiritBeacon.id)}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              {beaconActionBusy ? 'Capturing...' : 'Capture Beacon'}
+            </button>
+            <button
+              type="button"
+              data-testid="beacon-card-ping-btn"
+              onClick={() =>
+                void handleDeployTacticalPing({
+                  kind: 'BEACON',
+                  x: selectedSpiritBeacon.x,
+                  z: selectedSpiritBeacon.z,
+                  note: `Defend/Capture ${selectedSpiritBeacon.name}`,
+                })
+              }
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-200 text-xs font-bold transition-colors cursor-pointer"
+            >
+              Ping Sector
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Pause & Ascendant Arsenal Modal [Esc] */}
@@ -3683,7 +4154,7 @@ export default function App() {
       )}
 
       {/* Open-World Chunk Streaming Loading Progress Bar */}
-      {gameState === 'playing' && activeModal === 'none' && (
+      {gameState === 'playing' && activeModal === 'none' && !isZenMode && (
         <div
           data-testid="world-chunk-progress-container"
           className="fixed bottom-[76px] sm:bottom-[86px] left-1/2 -translate-x-1/2 z-30 w-[184px] sm:w-72 pointer-events-none"
@@ -3947,6 +4418,11 @@ export default function App() {
               }
             }}
             onSyncSectActionToServer={handleSyncSectActionToServer}
+            guildWar={guildWarState}
+            tournament={tournamentState}
+            onCaptureSpiritBeacon={handleCaptureSpiritBeacon}
+            onDeployTacticalPing={handleDeployTacticalPing}
+            onEnactDiplomacyTreaty={handleEnactDiplomacyTreaty}
             onClose={() => setActiveModal('none')}
           />
         )}
@@ -3959,6 +4435,16 @@ export default function App() {
             heroes={heroes}
             weather={weather}
             vipRallyBonusPct={vipEvaluation.tierConfig.perks.rallyCapacityBonusPct}
+            allianceTag={clan.tag}
+            onLaunchAuthoritativeRally={handleLaunchAuthoritativeRally}
+            onDeployTacticalPing={(kind, note) =>
+              handleDeployTacticalPing({
+                kind,
+                x: selectedMonster.x,
+                z: selectedMonster.z,
+                note,
+              })
+            }
             onVictoryLoot={handleVictoryLoot}
             onCasualties={handleCasualties}
             onClose={() => setActiveModal('none')}
@@ -4332,6 +4818,21 @@ export default function App() {
             onRunServerLockDrill={usbGuard.runServerLockEnforcementDrill}
             onRunAllDrills={usbGuard.runAllDrills}
             onRefresh={usbGuard.refreshStatus}
+            onClose={() => setActiveModal('none')}
+          />
+        )}
+
+        {activeModal === 'dungeon_arena' && (
+          <DungeonArenaModal
+            initialTab={dungeonArenaTab}
+            initialDungeonId={selectedDungeonId}
+            arenaState={arenaState}
+            allianceTag={clan.tag || 'SOL'}
+            availableTroopsWire={totalTroopsCommittedWire}
+            busy={arenaActionBusy}
+            onRefresh={handleRefreshArenaAndTournament}
+            onLaunchDungeonRaid={handleLaunchDungeonRaid}
+            onLaunchArenaDuel={handleLaunchArenaDuel}
             onClose={() => setActiveModal('none')}
           />
         )}

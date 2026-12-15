@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Immutable container tag or digest to deploy (e.g. v1.6.0-rc.1)'
+        description: 'Immutable container tag or digest to deploy (e.g. v1.6.2-rc.1)'
         required: true
         type: string
       staging_url:

@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:voxelrealms:siege-websocket-gateway
 info:
   title: Voxel Realms RPG Authoritative 20Hz Siege WebSocket API
-  version: 1.6.0
+  version: 1.6.2
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -436,6 +436,15 @@ components:
           type: array
           items:
             type: object
+        kind:
+          type: string
+          description: Optional event subtype (guild_war_rally, spirit_beacon_capture, tactical_ping, dungeon_raid, pvp_arena_duel, guild_diplomacy)
+        arena:
+          type: object
+          description: Optional authoritative DungeonArenaSnapshotPayload synced after biome raids or PvP arena matches
+        tournament:
+          type: object
+          description: Optional SeasonalTournamentSnapshot synced after alliance diplomacy treaties or bracket shifts
     SiegeDeltaUpdatePacket:
       type: object
       required:
