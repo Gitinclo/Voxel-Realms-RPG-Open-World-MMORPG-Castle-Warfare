@@ -43,7 +43,7 @@
     "validate": "npm run lockfile:verify && npm run lint && npm run lint:rules && npm run lint:hygiene && npm run format:check && npm test && npm run build"
   },
   "dependencies": {
-    "@google/genai": "3.9.0",
+    "@google/genai": "3.11.1",
     "@tailwindcss/vite": "4.3.5",
     "@tweenjs/tween.js": "25.0.0",
     "@types/canvas-confetti": "1.9.0",
