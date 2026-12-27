@@ -12,6 +12,7 @@ export type AuthoritativeCommandResult<TData> =
 
 export interface CastleUpgradeCommandRequest {
   idempotencyKey: string;
+  levels?: number;
 }
 
 export interface CastleUpgradeCommandResponse {
@@ -21,6 +22,7 @@ export interface CastleUpgradeCommandResponse {
   eventId: string;
   previousLevel: number;
   newLevel: number;
+  levelsUpgraded?: number;
   castleLevel: number;
   balances: Record<LedgerResourceKey, string>;
   version: number;
@@ -415,5 +417,164 @@ export const authoritativeDungeonArenaClient = {
     fetchImpl?: typeof fetch
   ): Promise<AuthoritativeCommandResult<AllianceDiplomacyResponse>> {
     return postAuthoritativeJson('/api/online/guild/diplomacy', req, fetchImpl);
+  },
+};
+
+export interface SecretRealmsSnapshotPayload {
+  realms: import('../game/secretRealmsAuctionSystem').SecretRealmDefinition[];
+  recentDelves: import('../game/secretRealmsAuctionSystem').SecretRealmDelveOutcome[];
+  vaultItems: import('../game/secretRealmsAuctionSystem').CommanderVaultItem[];
+  updatedAtIso: string;
+}
+
+export interface SecretRealmsStateResponse {
+  ok: true;
+  activeSector: import('../game/siegeNetProtocol').TerritorySectorCode;
+  secretRealms: SecretRealmsSnapshotPayload;
+}
+
+export interface SecretRealmDelveRequest {
+  idempotencyKey: string;
+  realmId: import('../game/secretRealmsAuctionSystem').SecretRealmId;
+  weather: import('../game/weather').WeatherType;
+  allianceTag?: string;
+  heroAttackBonusPct?: number;
+  troopsCommitted: string;
+  cultivationRealmIndex?: number;
+}
+
+export interface SecretRealmDelveResponse {
+  ok: true;
+  replayed: boolean;
+  delve: import('../game/secretRealmsAuctionSystem').SecretRealmDelveOutcome;
+  balances: Record<LedgerResourceKey, string>;
+  secretRealms: SecretRealmsSnapshotPayload;
+}
+
+export interface AuctionListingsResponse {
+  ok: true;
+  escrowLevyBps: number;
+  listings: import('../game/secretRealmsAuctionSystem').AuctionHouseListing[];
+  vaultItems: import('../game/secretRealmsAuctionSystem').CommanderVaultItem[];
+  updatedAtIso: string;
+}
+
+export interface AuctionCreateListingRequest {
+  idempotencyKey: string;
+  vaultItemId?: string;
+  itemName?: string;
+  category?: import('../game/secretRealmsAuctionSystem').AuctionItemCategory;
+  rarity?: import('../game/secretRealmsAuctionSystem').AuctionItemRarity;
+  inscribedEffect?: string;
+  currency: import('../game/secretRealmsAuctionSystem').AuctionCurrency;
+  priceWire: string;
+  allianceTag?: string;
+}
+
+export interface AuctionCreateListingResponse {
+  ok: true;
+  replayed: boolean;
+  listing: import('../game/secretRealmsAuctionSystem').AuctionHouseListing;
+  listings: import('../game/secretRealmsAuctionSystem').AuctionHouseListing[];
+  vaultItems: import('../game/secretRealmsAuctionSystem').CommanderVaultItem[];
+}
+
+export interface AuctionBuyoutRequest {
+  idempotencyKey: string;
+  listingId: string;
+}
+
+export interface AuctionBuyoutResponse {
+  ok: true;
+  replayed: boolean;
+  listing: import('../game/secretRealmsAuctionSystem').AuctionHouseListing;
+  acquiredItem?: import('../game/secretRealmsAuctionSystem').CommanderVaultItem;
+  balances: Record<LedgerResourceKey, string>;
+  listings: import('../game/secretRealmsAuctionSystem').AuctionHouseListing[];
+  vaultItems: import('../game/secretRealmsAuctionSystem').CommanderVaultItem[];
+}
+
+export interface ImmortalAssemblySnapshotPayload {
+  landmark: import('../game/secretRealmsAuctionSystem').ImmortalAssemblyLandmark;
+  cycleId: string;
+  eventName: string;
+  eventSubtitle: string;
+  globalTributePoints: number;
+  activeYieldBonusPct: number;
+  milestones: import('../game/secretRealmsAuctionSystem').AssemblyMilestoneTier[];
+  leaderboard: import('../game/secretRealmsAuctionSystem').AssemblyContributorEntry[];
+  updatedAtIso: string;
+}
+
+export interface ImmortalAssemblyStateResponse {
+  ok: true;
+  assembly: ImmortalAssemblySnapshotPayload;
+}
+
+export interface ImmortalAssemblyContributeRequest {
+  idempotencyKey: string;
+  resource: import('../game/secretRealmsAuctionSystem').AssemblyContributionResource;
+  amountWire: string;
+  allianceTag?: string;
+}
+
+export interface ImmortalAssemblyContributeResponse {
+  ok: true;
+  replayed: boolean;
+  tributePointsAdded: number;
+  rewardDiamondsWire: string;
+  balances: Record<LedgerResourceKey, string>;
+  assembly: ImmortalAssemblySnapshotPayload;
+}
+
+export const authoritativeSecretRealmsClient = {
+  fetchState(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<SecretRealmsStateResponse>> {
+    return getAuthoritativeJson('/api/online/secret-realms/state', fetchImpl);
+  },
+
+  launchDelve(
+    req: SecretRealmDelveRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<SecretRealmDelveResponse>> {
+    return postAuthoritativeJson('/api/online/secret-realms/delve', req, fetchImpl);
+  },
+};
+
+export const authoritativeAuctionClient = {
+  fetchListings(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<AuctionListingsResponse>> {
+    return getAuthoritativeJson('/api/online/auction/listings', fetchImpl);
+  },
+
+  createListing(
+    req: AuctionCreateListingRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<AuctionCreateListingResponse>> {
+    return postAuthoritativeJson('/api/online/auction/list', req, fetchImpl);
+  },
+
+  buyoutListing(
+    req: AuctionBuyoutRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<AuctionBuyoutResponse>> {
+    return postAuthoritativeJson('/api/online/auction/buyout', req, fetchImpl);
+  },
+};
+
+export const authoritativeAssemblyClient = {
+  fetchState(
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<ImmortalAssemblyStateResponse>> {
+    return getAuthoritativeJson('/api/online/assembly/state', fetchImpl);
+  },
+
+  contribute(
+    req: ImmortalAssemblyContributeRequest,
+    fetchImpl?: typeof fetch
+  ): Promise<AuthoritativeCommandResult<ImmortalAssemblyContributeResponse>> {
+    return postAuthoritativeJson('/api/online/assembly/contribute', req, fetchImpl);
   },
 };

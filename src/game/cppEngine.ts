@@ -17,6 +17,16 @@
  *     Nascent Soul = Floating Astral Baby, Dao Creator = Multi-Halo Divine Rings per Great Dao).
  */
 
+import {
+  CastleEra,
+  calculateCastleTroopCapacity,
+  calculateRallyCapacity,
+  getCastleEra,
+  getCastleUpgradeCost,
+} from './math';
+import { getMaxUnlockedTroopTier } from './troopTraining';
+import { ResourceType } from '../types/game';
+
 export interface CppEngineStats {
   simdInstructionsPerSec: number;
   activeEcsEntities: number;
@@ -33,9 +43,13 @@ export interface CppEngineStats {
 export interface CppCodeModule {
   id:
     | 'core_ecs_aoi'
+    | 'memory_allocators'
+    | 'game_loop_core'
     | 'net_delta_framework'
     | 'android_hdr10_vulkan'
     | 'progression_128bit_kernel'
+    | 'day_night_engine'
+    | 'terrain_streamer'
     | 'ai_pathfinding'
     | 'cultivation_karma_master'
     | 'hdr10_aura_vulkan'
@@ -674,13 +688,64 @@ export const CPP_ANDROID_HDR10_SUMMARY = `// Compiled C++20 Source: cpp/AndroidH
 // 4. Android ADPF thermal status + ComponentCallbacks2::onTrimMemory adaptive FPS/scale policy
 //    (120Hz 1.0x nominal -> 90Hz Moderate -> 60Hz Severe -> 30Hz 0.65x Critical/LowMemory)`;
 
+export const CPP_MEMORY_ALLOCATORS_SUMMARY = `// Compiled C++20 Source: cpp/EngineMemoryAllocator.hpp
+// Verified with: g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Icpp
+#include "EngineMemoryAllocator.hpp"
+
+// 1. 64-Byte Cache-Aligned MonotonicScratchArena (256 KiB default frame budget)
+//    Zero heap allocations on hot per-frame simulation/render prep paths; O(1) resetFrame().
+// 2. O(1) FixedSlabPoolAllocator<T, Capacity> (intrusive free-list, 512 command slots)
+//    Enforces bounds, alignment, and double-free guard checks without malloc/free jitter.`;
+
+export const CPP_GAME_LOOP_SUMMARY = `// Compiled C++20 Source: cpp/GameLoopEngine.hpp + cpp/AndroidJniBridge.hpp
+// Verified with: g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Icpp
+#include "GameLoopEngine.hpp"
+
+// Decoupled Fixed-Timestep 20Hz (dt = 0.05s) Simulation + Interpolated 30–120Hz HDR10+ Render:
+// - Anti-spiral-of-death frame delta clamp (kMaxFrameDeltaSec = 0.25s, max 5 fixed steps/frame)
+// - Slab-pool command drain -> fixedWorld.stepSimulation(0.05s) -> interpolation alpha [0, 1)
+// - MonotonicScratchArena builds InterpolatedCohortPose[] + AOI visible slices before resetFrame()
+// - Integrates OpenWorldTerrainStreamer, DayNightCycleEngine, and Hdr10PlusDynamicMetadata`;
+
 export const CPP_PROGRESSION_128BIT_SUMMARY = `// Compiled C++20 Source: cpp/ProgressionEconomyKernel.hpp
 // Exact unsigned __int128 arithmetic matching TypeScript BigInt economy & server validation:
-// - Castle Upgrades Lv 0 -> 100 across 10 Eras (10,000 -> 1,000,000,000,000,000 = 1,000T Cap)
-// - Troop Training T1 -> T20 with multiplicative Era + Hero Rarity + Star Ascension power
-// - Hero Rarity Tiers: Common -> Rare -> Epic -> Legendary -> Mythic -> Divine (30/80 Pity)
-// - Resource Gathering Nodes Lv 1..10 with weather multiplier & depletion tracking
+// - Unified Castle Upgrades Lv 0 -> 100 across 10 Eras (10,000 -> 1,000T Castle / 5,000 -> 1T Rally)
+// - Unified T1 -> T20 Troop Unlock: floor(castleLevel / 5) + 1 (T1 at Lv.0 to T20 at Lv.95+)
+// - Stateful ResourceWallet6 (Wood, Steel, Copper, Diamond, Grain, Oil) & CastleProgressionEngine
+// - Batch upgradeCastleBatch(levels), trainTroops(branch, tier, qty), 1,000T capacity cap guard
 // - Multi-key Global Leaderboard ranking comparator (Power / Castle Lv / Monsters Slain)`;
+
+export const CPP_DAY_NIGHT_SUMMARY = `// Compiled C++20 Source: cpp/DayNightCycleEngine.hpp + cpp/AndroidJniBridge.hpp
+// Verified with: g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Icpp
+#include "DayNightCycleEngine.hpp"
+
+// Astronomical 24h orbital trajectory (azimuth/elevation) & 8 diurnal phases:
+// Dawn (05:00-06:30), Morning (06:30-11:00), Noon (11:00-13:30), Afternoon (13:30-17:30),
+// Sunset (17:30-19:30), Dusk (19:30-21:00), Night (21:00-03:30), WitchingHour (03:30-05:00).
+//
+// Dynamic Photometric & Radiometric Calibration:
+// - Correlated Color Temperature: 2200K (Horizon Dawn/Sunset) -> 6400K (Zenith Noon) -> 12000K (Scotopic Night)
+// - ITU-R BT.2087 Rec.2020 wide-gamut chromaticity coordinates with Planckian black-body locus
+// - SMPTE ST 2084 PQ luminance curve: Sun Peak 4000 nits, Sky Ambient 380 nits, Moon Peak 3.5 nits
+// - Atmospheric Rayleigh (optical depth 1.0..4.5) & Mie scattering (turbidity 2.0..8.0 with weather overcast)
+// - Thunderstorm lightning flash surges up to 4000 nits instant scene luminance with Rec.2020 blue-white tint`;
+
+export const CPP_TERRAIN_STREAMER_SUMMARY = `// Compiled C++20 Source: cpp/OpenWorldTerrainStreamer.hpp + cpp/AndroidJniBridge.hpp
+// Verified with: g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Icpp
+#include "OpenWorldTerrainStreamer.hpp"
+
+// Continuous 64m Chunk-based Streaming Manager with 4-Tier Continuous Level of Detail:
+// - LOD 0 (Ultra):       16x16 cells (289 vertices) - distance <= 128m
+// - LOD 1 (High):        8x8 cells   (81 vertices)  - distance <= 256m
+// - LOD 2 (Medium):      4x4 cells   (25 vertices)  - distance <= 512m
+// - LOD 3 (Silhouette):  2x2 cells   (9 vertices)   - distance <= 1024m
+//
+// Optimization & Mobile Hardening:
+// - Deterministic multi-octave fractal noise heightmap with continental, hill, and mountain ridge shaping
+// - Camera frustum culling: 6 inward AABB planes testing chunk bounding boxes before mesh generation
+// - Zero-copy contiguous vertex buffer export for Vulkan VkBuffer / GLES glBufferSubData upload
+// - Memory-bounded LRU cache with automatic eviction (default 128 chunks = ~1.6MB cache footprint)
+// - Android ComponentCallbacks2::onTrimMemory integration: TRIM_MEMORY_RUNNING_CRITICAL shrinks cache to 36 chunks`;
 
 export const CPP_CODE_MODULES: CppCodeModule[] = [
   {
@@ -691,60 +756,90 @@ export const CPP_CODE_MODULES: CppCodeModule[] = [
     code: CPP_CORE_ECS_AOI_SUMMARY,
   },
   {
+    id: 'memory_allocators',
+    filename: 'cpp/EngineMemoryAllocator.hpp',
+    title: '2. Monotonic Scratch Arena & Slab Pool Allocator',
+    subtitle: '64-Byte Aligned Per-Frame Scratch Arena & O(1) Double-Free-Guarded Slab Pool',
+    code: CPP_MEMORY_ALLOCATORS_SUMMARY,
+  },
+  {
+    id: 'game_loop_core',
+    filename: 'cpp/GameLoopEngine.hpp',
+    title: '3. Fixed-Step 20Hz Interpolated Game Loop & HDR10+ Frame Driver',
+    subtitle: 'Anti-Spiral-of-Death Delta Clamping, Pose Interpolation & Terrain/DayNight Tick',
+    code: CPP_GAME_LOOP_SUMMARY,
+  },
+  {
     id: 'net_delta_framework',
     filename: 'cpp/VoxelNetFramework.hpp',
-    title: '2. Bitmasked Delta Networking & ACK Protocol',
+    title: '4. Bitmasked Delta Networking & ACK Protocol',
     subtitle: 'FlatBuffers Parity, 0.01m Quantized Kinematics & 32-Packet Sliding ACK Window',
     code: CPP_NET_DELTA_SUMMARY,
   },
   {
     id: 'android_hdr10_vulkan',
     filename: 'cpp/AndroidHdr10Renderer.hpp',
-    title: '3. Android Vulkan 1.3 HDR10+ & ADPF Thermal Policy',
+    title: '5. Android Vulkan 1.3 HDR10+ & ADPF Thermal Policy',
     subtitle: 'Rec.2020 Matrix, SMPTE ST 2084 PQ, ST 2094-40 Dynamic Metadata & Low-Memory Trim',
     code: CPP_ANDROID_HDR10_SUMMARY,
   },
   {
     id: 'progression_128bit_kernel',
     filename: 'cpp/ProgressionEconomyKernel.hpp',
-    title: '4. 128-Bit Castle Lv 0–100, T1–T20 & Leaderboard Kernel',
-    subtitle: 'Exact 1,000T Capacity Math, Hero Rarity Pity, Resource Nodes & Global Ranking',
+    title: '6. 128-Bit Castle Lv 0–100, T1–T20 & 6-Resource State Machine',
+    subtitle: 'Unified 1,000T Castle / 1T Rally Scaling, Stateful Wallet6 & Batch Upgrades',
     code: CPP_PROGRESSION_128BIT_SUMMARY,
+  },
+  {
+    id: 'day_night_engine',
+    filename: 'cpp/DayNightCycleEngine.hpp',
+    title: '7. Astronomical Day/Night Cycle & Atmospheric Scattering',
+    subtitle:
+      'Rec.2020 4000-Nit HDR10+ Solar/Lunar Trajectory, 8 Diurnal Phases & Rayleigh Optical Depth',
+    code: CPP_DAY_NIGHT_SUMMARY,
+  },
+  {
+    id: 'terrain_streamer',
+    filename: 'cpp/OpenWorldTerrainStreamer.hpp',
+    title: '8. Open-World Terrain Streamer & Memory Trim Engine',
+    subtitle:
+      '4-Tier Multi-LOD Chunk Manager (64m), Frustum Culling & Android onTrimMemory LRU Cache',
+    code: CPP_TERRAIN_STREAMER_SUMMARY,
   },
   {
     id: 'ai_pathfinding',
     filename: 'AndroidOpenWorldAI.hpp',
-    title: '5. NPC & Monster AI (Lv. 1–1000) & Pathfinding',
+    title: '9. NPC & Monster AI (Lv. 1–1000) & Pathfinding',
     subtitle: 'Environmental A* NavMesh, Troop-Type Counter Tactic Matrix & Weather Siphoning',
     code: CPP_ANDROID_AI_CODE,
   },
   {
     id: 'cultivation_karma_master',
     filename: 'CultivationKarmaMastery.hpp',
-    title: '6. Realm Suppression (100x), Karma & Master/Disciple',
+    title: '10. Realm Suppression (100x), Karma & Master/Disciple',
     subtitle: '10^ΔRealm Suppression, Red-Name Tribulation Lightning & Heaven Earth Sleeve Scrolls',
     code: CPP_CULTIVATION_KARMA_CODE,
   },
   {
     id: 'hdr10_aura_vulkan',
     filename: 'Hdr10PlusAuraRenderer.hpp',
-    title: '7. HDR10+ Vulkan Aura Visualizer (No Level Tags)',
+    title: '11. HDR10+ Vulkan Aura Visualizer (No Level Tags)',
     subtitle: 'Rec.2020 PQ 4000-Nit Shader for Golden Core, Nascent Soul Baby & Dao Creator Halos',
     code: CPP_HDR10_AURA_CODE,
   },
   {
     id: 'cpp20_guardrail_stack',
     filename: '.clang-format + .clang-tidy + vcpkg.json + VoxelRealmsGuardrails.hpp',
-    title: '8. C++20 Guardrail Stack (Clang-Tidy, Clang-Format & vcpkg)',
+    title: '12. C++20 Guardrail Stack (Clang-Tidy, Clang-Format & vcpkg)',
     subtitle: 'LLVM 100-Col Formatter, RAII std::unique_ptr Enforcement & vcpkg Dependency Locking',
     code: CPP_GUARDRAIL_STACK_CODE,
   },
   {
     id: 'full_engine',
     filename: 'VoxelRealmsEngine_Complete_C++20.hpp',
-    title: '9. Combined Full Engine Header (All Systems)',
+    title: '13. Combined Full Engine Header (All Systems)',
     subtitle: 'Complete single-header Android NDK C++20 compilation unit',
-    code: `${CPP_CORE_ECS_AOI_SUMMARY}\n\n${CPP_NET_DELTA_SUMMARY}\n\n${CPP_ANDROID_HDR10_SUMMARY}\n\n${CPP_PROGRESSION_128BIT_SUMMARY}\n\n${CPP_ANDROID_AI_CODE}\n${CPP_CULTIVATION_KARMA_CODE}\n${CPP_HDR10_AURA_CODE}\n${CPP_GUARDRAIL_STACK_CODE}`,
+    code: `${CPP_CORE_ECS_AOI_SUMMARY}\n\n${CPP_MEMORY_ALLOCATORS_SUMMARY}\n\n${CPP_GAME_LOOP_SUMMARY}\n\n${CPP_NET_DELTA_SUMMARY}\n\n${CPP_ANDROID_HDR10_SUMMARY}\n\n${CPP_PROGRESSION_128BIT_SUMMARY}\n\n${CPP_DAY_NIGHT_SUMMARY}\n\n${CPP_TERRAIN_STREAMER_SUMMARY}\n\n${CPP_ANDROID_AI_CODE}\n${CPP_CULTIVATION_KARMA_CODE}\n${CPP_HDR10_AURA_CODE}\n${CPP_GUARDRAIL_STACK_CODE}`,
   },
 ];
 
@@ -753,15 +848,19 @@ export const CPP_ENGINE_SPEC = {
     'Android NDK r27 Clang 18.1 / GCC 14.1 (-std=c++20 -O3 -march=armv9-a+simd -mavx512f -DVULKAN_HDR10_PLUS)',
   features: [
     'Cache-Aligned (64B) SoA ECS & SplitMix64 Spatial AOI Grid simulating 10,000+ concurrent marching cohorts at 20Hz',
+    'Monotonic Scratch Arena (256 KiB) & O(1) Slab Pool Allocator (512 Slots) with zero per-frame heap jitter (cpp/EngineMemoryAllocator.hpp)',
+    'Fixed-Step 20Hz Interpolated Game Loop with 250ms anti-spiral-of-death delta clamp & 120Hz HDR10+ pose output (cpp/GameLoopEngine.hpp)',
     'FlatBuffers-Parity Bitmasked Delta Compression & 32-Packet Sliding-Window ACK Protocol (cpp/VoxelNetFramework.hpp)',
     'Vulkan 1.3 HDR10+ (Rec.2020 / SMPTE ST 2084 PQ / ST 2094-40) with Android ADPF Thermal & Trim-Memory Scaling (cpp/AndroidHdr10Renderer.hpp)',
-    'Exact 128-Bit Progression Kernel: Castle Lv 0–100 (1,000T Cap), T1–T20 Troops, Hero Rarity Pity, Resource Nodes & Leaderboard Ranking',
-    'Android NDK JNI Bridge (cpp/AndroidJniBridge.hpp) with thread-safe telemetry snapshots & thermal/memory hooks',
+    'Dynamic 24h Day/Night Astronomical Engine with 8 Diurnal Phases, Rayleigh/Mie scattering & 4000-nit HDR10+ calibration (cpp/DayNightCycleEngine.hpp)',
+    'Open-World 64m Chunk Terrain Streamer with 4-Tier Continuous LOD, Frustum Culling & Android onTrimMemory LRU eviction (cpp/OpenWorldTerrainStreamer.hpp)',
+    'Unified 128-Bit Stateful Castle Lv 0–100 (1,000T Cap / 1T Rally), ResourceWallet6 & T1–T20 Barracks Kernel (cpp/ProgressionEconomyKernel.hpp)',
+    'Android NDK JNI Bridge (cpp/AndroidJniBridge.hpp) with thread-safe telemetry snapshots, day/night controls & terrain streaming hooks',
     'Hierarchical A* & Flow-Field Pathfinding for Autonomous Open-World NPCs, Monsters (Lv. 1–1000) & Dynamic Troop Tactics',
     'Cultivation Realm Suppression (10^ΔRealm), Karma Justice Bounty & Master-Disciple Synergy Kernel',
     'C++20 Guardrail Stack: .clang-format, .clang-tidy RAII enforcement, CMakeLists.txt & native g++ -std=c++20 verification suite',
   ],
-  sourceCodeSample: `${CPP_CORE_ECS_AOI_SUMMARY}\n\n${CPP_NET_DELTA_SUMMARY}\n\n${CPP_ANDROID_HDR10_SUMMARY}\n\n${CPP_PROGRESSION_128BIT_SUMMARY}`,
+  sourceCodeSample: `${CPP_CORE_ECS_AOI_SUMMARY}\n\n${CPP_MEMORY_ALLOCATORS_SUMMARY}\n\n${CPP_GAME_LOOP_SUMMARY}\n\n${CPP_NET_DELTA_SUMMARY}\n\n${CPP_ANDROID_HDR10_SUMMARY}\n\n${CPP_PROGRESSION_128BIT_SUMMARY}`,
 };
 
 export function getSimulatedEngineStats(): CppEngineStats {
@@ -776,5 +875,340 @@ export function getSimulatedEngineStats(): CppEngineStats {
     simdWidth: 'ARM64 NEON + AVX-512 SIMD',
     hdrColorSpace: 'Rec.2020 PQ (SMPTE ST 2084 / HDR10+)',
     peakLuminanceNits: 4000,
+  };
+}
+
+export type DiurnalPhase =
+  'Dawn' | 'Morning' | 'Noon' | 'Afternoon' | 'Sunset' | 'Dusk' | 'Night' | 'WitchingHour';
+
+export interface SimulatedDayNightState {
+  hourOfDay: number;
+  phase: DiurnalPhase;
+  phaseLabel: string;
+  sunElevationDeg: number;
+  sunAzimuthDeg: number;
+  sunIsAboveHorizon: boolean;
+  moonElevationDeg: number;
+  moonIsAboveHorizon: boolean;
+  colorTemperatureKelvin: number;
+  sunPeakNits: number;
+  skyAmbientNits: number;
+  moonPeakNits: number;
+  shadowPenumbraSoftness: number;
+  turbidity: number;
+  opticalDepth: number;
+}
+
+export function getDiurnalPhaseFromHour(hour: number): { phase: DiurnalPhase; label: string } {
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 5.0 && h < 6.5) return { phase: 'Dawn', label: 'Dawn (Golden Hour)' };
+  if (h >= 6.5 && h < 11.0) return { phase: 'Morning', label: 'Morning' };
+  if (h >= 11.0 && h < 13.5) return { phase: 'Noon', label: 'Noon (Zenith)' };
+  if (h >= 13.5 && h < 17.5) return { phase: 'Afternoon', label: 'Afternoon' };
+  if (h >= 17.5 && h < 19.5) return { phase: 'Sunset', label: 'Sunset (Crimson Hour)' };
+  if (h >= 19.5 && h < 21.0) return { phase: 'Dusk', label: 'Dusk (Twilight)' };
+  if (h >= 21.0 || h < 3.5) return { phase: 'Night', label: 'Night (Starlight)' };
+  return { phase: 'WitchingHour', label: 'Witching Hour (Astral Qi)' };
+}
+
+export function simulateDayNightCycle(
+  hourOfDay: number,
+  weatherOvercast = 0,
+  lightningFlash = 0
+): SimulatedDayNightState {
+  const h = ((hourOfDay % 24) + 24) % 24;
+  const { phase, label } = getDiurnalPhaseFromHour(h);
+
+  const solarTimeRad = ((h - 6.0) / 12.0) * Math.PI;
+  const baseSolarElevRad = Math.sin(solarTimeRad) * ((68.0 * Math.PI) / 180.0);
+  const baseSolarAzimuthRad = ((h / 24.0) * 2 * Math.PI + Math.PI) % (2 * Math.PI);
+  const sunElevationDeg = (baseSolarElevRad * 180.0) / Math.PI;
+  const sunAzimuthDeg = (baseSolarAzimuthRad * 180.0) / Math.PI;
+  const sunIsAboveHorizon = baseSolarElevRad > -0.05;
+
+  const lunarHour = (h + 12.0) % 24.0;
+  const lunarTimeRad = ((lunarHour - 6.0) / 12.0) * Math.PI;
+  const baseLunarElevRad = Math.sin(lunarTimeRad) * ((58.0 * Math.PI) / 180.0);
+  const moonElevationDeg = (baseLunarElevRad * 180.0) / Math.PI;
+  const moonIsAboveHorizon = baseLunarElevRad > -0.05;
+
+  const sinElevation = Math.sin(Math.max(0, baseSolarElevRad));
+  let kelvin = 2200.0 + sinElevation * 4200.0;
+  if (!sunIsAboveHorizon) {
+    kelvin = 8500.0 + Math.min(1.0, Math.max(0, -baseSolarElevRad * 2.0)) * 3500.0;
+  }
+
+  const cloudFactor = Math.max(0.15, Math.min(1.0, 1.0 - weatherOvercast * 0.75));
+  let sunPeakNits = 0;
+  let skyAmbientNits = 2.5;
+
+  if (sunIsAboveHorizon) {
+    sunPeakNits = Math.max(50.0, Math.min(4000.0, (150.0 + sinElevation * 3650.0) * cloudFactor));
+    skyAmbientNits = Math.max(20.0, Math.min(500.0, 80.0 + sinElevation * 340.0));
+  }
+
+  let moonPeakNits = 0;
+  if (moonIsAboveHorizon) {
+    const moonSin = Math.sin(Math.max(0, baseLunarElevRad));
+    moonPeakNits = Math.max(0.1, Math.min(5.0, 0.4 + moonSin * 3.1));
+  }
+
+  if (lightningFlash > 0.001) {
+    const flash = Math.min(1.0, Math.max(0, lightningFlash));
+    sunPeakNits = Math.max(sunPeakNits, 3800.0 * flash);
+    skyAmbientNits = Math.max(skyAmbientNits, 1200.0 * flash);
+  }
+
+  const shadowPenumbraSoftness = Math.max(
+    0.05,
+    Math.min(0.95, 0.08 + (1.0 - sinElevation) * 0.35 + weatherOvercast * 0.45)
+  );
+  const opticalDepth = Math.max(1.0, Math.min(4.5, 1.0 + (1.0 - sinElevation) * 2.8));
+  const turbidity = 2.0 + weatherOvercast * 4.5;
+
+  return {
+    hourOfDay: h,
+    phase,
+    phaseLabel: label,
+    sunElevationDeg,
+    sunAzimuthDeg,
+    sunIsAboveHorizon,
+    moonElevationDeg,
+    moonIsAboveHorizon,
+    colorTemperatureKelvin: Math.round(kelvin),
+    sunPeakNits: Math.round(sunPeakNits * 10) / 10,
+    skyAmbientNits: Math.round(skyAmbientNits * 10) / 10,
+    moonPeakNits: Math.round(moonPeakNits * 100) / 100,
+    shadowPenumbraSoftness: Math.round(shadowPenumbraSoftness * 100) / 100,
+    turbidity: Math.round(turbidity * 10) / 10,
+    opticalDepth: Math.round(opticalDepth * 100) / 100,
+  };
+}
+
+export interface TerrainChunkLODStats {
+  lod0UltraChunks: number;
+  lod1HighChunks: number;
+  lod2MediumChunks: number;
+  lod3SilhouetteChunks: number;
+  totalCachedChunks: number;
+  visibleChunks: number;
+  culledChunks: number;
+  totalVertices: number;
+  estimatedMemoryKb: number;
+}
+
+export function simulateTerrainStreaming(
+  camX = 0,
+  camZ = 0,
+  fovDeg = 75,
+  streamRadiusMeters = 512,
+  trimCritical = false
+): TerrainChunkLODStats {
+  const chunkSizeMeters = 64;
+  const chunkRadius = Math.ceil(streamRadiusMeters / chunkSizeMeters);
+  let lod0 = 0;
+  let lod1 = 0;
+  let lod2 = 0;
+  let lod3 = 0;
+  let visible = 0;
+  let culled = 0;
+
+  const maxBudget = trimCritical ? 36 : 128;
+  const chunks: { dist: number; lod: number; isVisible: boolean }[] = [];
+
+  for (let dz = -chunkRadius; dz <= chunkRadius; dz++) {
+    for (let dx = -chunkRadius; dx <= chunkRadius; dx++) {
+      const chunkCenterX = (Math.floor(camX / chunkSizeMeters) + dx + 0.5) * chunkSizeMeters;
+      const chunkCenterZ = (Math.floor(camZ / chunkSizeMeters) + dz + 0.5) * chunkSizeMeters;
+      const dist = Math.hypot(chunkCenterX - camX, chunkCenterZ - camZ);
+
+      if (dist <= streamRadiusMeters) {
+        let lod = 3;
+        if (dist <= 128) lod = 0;
+        else if (dist <= 256) lod = 1;
+        else if (dist <= 512) lod = 2;
+
+        // Frustum culling approximation (+Z facing with fovDeg)
+        const angle = Math.atan2(chunkCenterX - camX, chunkCenterZ - camZ);
+        const halfFovRad = (fovDeg * 0.5 * Math.PI) / 180;
+        const isVisible = Math.abs(angle) <= halfFovRad * 1.25;
+
+        chunks.push({ dist, lod, isVisible });
+      }
+    }
+  }
+
+  // Sort by distance (closest first for cache priority)
+  chunks.sort((a, b) => a.dist - b.dist);
+  const cachedChunks = chunks.slice(0, maxBudget);
+
+  let totalVerts = 0;
+  for (const c of cachedChunks) {
+    if (c.lod === 0) {
+      lod0++;
+      totalVerts += 289;
+    } else if (c.lod === 1) {
+      lod1++;
+      totalVerts += 81;
+    } else if (c.lod === 2) {
+      lod2++;
+      totalVerts += 25;
+    } else {
+      lod3++;
+      totalVerts += 9;
+    }
+
+    if (c.isVisible) visible++;
+    else culled++;
+  }
+
+  // Each TerrainVertex is 40 bytes + chunk overhead
+  const memoryBytes = cachedChunks.length * 96 + totalVerts * 40;
+
+  return {
+    lod0UltraChunks: lod0,
+    lod1HighChunks: lod1,
+    lod2MediumChunks: lod2,
+    lod3SilhouetteChunks: lod3,
+    totalCachedChunks: cachedChunks.length,
+    visibleChunks: visible,
+    culledChunks: culled,
+    totalVertices: totalVerts,
+    estimatedMemoryKb: Math.round(memoryBytes / 1024),
+  };
+}
+
+export function evaluateFractalElevation(worldX: number, worldZ: number): number {
+  const s1 = Math.sin(worldX * 0.0012) * Math.cos(worldZ * 0.0012) * 0.5 + 0.5;
+  const s2 = Math.sin(worldX * 0.0045 + 1.2) * Math.cos(worldZ * 0.0045 + 2.3) * 0.5 + 0.5;
+  const s3 = Math.abs(Math.sin(worldX * 0.018) * Math.cos(worldZ * 0.018));
+  const s4 = Math.sin(worldX * 0.075) * 0.5 + 0.5;
+  const ridge = 1.0 - Math.abs(s3 * 2.0 - 1.0);
+  let elevation = (s1 * 0.55 + s2 * 0.25 + ridge * ridge * 0.15 + s4 * 0.05) * 160.0;
+  if (elevation < 6.0) {
+    elevation = 6.0 - Math.pow(6.0 - elevation, 1.2);
+  }
+  return Math.round(elevation * 100) / 100;
+}
+
+export type AdpfThermalStatus = 'none' | 'moderate' | 'severe' | 'critical';
+
+export interface MemoryAndGameLoopParams {
+  frameDeltaMs: number;
+  entityCount: number;
+  targetFps: 30 | 60 | 90 | 120;
+  thermalStatus: AdpfThermalStatus;
+  previousAccumulatorMs?: number;
+}
+
+export interface MemoryAndGameLoopReport {
+  clampedDeltaMs: number;
+  deltaWasClamped: boolean;
+  fixedStepsExecuted: number;
+  interpolationAlpha: number;
+  remainingAccumulatorMs: number;
+  scratchUsedKb: number;
+  scratchPeakKb: number;
+  scratchCapacityKb: number;
+  slabPoolCapacity: number;
+  slabPoolBytes: number;
+  effectiveRenderFps: number;
+}
+
+/**
+ * Deterministic mirror of C++20 `GameLoopEngine::tick` + `MonotonicScratchArena` + `FixedSlabPoolAllocator`.
+ * - Fixed timestep: 20Hz (50ms)
+ * - Anti-spiral-of-death delta clamp: 250ms (max 5 fixed steps per frame)
+ * - Scratch arena capacity: 256 KiB, zero heap allocations per frame
+ * - Slab pool capacity: 512 command slots
+ */
+export function simulateMemoryAndGameLoop(
+  params: MemoryAndGameLoopParams
+): MemoryAndGameLoopReport {
+  const kFixedStepMs = 50;
+  const kMaxFrameDeltaMs = 250;
+  const kMaxFixedSteps = 5;
+  const kScratchCapacityKb = 256;
+  const kSlabPoolCapacity = 512;
+  const kSlabSlotBytes = 48;
+
+  const rawDelta = Number.isFinite(params.frameDeltaMs) ? Math.max(0, params.frameDeltaMs) : 0;
+  const deltaWasClamped = rawDelta > kMaxFrameDeltaMs;
+  const clampedDeltaMs = Math.min(kMaxFrameDeltaMs, rawDelta);
+  const safeEntities = Math.max(0, Math.min(16_384, Math.floor(params.entityCount)));
+  const prevAccum = Math.max(0, Math.min(kFixedStepMs - 0.001, params.previousAccumulatorMs ?? 0));
+
+  let accumMs = prevAccum + clampedDeltaMs;
+  let fixedStepsExecuted = 0;
+  while (accumMs >= kFixedStepMs && fixedStepsExecuted < kMaxFixedSteps) {
+    accumMs -= kFixedStepMs;
+    fixedStepsExecuted += 1;
+  }
+  if (fixedStepsExecuted === kMaxFixedSteps && accumMs >= kFixedStepMs) {
+    accumMs = accumMs % kFixedStepMs;
+  }
+
+  const interpolationAlpha = Math.round((accumMs / kFixedStepMs) * 1000) / 1000;
+
+  // Per-frame scratch footprint: 40B InterpolatedCohortPose + 4B visible index + 12B metadata (~56B/entity)
+  // plus ~4 KiB per fixed step for terrain/AOI command queues, bounded within 256 KiB arena.
+  const rawScratchBytes = safeEntities * 56 + fixedStepsExecuted * 4096 + 2048;
+  const scratchUsedKb = Math.min(
+    kScratchCapacityKb,
+    Math.round((rawScratchBytes / 1024) * 10) / 10
+  );
+  const scratchPeakKb = Math.min(
+    kScratchCapacityKb,
+    Math.round(Math.max(scratchUsedKb, scratchUsedKb * 1.08) * 10) / 10
+  );
+
+  const thermalCapFps =
+    params.thermalStatus === 'critical'
+      ? 30
+      : params.thermalStatus === 'severe'
+        ? 60
+        : params.thermalStatus === 'moderate'
+          ? 90
+          : 120;
+
+  return {
+    clampedDeltaMs: Math.round(clampedDeltaMs * 10) / 10,
+    deltaWasClamped,
+    fixedStepsExecuted,
+    interpolationAlpha,
+    remainingAccumulatorMs: Math.round(accumMs * 100) / 100,
+    scratchUsedKb,
+    scratchPeakKb,
+    scratchCapacityKb: kScratchCapacityKb,
+    slabPoolCapacity: kSlabPoolCapacity,
+    slabPoolBytes: kSlabPoolCapacity * kSlabSlotBytes,
+    effectiveRenderFps: Math.min(params.targetFps, thermalCapFps),
+  };
+}
+
+export interface CastleProgressionParityReport {
+  castleLevel: number;
+  unlockedTroopTier: number;
+  castleTroopCapacity: bigint;
+  rallyCapacity: bigint;
+  era: CastleEra;
+  nextUpgradeCost: Record<ResourceType, bigint> | null;
+}
+
+/**
+ * Unified TypeScript/C++20 Progression parity snapshot covering Castle Lv 0-100,
+ * 1,000 Trillion Castle Troop Capacity, 1 Trillion Rally Capacity, and T1-T20 unlocks.
+ */
+export function simulateCastleProgressionParity(
+  castleLevel: number
+): CastleProgressionParityReport {
+  const clamped = Math.max(0, Math.min(100, Math.floor(castleLevel)));
+  return {
+    castleLevel: clamped,
+    unlockedTroopTier: getMaxUnlockedTroopTier(clamped),
+    castleTroopCapacity: calculateCastleTroopCapacity(clamped),
+    rallyCapacity: calculateRallyCapacity(clamped),
+    era: getCastleEra(clamped),
+    nextUpgradeCost: clamped < 100 ? getCastleUpgradeCost(clamped) : null,
   };
 }

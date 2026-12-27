@@ -5,10 +5,12 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Compass,
   EyeOff,
   Flame,
   Heart,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Swords,
   Trophy,
@@ -35,6 +37,8 @@ interface ActionCombatOverlayProps {
   isAudioMuted?: boolean;
   onToggleAudioMute?: () => void;
   onOpenDungeonArena?: () => void;
+  onOpenSecretRealms?: () => void;
+  onOpenWeather?: () => void;
 }
 
 export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
@@ -46,6 +50,8 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
   isAudioMuted = false,
   onToggleAudioMute,
   onOpenDungeonArena,
+  onOpenSecretRealms,
+  onOpenWeather,
 }) => {
   const cls = ACTION_CLASSES[combatState.classId];
   const domainSpec = getDomainSpec(combatState.domainLevel);
@@ -71,6 +77,7 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
 
   const isLowHp = hpRatio < 0.25;
   const isDomainActive = combatState.domainActiveSec > 0;
+  const [mobileQuickDrawerOpen, setMobileQuickDrawerOpen] = useState(false);
 
   return (
     <>
@@ -149,11 +156,33 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
                   onClick={onOpenDungeonArena}
                   title="Open Biome Raids & Live PvP Arena"
                   aria-label="Open Biome Raids and Live PvP Arena"
-                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-amber-500/50 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
+                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-amber-500/50 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer touch-manipulation"
                 >
                   <Trophy className="w-3 h-3" />
                 </button>
               )}
+              {onOpenSecretRealms && (
+                <button
+                  type="button"
+                  data-testid="open-secret-realms-btn"
+                  onClick={onOpenSecretRealms}
+                  title="Open Secret Realms, Auction House & Immortal Assembly"
+                  aria-label="Open Secret Realms, Auction House and Immortal Assembly"
+                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-emerald-500/50 text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer touch-manipulation"
+                >
+                  <Compass className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="toggle-mobile-quick-drawer-btn"
+                onClick={() => setMobileQuickDrawerOpen((prev) => !prev)}
+                title="Mobile Quick Controls"
+                aria-label="Toggle Mobile Quick Controls"
+                className="sm:hidden p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-cyan-300 transition-colors cursor-pointer touch-manipulation"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+              </button>
               {onToggleAudioMute && (
                 <button
                   type="button"
@@ -356,6 +385,50 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               </span>
             </button>
           </div>
+          {/* Collapsible Mobile Thumb-Zone Quick Drawer (>=44px targets, zero overflow) */}
+          {mobileQuickDrawerOpen && (
+            <div
+              data-testid="mobile-touch-quick-drawer"
+              className="sm:hidden pt-1 border-t border-slate-800 grid grid-cols-3 gap-1"
+            >
+              {onOpenSecretRealms && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileQuickDrawerOpen(false);
+                    onOpenSecretRealms();
+                  }}
+                  className="min-h-[44px] rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-[10px] font-mono font-bold text-emerald-200 touch-manipulation cursor-pointer"
+                >
+                  Realms
+                </button>
+              )}
+              {onOpenDungeonArena && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileQuickDrawerOpen(false);
+                    onOpenDungeonArena();
+                  }}
+                  className="min-h-[44px] rounded-lg bg-amber-950/90 border border-amber-500/50 text-[10px] font-mono font-bold text-amber-200 touch-manipulation cursor-pointer"
+                >
+                  Raids
+                </button>
+              )}
+              {onOpenWeather && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileQuickDrawerOpen(false);
+                    onOpenWeather();
+                  }}
+                  className="min-h-[44px] rounded-lg bg-cyan-950/90 border border-cyan-500/50 text-[10px] font-mono font-bold text-cyan-200 touch-manipulation cursor-pointer"
+                >
+                  Weather
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </>

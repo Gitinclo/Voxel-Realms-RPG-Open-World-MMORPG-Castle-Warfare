@@ -19,13 +19,21 @@ import {
   Smartphone,
   HardDrive,
   Sun,
+  Mountain,
 } from 'lucide-react';
 import {
   CPP_ENGINE_SPEC,
   CPP_CODE_MODULES,
   CppCodeModule,
+  AdpfThermalStatus,
   getSimulatedEngineStats,
+  simulateDayNightCycle,
+  simulateTerrainStreaming,
+  simulateMemoryAndGameLoop,
+  simulateCastleProgressionParity,
+  evaluateFractalElevation,
 } from '../game/cppEngine';
+import { formatBigInt } from '../game/math';
 import {
   CULTIVATION_REALMS,
   calculateRealmSuppression,
@@ -101,6 +109,23 @@ export const CppArchitectureModal: React.FC<CppArchitectureModalProps> = ({
   const [simDefenderRealm, setSimDefenderRealm] = useState<number>(0); // Qi Refinement (Index 0)
   const [simGreatDaos, setSimGreatDaos] = useState<number>(5);
 
+  // Dynamic Day/Night & Open-World Terrain Streaming simulation state (C++20 Engine)
+  const [simHourOfDay, setSimHourOfDay] = useState<number>(12.0);
+  const [simOvercast, setSimOvercast] = useState<number>(0.0);
+  const [simLightningFlash, setSimLightningFlash] = useState<number>(0.0);
+  const [simCamX, setSimCamX] = useState<number>(0);
+  const [simCamZ, setSimCamZ] = useState<number>(0);
+  const [simFovDeg, setSimFovDeg] = useState<number>(75);
+  const [simStreamRadius, setSimStreamRadius] = useState<number>(512);
+  const [simTrimCritical, setSimTrimCritical] = useState<boolean>(false);
+
+  // Memory Arena, Slab Pool, Fixed-Step Game Loop & Castle Lv 0-100 Parity state
+  const [simFrameDeltaMs, setSimFrameDeltaMs] = useState<number>(64);
+  const [simEntityCount, setSimEntityCount] = useState<number>(1024);
+  const [simTargetFps, setSimTargetFps] = useState<30 | 60 | 90 | 120>(120);
+  const [simThermalStatus, setSimThermalStatus] = useState<AdpfThermalStatus>('none');
+  const [simCastleLevel, setSimCastleLevel] = useState<number>(50);
+
   const stats = getSimulatedEngineStats();
   const validationReport = runFullSystemValidationReport();
   const transparencySummary = getImplementationTransparencySummary();
@@ -109,6 +134,22 @@ export const CppArchitectureModal: React.FC<CppArchitectureModalProps> = ({
 
   const suppression = calculateRealmSuppression(simAttackerRealm, simDefenderRealm);
   const auraSpec = getCultivationAuraVisualSpec(simAttackerRealm, simGreatDaos);
+  const dayNightState = simulateDayNightCycle(simHourOfDay, simOvercast, simLightningFlash);
+  const terrainStats = simulateTerrainStreaming(
+    simCamX,
+    simCamZ,
+    simFovDeg,
+    simStreamRadius,
+    simTrimCritical
+  );
+  const camElevation = evaluateFractalElevation(simCamX, simCamZ);
+  const memoryLoopReport = simulateMemoryAndGameLoop({
+    frameDeltaMs: simFrameDeltaMs,
+    entityCount: simEntityCount,
+    targetFps: simTargetFps,
+    thermalStatus: simThermalStatus,
+  });
+  const castleParity = simulateCastleProgressionParity(simCastleLevel);
 
   const architectReport = generateArchitectCompatibilityDiagnostic({
     isaId,
@@ -139,7 +180,7 @@ export const CppArchitectureModal: React.FC<CppArchitectureModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90">
       <div className="relative w-full max-w-5xl bg-slate-900 border-2 border-emerald-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]">
         {/* Header */}
         <div className="relative px-4 sm:px-6 py-4 bg-gradient-to-r from-emerald-950/85 via-slate-900 to-cyan-950/85 border-b border-emerald-500/30 flex items-center justify-between gap-3">
@@ -900,6 +941,547 @@ export const CppArchitectureModal: React.FC<CppArchitectureModalProps> = ({
                   </span>{' '}
                   · Halos: <span className="text-purple-300 font-mono">{auraSpec.haloCount}</span> ·
                   Level Tag Hidden: <span className="text-emerald-300 font-mono">TRUE</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive C++20 Dynamic Day/Night & Open-World Multi-LOD Terrain Streamer Panel */}
+          <div
+            className="p-4 rounded-xl bg-slate-950/95 border border-amber-500/40 space-y-4"
+            data-testid="daynight-terrain-simulator-panel"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-amber-300 uppercase tracking-wider flex items-center gap-2">
+                  <Sun className="w-4 h-4 text-amber-400" />
+                  C++20 Dynamic Day/Night & Open-World Terrain Streamer Core (Vulkan HDR10+)
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Astronomical 24h orbital trajectory, Rec.2020 4000-nit luminance curve,
+                  Rayleigh/Mie scattering, 4-tier multi-LOD chunk manager (64m), and Android NDK
+                  onTrimMemory LRU cache compaction.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 font-mono text-xs font-bold">
+                  Phase: {dayNightState.phaseLabel}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-xs font-bold">
+                  Chunks: {terrainStats.visibleChunks} visible / {terrainStats.totalCachedChunks}{' '}
+                  cached
+                </span>
+              </div>
+            </div>
+
+            {/* 1. Dynamic Day/Night Controls & HDR10+ Photometrics */}
+            <div className="p-3.5 rounded-xl bg-slate-900/90 border border-amber-500/30 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Sun className="w-4 h-4 text-amber-400" />
+                  <span className="text-xs font-bold text-amber-200 uppercase font-mono">
+                    1. 24h Astronomical Solar/Lunar Trajectory & HDR10+ Nits
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { label: 'Dawn 06:00', h: 6.0 },
+                    { label: 'Noon 12:00', h: 12.0 },
+                    { label: 'Sunset 18:30', h: 18.5 },
+                    { label: 'Midnight 00:00', h: 0.0 },
+                    { label: 'Witching 04:00', h: 4.0 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      onClick={() => {
+                        sound.playButton();
+                        setSimHourOfDay(preset.h);
+                      }}
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
+                        Math.abs(simHourOfDay - preset.h) < 0.2
+                          ? 'bg-amber-500/30 border-amber-400 text-amber-100 font-bold'
+                          : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>
+                      Time of Day: {Math.floor(simHourOfDay).toString().padStart(2, '0')}:
+                      {Math.floor((simHourOfDay % 1) * 60)
+                        .toString()
+                        .padStart(2, '0')}
+                    </span>
+                    <span className="text-amber-300 font-bold">{dayNightState.phase}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    step={0.1}
+                    value={simHourOfDay}
+                    onChange={(e) => setSimHourOfDay(Number(e.target.value))}
+                    className="w-full accent-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>Cloud Overcast</span>
+                    <span className="text-cyan-300 font-bold">
+                      {Math.round(simOvercast * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={simOvercast}
+                    onChange={(e) => setSimOvercast(Number(e.target.value))}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 pt-4">
+                  <button
+                    onClick={() => {
+                      sound.playThunder();
+                      setSimLightningFlash(1.0);
+                      setTimeout(() => setSimLightningFlash(0.0), 350);
+                    }}
+                    className={`flex-1 py-1.5 px-3 rounded-lg border text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      simLightningFlash > 0
+                        ? 'bg-yellow-400 text-black border-yellow-300 shadow-lg shadow-yellow-500/50'
+                        : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    Trigger Lightning Flash ({simLightningFlash > 0 ? '4000 NITS SURGE' : 'Ready'})
+                  </button>
+                </div>
+              </div>
+
+              {/* Day/Night Calculated Readout Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs font-mono tabular-nums pt-1">
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Sun Elevation</div>
+                  <div
+                    className={`text-sm font-bold ${dayNightState.sunIsAboveHorizon ? 'text-amber-300' : 'text-slate-500'}`}
+                  >
+                    {dayNightState.sunElevationDeg.toFixed(1)}°{' '}
+                    {dayNightState.sunIsAboveHorizon ? '☀' : '🌑'}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Sun Azimuth</div>
+                  <div className="text-sm font-bold text-slate-200">
+                    {dayNightState.sunAzimuthDeg.toFixed(1)}°
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Color Temp</div>
+                  <div className="text-sm font-bold text-orange-300">
+                    {dayNightState.colorTemperatureKelvin} K
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Sun Peak Nits</div>
+                  <div className="text-sm font-bold text-amber-400">
+                    {dayNightState.sunPeakNits.toLocaleString()} nits
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Sky Ambient</div>
+                  <div className="text-sm font-bold text-cyan-300">
+                    {dayNightState.skyAmbientNits} nits
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Rayleigh Depth</div>
+                  <div className="text-sm font-bold text-purple-300">
+                    {dayNightState.opticalDepth} / Turb {dayNightState.turbidity}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Open-World Terrain Streamer & Android Memory Controls */}
+            <div className="p-3.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Mountain className="w-4 h-4 text-emerald-400" />
+                  <span className="text-xs font-bold text-emerald-200 uppercase font-mono">
+                    2. Open-World Continuous Chunk Streaming (64m) & Multi-LOD Manager
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      sound.playButton();
+                      setSimTrimCritical((prev) => !prev);
+                    }}
+                    className={`text-[10px] font-mono px-2.5 py-1 rounded border transition-colors ${
+                      simTrimCritical
+                        ? 'bg-red-500/30 border-red-400 text-red-200 font-bold'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Android onTrimMemory:{' '}
+                    {simTrimCritical ? 'TRIM_CRITICAL (36 CHUNKS)' : 'NORMAL (128 BUDGET)'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>Camera X: {simCamX}m</span>
+                    <span>Elev: {camElevation}m</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-500}
+                    max={500}
+                    step={10}
+                    value={simCamX}
+                    onChange={(e) => setSimCamX(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>Camera Z: {simCamZ}m</span>
+                    <span>Facing +Z</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-500}
+                    max={500}
+                    step={10}
+                    value={simCamZ}
+                    onChange={(e) => setSimCamZ(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>Stream Radius</span>
+                    <span className="text-emerald-300 font-bold">
+                      {simStreamRadius}m ({Math.ceil(simStreamRadius / 64)} chunks)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={128}
+                    max={1024}
+                    step={64}
+                    value={simStreamRadius}
+                    onChange={(e) => setSimStreamRadius(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <span>Frustum FOV</span>
+                    <span className="text-cyan-300 font-bold">{simFovDeg}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={45}
+                    max={110}
+                    step={5}
+                    value={simFovDeg}
+                    onChange={(e) => setSimFovDeg(Number(e.target.value))}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+              </div>
+
+              {/* Multi-LOD Breakdown & Memory Readouts */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs font-mono tabular-nums pt-1">
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-emerald-500/30">
+                  <div className="text-[10px] text-emerald-400">LOD 0 (Ultra 16×16)</div>
+                  <div className="text-sm font-bold text-white">
+                    {terrainStats.lod0UltraChunks} chunks{' '}
+                    <span className="text-[10px] text-slate-400">(≤128m)</span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">LOD 1 (High 8×8)</div>
+                  <div className="text-sm font-bold text-slate-200">
+                    {terrainStats.lod1HighChunks} chunks{' '}
+                    <span className="text-[10px] text-slate-400">(≤256m)</span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">LOD 2 (Med 4×4)</div>
+                  <div className="text-sm font-bold text-slate-300">
+                    {terrainStats.lod2MediumChunks} chunks{' '}
+                    <span className="text-[10px] text-slate-400">(≤512m)</span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">LOD 3 (Silh 2×2)</div>
+                  <div className="text-sm font-bold text-slate-400">
+                    {terrainStats.lod3SilhouetteChunks} chunks{' '}
+                    <span className="text-[10px] text-slate-400">(≤1024m)</span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Frustum Culling</div>
+                  <div className="text-sm font-bold text-cyan-300">
+                    {terrainStats.visibleChunks} vis / {terrainStats.culledChunks} culled
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Mesh RAM / Verts</div>
+                  <div className="text-sm font-bold text-amber-300">
+                    {terrainStats.estimatedMemoryKb} KB /{' '}
+                    {terrainStats.totalVertices.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* C++20 Memory Arena, Fixed-Step Game Loop & Castle Lv 0-100 Parity Panel */}
+          <div
+            className="p-4 rounded-xl bg-slate-950/95 border border-purple-500/40 space-y-4"
+            data-testid="memory-loop-castle-parity-panel"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-purple-300 uppercase tracking-wider flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-purple-400" />
+                  C++20 Memory Arena, Fixed-Step 20Hz Loop &amp; Castle Lv 0–100 Parity
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Verify 250ms anti-spiral-of-death frame clamping, O(1) Monotonic Scratch Arena +
+                  Slab Pool allocation, and unified 1,000T Castle / 1T Rally scaling across C++ and
+                  TypeScript.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-1 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 font-mono text-xs font-bold tabular-nums">
+                  Fixed Steps: {memoryLoopReport.fixedStepsExecuted} (α=
+                  {memoryLoopReport.interpolationAlpha.toFixed(2)})
+                </span>
+                <span className="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-mono text-xs font-bold tabular-nums">
+                  Castle Lv.{castleParity.castleLevel} → T{castleParity.unlockedTroopTier}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Memory Arena & Fixed-Step Game Loop Controls */}
+              <div className="p-3.5 rounded-xl bg-slate-900/90 border border-purple-500/30 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-purple-200 uppercase font-mono">
+                    1. Arena &amp; Fixed-Step 20Hz Accumulator
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-300 tabular-nums">
+                    Output FPS:{' '}
+                    <strong className="text-emerald-300">
+                      {memoryLoopReport.effectiveRenderFps} Hz
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                      <label htmlFor="cpp-sim-frame-delta">Frame Delta: {simFrameDeltaMs} ms</label>
+                      <span
+                        className={
+                          memoryLoopReport.deltaWasClamped
+                            ? 'text-amber-300 font-bold'
+                            : 'text-emerald-300'
+                        }
+                      >
+                        {memoryLoopReport.deltaWasClamped
+                          ? `Clamped ${memoryLoopReport.clampedDeltaMs}ms`
+                          : 'Nominal'}
+                      </span>
+                    </div>
+                    <input
+                      id="cpp-sim-frame-delta"
+                      data-testid="cpp-sim-frame-delta"
+                      type="range"
+                      min={4}
+                      max={400}
+                      step={2}
+                      value={simFrameDeltaMs}
+                      onChange={(e) => setSimFrameDeltaMs(Number(e.target.value))}
+                      className="w-full accent-purple-400"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                      <label htmlFor="cpp-sim-entity-count">Active Cohorts: {simEntityCount}</label>
+                      <span className="text-cyan-300">256 KiB Cap</span>
+                    </div>
+                    <input
+                      id="cpp-sim-entity-count"
+                      data-testid="cpp-sim-entity-count"
+                      type="range"
+                      min={64}
+                      max={4096}
+                      step={64}
+                      value={simEntityCount}
+                      onChange={(e) => setSimEntityCount(Number(e.target.value))}
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 mr-1">Target:</span>
+                    {([30, 60, 90, 120] as const).map((fps) => (
+                      <button
+                        key={fps}
+                        type="button"
+                        onClick={() => {
+                          sound.playButton();
+                          setSimTargetFps(fps);
+                        }}
+                        className={`px-2 py-0.5 rounded border cursor-pointer ${
+                          simTargetFps === fps
+                            ? 'bg-purple-500/25 border-purple-400 text-purple-200 font-bold'
+                            : 'bg-slate-950 border-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {fps}Hz
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 mr-1">ADPF:</span>
+                    {(['none', 'moderate', 'severe', 'critical'] as const).map((th) => (
+                      <button
+                        key={th}
+                        type="button"
+                        onClick={() => {
+                          sound.playButton();
+                          setSimThermalStatus(th);
+                        }}
+                        className={`px-2 py-0.5 rounded border uppercase cursor-pointer ${
+                          simThermalStatus === th
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-bold'
+                            : 'bg-slate-950 border-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {th}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                  <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Scratch Arena</div>
+                    <div className="text-sm font-bold text-purple-300">
+                      {memoryLoopReport.scratchUsedKb} / {memoryLoopReport.scratchCapacityKb} KB
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Slab Pool</div>
+                    <div className="text-sm font-bold text-cyan-300">
+                      {memoryLoopReport.slabPoolCapacity} slots
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Sim Accumulator</div>
+                    <div className="text-sm font-bold text-emerald-300">
+                      {memoryLoopReport.remainingAccumulatorMs} ms
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Castle Lv 0-100 & Trillion-Scale Parity Inspector */}
+              <div className="p-3.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-emerald-200 uppercase font-mono">
+                    2. Castle Lv 0–100 &amp; Trillion-Scale C++ Parity
+                  </span>
+                  <span className="text-[11px] font-mono text-amber-300 font-bold">
+                    {castleParity.era.name} ({castleParity.era.castleMultiplier}×)
+                  </span>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                    <label htmlFor="cpp-sim-castle-level">
+                      Castle Level: Lv.{castleParity.castleLevel} / 100
+                    </label>
+                    <span className="text-emerald-300 font-bold">
+                      Unlocked Troop Tier: T{castleParity.unlockedTroopTier}
+                    </span>
+                  </div>
+                  <input
+                    id="cpp-sim-castle-level"
+                    data-testid="cpp-sim-castle-level"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={simCastleLevel}
+                    onChange={(e) => setSimCastleLevel(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums">
+                  <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Garrison Troop Cap</div>
+                    <div
+                      className="text-sm font-bold text-emerald-300"
+                      data-testid="cpp-parity-castle-cap"
+                    >
+                      {formatBigInt(castleParity.castleTroopCapacity)} Troops
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Clan Rally Cap</div>
+                    <div
+                      className="text-sm font-bold text-amber-300"
+                      data-testid="cpp-parity-rally-cap"
+                    >
+                      {formatBigInt(castleParity.rallyCapacity)} Troops
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] font-mono tabular-nums text-slate-300">
+                  {castleParity.nextUpgradeCost ? (
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="text-slate-400">
+                        Next Lv.{castleParity.castleLevel + 1}:
+                      </span>
+                      <span>Wood {formatBigInt(castleParity.nextUpgradeCost.wood)}</span>
+                      <span>Steel {formatBigInt(castleParity.nextUpgradeCost.steel)}</span>
+                      <span>Copper {formatBigInt(castleParity.nextUpgradeCost.copper)}</span>
+                      <span>Grain {formatBigInt(castleParity.nextUpgradeCost.grain)}</span>
+                      <span>Oil {formatBigInt(castleParity.nextUpgradeCost.oil)}</span>
+                      <span>Diamond {formatBigInt(castleParity.nextUpgradeCost.diamond)}</span>
+                    </div>
+                  ) : (
+                    <span className="text-amber-300 font-bold">
+                      Max Level 100 Reached — 1,000.00T Garrison &amp; 1.00T Rally Active
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

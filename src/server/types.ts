@@ -38,6 +38,7 @@ import type { AuthoritativeEconomyService } from './economyService';
 import type { SectHierarchyState } from '../game/sectHierarchySystem';
 import type { PersistedGuildWarState } from '../game/guildWarSystem';
 import type { PersistedDungeonArenaState } from '../game/dungeonArenaSystem';
+import type { PersistedSecretRealmAuctionState } from '../game/secretRealmsAuctionSystem';
 
 export interface PersistedHeroRecord {
   id: string;
@@ -108,6 +109,7 @@ export interface PersistedMultiRegionStore {
   sectStatesByCommander?: Record<string, PersistedSectProgressState>;
   guildWarState?: PersistedGuildWarState;
   dungeonArenaState?: PersistedDungeonArenaState;
+  secretRealmAuctionState?: PersistedSecretRealmAuctionState;
 }
 
 export interface ConnectedSiegePeer {

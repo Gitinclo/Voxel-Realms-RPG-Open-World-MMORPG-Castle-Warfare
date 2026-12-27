@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Shield,
@@ -23,6 +23,7 @@ import {
   getCastleEra,
   MAX_CASTLE_LEVEL,
 } from '../game/math';
+import { getMaxUnlockedTroopTier } from '../game/troopTraining';
 import { applyVipDiscountToCosts } from '../game/vipSubscription';
 import { GameResources } from '../types/game';
 import { sound } from '../game/audio';
@@ -33,7 +34,7 @@ interface CastleModalProps {
   vipDiscountPct?: number;
   vipRallyBonusPct?: number;
   vipBadgeLabel?: string;
-  onUpgradeCastle: () => void;
+  onUpgradeCastle: (levels?: number) => void;
   onOpenMarketplace?: () => void;
   onClose: () => void;
 }
@@ -48,17 +49,43 @@ export const CastleModal: React.FC<CastleModalProps> = ({
   onOpenMarketplace,
   onClose,
 }) => {
+  const [batchLevels, setBatchLevels] = useState<1 | 5 | 10>(1);
+  const isMaxLevel = castleLevel >= MAX_CASTLE_LEVEL;
+  const effectiveLevels = isMaxLevel ? 0 : Math.min(batchLevels, MAX_CASTLE_LEVEL - castleLevel);
+  const targetLevel = Math.min(MAX_CASTLE_LEVEL, castleLevel + effectiveLevels);
+
   const currentCapacity = calculateCastleTroopCapacity(castleLevel);
-  const nextCapacity = calculateCastleTroopCapacity(castleLevel + 1);
+  const nextCapacity = calculateCastleTroopCapacity(targetLevel);
   const baseCurrentRally = calculateRallyCapacity(castleLevel);
-  const baseNextRally = calculateRallyCapacity(castleLevel + 1);
+  const baseNextRally = calculateRallyCapacity(targetLevel);
   const currentRally = (baseCurrentRally * BigInt(100 + vipRallyBonusPct)) / 100n;
   const nextRally = (baseNextRally * BigInt(100 + vipRallyBonusPct)) / 100n;
-  const baseUpgradeCost = getCastleUpgradeCost(castleLevel);
-  const upgradeCost = applyVipDiscountToCosts(baseUpgradeCost, vipDiscountPct);
+
+  const summedBaseCost: GameResources = {
+    wood: 0n,
+    steel: 0n,
+    copper: 0n,
+    grain: 0n,
+    oil: 0n,
+    diamond: 0n,
+  };
+  for (let step = 0; step < effectiveLevels; step += 1) {
+    const stepCost = getCastleUpgradeCost(castleLevel + step);
+    summedBaseCost.wood += stepCost.wood;
+    summedBaseCost.steel += stepCost.steel;
+    summedBaseCost.copper += stepCost.copper;
+    summedBaseCost.grain += stepCost.grain;
+    summedBaseCost.oil += stepCost.oil;
+    summedBaseCost.diamond += stepCost.diamond;
+  }
+
+  const upgradeCost = applyVipDiscountToCosts(summedBaseCost, vipDiscountPct);
   const currentEra = getCastleEra(castleLevel);
+  const currentUnlockedTier = getMaxUnlockedTroopTier(castleLevel);
+  const targetUnlockedTier = getMaxUnlockedTroopTier(targetLevel);
 
   const canAfford =
+    !isMaxLevel &&
     resources.wood >= upgradeCost.wood &&
     resources.steel >= upgradeCost.steel &&
     resources.copper >= upgradeCost.copper &&
@@ -66,14 +93,38 @@ export const CastleModal: React.FC<CastleModalProps> = ({
     resources.oil >= upgradeCost.oil &&
     resources.diamond >= upgradeCost.diamond;
 
-  const isMaxLevel = castleLevel >= MAX_CASTLE_LEVEL;
-
   const handleUpgrade = () => {
-    if (canAfford && !isMaxLevel) {
+    if (canAfford && !isMaxLevel && effectiveLevels >= 1) {
       sound.playUpgradeFanfare();
-      onUpgradeCastle();
+      onUpgradeCastle(effectiveLevels);
     }
   };
+
+  const resourceItems: Array<{
+    key: keyof GameResources;
+    label: string;
+    available: bigint;
+    required: bigint;
+    accentClass?: string;
+  }> = [
+    { key: 'wood', label: '🌲 Wood', available: resources.wood, required: upgradeCost.wood },
+    { key: 'steel', label: '⚔️ Steel', available: resources.steel, required: upgradeCost.steel },
+    {
+      key: 'copper',
+      label: '🪙 Copper',
+      available: resources.copper,
+      required: upgradeCost.copper,
+    },
+    { key: 'grain', label: '🌾 Grain', available: resources.grain, required: upgradeCost.grain },
+    { key: 'oil', label: '🛢️ Oil', available: resources.oil, required: upgradeCost.oil },
+    {
+      key: 'diamond',
+      label: '💎 Diamond',
+      available: resources.diamond,
+      required: upgradeCost.diamond,
+      accentClass: 'text-cyan-300',
+    },
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
@@ -178,14 +229,15 @@ export const CastleModal: React.FC<CastleModalProps> = ({
               <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-2">
                 <span>Castle Progression Ladder (Lv 0 → 100)</span>
                 <span className="text-amber-300 tabular-nums">
-                  Current Max Troop Tier: T{Math.min(20, Math.floor(castleLevel / 5) + 1)}
+                  Current Max Troop Tier: T{currentUnlockedTier}
+                  {targetUnlockedTier > currentUnlockedTier && ` → T${targetUnlockedTier}`}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-1.5">
                 {[0, 10, 25, 50, 75, 90, 100].map((lv) => {
                   const reached = castleLevel >= lv;
                   const cap = calculateCastleTroopCapacity(lv);
-                  const tierUnlock = Math.min(20, Math.floor(lv / 5) + 1);
+                  const tierUnlock = getMaxUnlockedTroopTier(lv);
                   return (
                     <div
                       key={lv}
@@ -207,7 +259,7 @@ export const CastleModal: React.FC<CastleModalProps> = ({
             </div>
           </div>
 
-          {/* Current Stats vs Next Level */}
+          {/* Current Stats vs Target Level */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Total Troop Capacity Card */}
             <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-3">
@@ -219,17 +271,17 @@ export const CastleModal: React.FC<CastleModalProps> = ({
               </div>
               <div className="flex items-baseline justify-between">
                 <div>
-                  <div className="text-2xl font-black font-mono text-white">
+                  <div className="text-2xl font-black font-mono tabular-nums text-white">
                     {formatBigInt(currentCapacity)}
                   </div>
                   <div className="text-xs text-slate-400">Current Castle Lv.{castleLevel}</div>
                 </div>
                 {!isMaxLevel && (
                   <div className="text-right">
-                    <div className="text-sm font-bold font-mono text-emerald-400">
+                    <div className="text-sm font-bold font-mono tabular-nums text-emerald-400">
                       +{formatBigInt(nextCapacity - currentCapacity)}
                     </div>
-                    <div className="text-xs text-slate-400">Next Lv.{castleLevel + 1}</div>
+                    <div className="text-xs text-slate-400">At Lv.{targetLevel}</div>
                   </div>
                 )}
               </div>
@@ -255,17 +307,17 @@ export const CastleModal: React.FC<CastleModalProps> = ({
               </div>
               <div className="flex items-baseline justify-between">
                 <div>
-                  <div className="text-2xl font-black font-mono text-white">
+                  <div className="text-2xl font-black font-mono tabular-nums text-white">
                     {formatBigInt(currentRally)}
                   </div>
                   <div className="text-xs text-slate-400">Current Rally Cap</div>
                 </div>
                 {!isMaxLevel && (
                   <div className="text-right">
-                    <div className="text-sm font-bold font-mono text-rose-400">
+                    <div className="text-sm font-bold font-mono tabular-nums text-rose-400">
                       +{formatBigInt(nextRally - currentRally)}
                     </div>
-                    <div className="text-xs text-slate-400">Next Lv.{castleLevel + 1}</div>
+                    <div className="text-xs text-slate-400">At Lv.{targetLevel}</div>
                   </div>
                 )}
               </div>
@@ -278,109 +330,97 @@ export const CastleModal: React.FC<CastleModalProps> = ({
             </div>
           </div>
 
-          {/* Upgrade Cost Table */}
+          {/* Upgrade Cost Table + Batch Selector */}
           {!isMaxLevel ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h3 className="text-sm font-bold text-amber-200 uppercase tracking-wider flex items-center gap-2">
                   <Shield className="w-4 h-4 text-amber-400" />
-                  Required Materials for Castle Level {castleLevel + 1}
+                  Required Materials for Castle Level {targetLevel}
+                  {effectiveLevels > 1 && (
+                    <span className="text-xs font-mono text-cyan-300">
+                      (+{effectiveLevels} Batch)
+                    </span>
+                  )}
                 </h3>
-                {vipDiscountPct > 0 ? (
-                  <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300">
-                    👑 {vipBadgeLabel} Discount: -{vipDiscountPct}% Cost Applied
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-mono text-slate-400">
-                    🔒 VIP 1+ unlocks -10% to -35% Castle Upgrade Cost Discount
-                  </span>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div
+                    className="inline-flex rounded-lg bg-slate-950/90 border border-slate-700 p-0.5"
+                    role="group"
+                    aria-label="Batch castle upgrade levels"
+                  >
+                    {([1, 5, 10] as const).map((stepOpt) => {
+                      const active = batchLevels === stepOpt;
+                      const cappedStep = Math.min(stepOpt, MAX_CASTLE_LEVEL - castleLevel);
+                      return (
+                        <button
+                          key={stepOpt}
+                          type="button"
+                          data-testid={`castle-batch-${stepOpt}-btn`}
+                          onClick={() => {
+                            sound.playButton();
+                            setBatchLevels(stepOpt);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          +{cappedStep}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {vipDiscountPct > 0 ? (
+                    <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300">
+                      👑 {vipBadgeLabel} Discount: -{vipDiscountPct}%
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-mono text-slate-400">
+                      VIP 1+ unlocks -10% to -35% Discount
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.wood >= upgradeCost.wood
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">🌲 Wood</div>
-                  <div className="font-mono font-bold text-sm">
-                    {formatBigInt(resources.wood)} / {formatBigInt(upgradeCost.wood)}
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.steel >= upgradeCost.steel
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">⚔️ Steel</div>
-                  <div className="font-mono font-bold text-sm">
-                    {formatBigInt(resources.steel)} / {formatBigInt(upgradeCost.steel)}
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.copper >= upgradeCost.copper
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">🪙 Copper</div>
-                  <div className="font-mono font-bold text-sm">
-                    {formatBigInt(resources.copper)} / {formatBigInt(upgradeCost.copper)}
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.grain >= upgradeCost.grain
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">🌾 Grain</div>
-                  <div className="font-mono font-bold text-sm">
-                    {formatBigInt(resources.grain)} / {formatBigInt(upgradeCost.grain)}
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.oil >= upgradeCost.oil
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">🛢️ Oil</div>
-                  <div className="font-mono font-bold text-sm">
-                    {formatBigInt(resources.oil)} / {formatBigInt(upgradeCost.oil)}
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3 rounded-lg border ${
-                    resources.diamond >= upgradeCost.diamond
-                      ? 'bg-slate-800/80 border-slate-700'
-                      : 'bg-red-950/30 border-red-500/50'
-                  }`}
-                >
-                  <div className="text-xs text-slate-400">💎 Diamond</div>
-                  <div className="font-mono font-bold text-sm text-cyan-300">
-                    {formatBigInt(resources.diamond)} / {formatBigInt(upgradeCost.diamond)}
-                  </div>
-                </div>
+                {resourceItems.map((item) => {
+                  const hasEnough = item.available >= item.required;
+                  const deficit = hasEnough ? 0n : item.required - item.available;
+                  return (
+                    <div
+                      key={item.key}
+                      className={`p-3 rounded-lg border ${
+                        hasEnough
+                          ? 'bg-slate-800/80 border-slate-700'
+                          : 'bg-red-950/30 border-red-500/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span>{item.label}</span>
+                        {!hasEnough && (
+                          <span className="font-mono text-[10px] text-rose-300">
+                            -{formatBigInt(deficit)}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`font-mono tabular-nums font-bold text-sm ${
+                          item.accentClass ?? 'text-white'
+                        }`}
+                      >
+                        {formatBigInt(item.available)} / {formatBigInt(item.required)}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
-            <div className="p-6 rounded-xl bg-amber-500/10 border border-amber-500/40 text-center space-y-2">
-              <CheckCircle2 className="w-12 h-12 text-amber-400 mx-auto" />
-              <div className="text-lg font-bold text-amber-200">Supreme Citadel Achieved!</div>
-              <p className="text-xs text-slate-400">
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/40 text-center space-y-1.5">
+              <CheckCircle2 className="w-9 h-9 text-amber-400 mx-auto" />
+              <div className="text-base font-bold text-amber-200">Supreme Citadel Achieved!</div>
+              <p className="text-xs text-slate-300">
                 You have reached the maximum Castle Level of 100 with 1,000 Trillion troop capacity
                 and 1 Trillion rally strength.
               </p>
@@ -389,25 +429,32 @@ export const CastleModal: React.FC<CastleModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-5 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between">
+        <div className="p-5 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between gap-4">
           <div className="text-xs text-slate-400">
             {canAfford && !isMaxLevel
-              ? 'Ready to fortify.'
+              ? effectiveLevels > 1
+                ? `Ready to batch-fortify +${effectiveLevels} levels to Lv.${targetLevel}.`
+                : 'Ready to fortify.'
               : isMaxLevel
                 ? 'Maximum tier.'
-                : 'Gather needed materials from Lv 1-10 resource points.'}
+                : 'Gather needed materials from Lv 1-10 resource points or switch to +1.'}
           </div>
           <button
+            data-testid="castle-upgrade-confirm-btn"
             onClick={handleUpgrade}
             disabled={!canAfford || isMaxLevel}
-            className={`px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all ${
+            className={`px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
               canAfford && !isMaxLevel
-                ? 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 active:scale-95'
+                ? 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 active:scale-95 cursor-pointer'
                 : 'bg-slate-800 text-slate-500 cursor-not-allowed'
             }`}
           >
             <ArrowUpCircle className="w-5 h-5" />
-            {isMaxLevel ? 'Max Citadel Reached' : `Upgrade to Level ${castleLevel + 1}`}
+            {isMaxLevel
+              ? 'Max Citadel Reached'
+              : effectiveLevels > 1
+                ? `Batch Upgrade +${effectiveLevels} (Lv.${targetLevel})`
+                : `Upgrade to Level ${targetLevel}`}
           </button>
         </div>
       </div>

@@ -17,6 +17,8 @@ inline constexpr uint8_t kMaxCastleLevel = 100U;
 inline constexpr uint8_t kMaxTroopTier = 20U;
 inline constexpr uint64_t kBaseCastleTroopCapacity = 10'000ULL;
 inline constexpr uint64_t kMaxCastleTroopCapacity = 1'000'000'000'000'000ULL; // 1,000 Trillion
+inline constexpr uint64_t kBaseRallyCapacity = 5'000ULL;
+inline constexpr uint64_t kMaxRallyCapacity = 1'000'000'000'000ULL; // 1 Trillion
 
 enum class HeroRarity : uint8_t {
     Common = 0,
@@ -58,25 +60,48 @@ enum class HeroRarity : uint8_t {
     return 100U;
 }
 
+// Unified with src/game/troopTraining.ts: T1 at Lv.0, +1 tier every 5 levels up to T20 at Lv.95+
 [[nodiscard]] constexpr uint8_t getUnlockedTroopTier(uint8_t castleLevel) noexcept {
-    const uint8_t era = static_cast<uint8_t>(std::min<uint8_t>(castleLevel, kMaxCastleLevel) / 10U);
-    return static_cast<uint8_t>(std::min<uint8_t>(kMaxTroopTier, static_cast<uint8_t>((era + 1U) * 2U)));
+    const uint8_t clamped = std::min<uint8_t>(castleLevel, kMaxCastleLevel);
+    return std::min<uint8_t>(kMaxTroopTier, static_cast<uint8_t>(clamped / 5U + 1U));
 }
 
 // Exact Castle Lv 0..100 troop capacity curve matching src/game/math.ts (10,000 -> 1,000 Trillion)
 [[nodiscard]] inline uint64_t calculateCastleTroopCapacity(uint8_t castleLevel) noexcept {
-    if (castleLevel == 0U) {
+    const uint8_t clamped = std::min<uint8_t>(castleLevel, kMaxCastleLevel);
+    if (clamped == 0U) {
         return kBaseCastleTroopCapacity;
     }
-    if (castleLevel >= kMaxCastleLevel) {
+    if (clamped >= kMaxCastleLevel) {
         return kMaxCastleTroopCapacity;
     }
-    const double exponent = 4.0 + (11.0 * static_cast<double>(castleLevel)) / 100.0;
-    const double raw = std::pow(10.0, exponent);
+    const double t = static_cast<double>(clamped) / 100.0;
+    const double growth = std::pow(t, 5.2);
+    const double diff = static_cast<double>(kMaxCastleTroopCapacity - kBaseCastleTroopCapacity);
+    const double raw = static_cast<double>(kBaseCastleTroopCapacity) + diff * growth;
     if (raw >= static_cast<double>(kMaxCastleTroopCapacity)) {
         return kMaxCastleTroopCapacity;
     }
-    return static_cast<uint64_t>(std::llround(raw));
+    return static_cast<uint64_t>(std::floor(raw));
+}
+
+// Exact Clan Rally capacity curve matching src/game/math.ts (5,000 -> 1 Trillion)
+[[nodiscard]] inline uint64_t calculateRallyCapacity(uint8_t castleLevel) noexcept {
+    const uint8_t clamped = std::min<uint8_t>(castleLevel, kMaxCastleLevel);
+    if (clamped == 0U) {
+        return kBaseRallyCapacity;
+    }
+    if (clamped >= kMaxCastleLevel) {
+        return kMaxRallyCapacity;
+    }
+    const double t = static_cast<double>(clamped) / 100.0;
+    const double growth = std::pow(t, 4.8);
+    const double diff = static_cast<double>(kMaxRallyCapacity - kBaseRallyCapacity);
+    const double raw = static_cast<double>(kBaseRallyCapacity) + diff * growth;
+    if (raw >= static_cast<double>(kMaxRallyCapacity)) {
+        return kMaxRallyCapacity;
+    }
+    return static_cast<uint64_t>(std::floor(raw));
 }
 
 // T1..T20 single-unit power rating (1.25^(tier-1), floored, min 1)
@@ -92,6 +117,271 @@ __extension__ typedef unsigned __int128 u128;
 #else
 using u128 = uint64_t;
 #endif
+
+// ----------------------------------------------------------------------------
+// 6-Resource Economy Wallet & Stateful Castle (Lv 0-100) + T1-T20 Progression
+// Mirrors src/game/math.ts (getCastleUpgradeCost & getTroopTierInfo)
+// ----------------------------------------------------------------------------
+struct ResourceWallet6 final {
+    uint64_t wood{0ULL};
+    uint64_t steel{0ULL};
+    uint64_t copper{0ULL};
+    uint64_t diamond{0ULL};
+    uint64_t grain{0ULL};
+    uint64_t oil{0ULL};
+
+    [[nodiscard]] constexpr bool canAfford(const ResourceWallet6& cost) const noexcept {
+        return wood >= cost.wood && steel >= cost.steel && copper >= cost.copper &&
+               diamond >= cost.diamond && grain >= cost.grain && oil >= cost.oil;
+    }
+
+    constexpr bool tryDeduct(const ResourceWallet6& cost) noexcept {
+        if (!canAfford(cost)) {
+            return false;
+        }
+        wood -= cost.wood;
+        steel -= cost.steel;
+        copper -= cost.copper;
+        diamond -= cost.diamond;
+        grain -= cost.grain;
+        oil -= cost.oil;
+        return true;
+    }
+
+    constexpr void credit(const ResourceWallet6& gain) noexcept {
+        wood += gain.wood;
+        steel += gain.steel;
+        copper += gain.copper;
+        diamond += gain.diamond;
+        grain += gain.grain;
+        oil += gain.oil;
+    }
+};
+
+enum class TroopBranchCpp : uint8_t {
+    Shieldbearer = 0,
+    Shooter = 1,
+    Bomber = 2,
+};
+
+struct TroopTierStatsCpp final {
+    uint8_t tier{1U};
+    TroopBranchCpp branch{TroopBranchCpp::Shieldbearer};
+    uint64_t attack{0ULL};
+    uint64_t defense{0ULL};
+    uint64_t hp{0ULL};
+    uint64_t powerPerUnit{0ULL};
+    ResourceWallet6 unitCost{};
+};
+
+[[nodiscard]] constexpr ResourceWallet6 getCastleUpgradeCostCpp(uint8_t currentLevel) noexcept {
+    const uint64_t nextLvl =
+        static_cast<uint64_t>(std::min<uint8_t>(currentLevel, static_cast<uint8_t>(kMaxCastleLevel - 1U))) +
+        1ULL;
+    const uint64_t factor = nextLvl * nextLvl;
+    return ResourceWallet6{
+        .wood = factor * 2500ULL,
+        .steel = factor * 1800ULL,
+        .copper = factor * 1200ULL,
+        .diamond = nextLvl * 50ULL,
+        .grain = factor * 2000ULL,
+        .oil = factor * 900ULL,
+    };
+}
+
+[[nodiscard]] constexpr TroopTierStatsCpp getTroopTierInfoCpp(TroopBranchCpp branch,
+                                                                uint8_t tier) noexcept {
+    const uint8_t clampedTier = std::clamp<uint8_t>(tier, uint8_t{1U}, kMaxTroopTier);
+    const uint64_t tierMult = 1ULL << (clampedTier - 1U);
+    uint64_t baseAtk = 0ULL;
+    uint64_t baseDef = 0ULL;
+    uint64_t baseHp = 0ULL;
+    switch (branch) {
+        case TroopBranchCpp::Shieldbearer:
+            baseAtk = 8ULL * tierMult;
+            baseDef = 28ULL * tierMult;
+            baseHp = 120ULL * tierMult;
+            break;
+        case TroopBranchCpp::Shooter:
+            baseAtk = 32ULL * tierMult;
+            baseDef = 12ULL * tierMult;
+            baseHp = 55ULL * tierMult;
+            break;
+        case TroopBranchCpp::Bomber:
+            baseAtk = 45ULL * tierMult;
+            baseDef = 16ULL * tierMult;
+            baseHp = 70ULL * tierMult;
+            break;
+    }
+    const uint64_t powerPerUnit = (baseAtk * 3ULL + baseDef * 3ULL + baseHp) / 2ULL;
+    const uint64_t costMult = 5ULL * tierMult;
+    const ResourceWallet6 unitCost{
+        .wood = costMult * 10ULL,
+        .steel = (branch == TroopBranchCpp::Shieldbearer) ? (costMult * 15ULL) : (costMult * 8ULL),
+        .copper = costMult * 6ULL,
+        .diamond = (clampedTier > 10U) ? (static_cast<uint64_t>(clampedTier - 10U) * 10ULL) : 0ULL,
+        .grain = costMult * 12ULL,
+        .oil = (branch == TroopBranchCpp::Bomber) ? (costMult * 18ULL) : (costMult * 5ULL),
+    };
+    return TroopTierStatsCpp{
+        .tier = clampedTier,
+        .branch = branch,
+        .attack = baseAtk,
+        .defense = baseDef,
+        .hp = baseHp,
+        .powerPerUnit = powerPerUnit,
+        .unitCost = unitCost,
+    };
+}
+
+enum class ProgressionActionStatus : uint8_t {
+    Ok = 0,
+    MaxCastleLevelReached = 1,
+    InvalidBatchCount = 2,
+    InsufficientResources = 3,
+    InvalidTroopTier = 4,
+    TroopTierLockedByCastle = 5,
+    GarrisonCapacityExceeded = 6,
+};
+
+class CastleProgressionEngine final {
+  public:
+    CastleProgressionEngine() noexcept = default;
+    CastleProgressionEngine(uint8_t initialLevel, ResourceWallet6 initialWallet) noexcept
+        : castleLevel(std::min<uint8_t>(initialLevel, kMaxCastleLevel)),
+          wallet(initialWallet) {}
+
+    [[nodiscard]] uint8_t getCastleLevel() const noexcept { return castleLevel; }
+    [[nodiscard]] const ResourceWallet6& getWallet() const noexcept { return wallet; }
+    [[nodiscard]] uint8_t getMaxUnlockedTier() const noexcept {
+        return getUnlockedTroopTier(castleLevel);
+    }
+    [[nodiscard]] uint64_t getTroopCapacity() const noexcept {
+        return calculateCastleTroopCapacity(castleLevel);
+    }
+    [[nodiscard]] uint64_t getRallyCapacity() const noexcept {
+        return calculateRallyCapacity(castleLevel);
+    }
+    [[nodiscard]] uint64_t getTroopCount(TroopBranchCpp branch, uint8_t tier) const noexcept {
+        if (tier < 1U || tier > kMaxTroopTier) {
+            return 0ULL;
+        }
+        return garrison[static_cast<std::size_t>(branch)][static_cast<std::size_t>(tier - 1U)];
+    }
+
+    [[nodiscard]] u128 getTotalGarrison() const noexcept {
+        u128 total = 0U;
+        for (const auto& branchRow : garrison) {
+            for (const uint64_t count : branchRow) {
+                total += static_cast<u128>(count);
+            }
+        }
+        return total;
+    }
+
+    void grantResources(const ResourceWallet6& gain) noexcept { wallet.credit(gain); }
+
+    [[nodiscard]] ProgressionActionStatus upgradeCastleOne() noexcept {
+        return upgradeCastleBatch(1U);
+    }
+
+    [[nodiscard]] ProgressionActionStatus upgradeCastleBatch(uint8_t levels) noexcept {
+        if (levels == 0U || levels > kMaxCastleLevel) {
+            return ProgressionActionStatus::InvalidBatchCount;
+        }
+        if (castleLevel >= kMaxCastleLevel ||
+            static_cast<uint16_t>(castleLevel) + static_cast<uint16_t>(levels) >
+                static_cast<uint16_t>(kMaxCastleLevel)) {
+            return ProgressionActionStatus::MaxCastleLevelReached;
+        }
+
+        u128 sumWood = 0U;
+        u128 sumSteel = 0U;
+        u128 sumCopper = 0U;
+        u128 sumDiamond = 0U;
+        u128 sumGrain = 0U;
+        u128 sumOil = 0U;
+
+        for (uint8_t step = 0U; step < levels; ++step) {
+            const ResourceWallet6 stepCost =
+                getCastleUpgradeCostCpp(static_cast<uint8_t>(castleLevel + step));
+            sumWood += stepCost.wood;
+            sumSteel += stepCost.steel;
+            sumCopper += stepCost.copper;
+            sumDiamond += stepCost.diamond;
+            sumGrain += stepCost.grain;
+            sumOil += stepCost.oil;
+        }
+
+        if (static_cast<u128>(wallet.wood) < sumWood ||
+            static_cast<u128>(wallet.steel) < sumSteel ||
+            static_cast<u128>(wallet.copper) < sumCopper ||
+            static_cast<u128>(wallet.diamond) < sumDiamond ||
+            static_cast<u128>(wallet.grain) < sumGrain ||
+            static_cast<u128>(wallet.oil) < sumOil) {
+            return ProgressionActionStatus::InsufficientResources;
+        }
+
+        wallet.wood -= static_cast<uint64_t>(sumWood);
+        wallet.steel -= static_cast<uint64_t>(sumSteel);
+        wallet.copper -= static_cast<uint64_t>(sumCopper);
+        wallet.diamond -= static_cast<uint64_t>(sumDiamond);
+        wallet.grain -= static_cast<uint64_t>(sumGrain);
+        wallet.oil -= static_cast<uint64_t>(sumOil);
+        castleLevel = static_cast<uint8_t>(castleLevel + levels);
+        return ProgressionActionStatus::Ok;
+    }
+
+    [[nodiscard]] ProgressionActionStatus trainTroops(TroopBranchCpp branch, uint8_t tier,
+                                                        uint64_t count) noexcept {
+        if (tier < 1U || tier > kMaxTroopTier) {
+            return ProgressionActionStatus::InvalidTroopTier;
+        }
+        if (count == 0ULL) {
+            return ProgressionActionStatus::InvalidBatchCount;
+        }
+        if (tier > getUnlockedTroopTier(castleLevel)) {
+            return ProgressionActionStatus::TroopTierLockedByCastle;
+        }
+        const u128 currentGarrison = getTotalGarrison();
+        const u128 cap = static_cast<u128>(calculateCastleTroopCapacity(castleLevel));
+        if (currentGarrison + static_cast<u128>(count) > cap) {
+            return ProgressionActionStatus::GarrisonCapacityExceeded;
+        }
+
+        const TroopTierStatsCpp stats = getTroopTierInfoCpp(branch, tier);
+        const u128 qty = static_cast<u128>(count);
+        const u128 reqWood = static_cast<u128>(stats.unitCost.wood) * qty;
+        const u128 reqSteel = static_cast<u128>(stats.unitCost.steel) * qty;
+        const u128 reqCopper = static_cast<u128>(stats.unitCost.copper) * qty;
+        const u128 reqDiamond = static_cast<u128>(stats.unitCost.diamond) * qty;
+        const u128 reqGrain = static_cast<u128>(stats.unitCost.grain) * qty;
+        const u128 reqOil = static_cast<u128>(stats.unitCost.oil) * qty;
+
+        if (static_cast<u128>(wallet.wood) < reqWood ||
+            static_cast<u128>(wallet.steel) < reqSteel ||
+            static_cast<u128>(wallet.copper) < reqCopper ||
+            static_cast<u128>(wallet.diamond) < reqDiamond ||
+            static_cast<u128>(wallet.grain) < reqGrain ||
+            static_cast<u128>(wallet.oil) < reqOil) {
+            return ProgressionActionStatus::InsufficientResources;
+        }
+
+        wallet.wood -= static_cast<uint64_t>(reqWood);
+        wallet.steel -= static_cast<uint64_t>(reqSteel);
+        wallet.copper -= static_cast<uint64_t>(reqCopper);
+        wallet.diamond -= static_cast<uint64_t>(reqDiamond);
+        wallet.grain -= static_cast<uint64_t>(reqGrain);
+        wallet.oil -= static_cast<uint64_t>(reqOil);
+        garrison[static_cast<std::size_t>(branch)][static_cast<std::size_t>(tier - 1U)] += count;
+        return ProgressionActionStatus::Ok;
+    }
+
+  private:
+    uint8_t castleLevel{0U};
+    ResourceWallet6 wallet{};
+    std::array<std::array<uint64_t, kMaxTroopTier>, 3U> garrison{};
+};
 
 struct TroopStack final {
     uint8_t tier{1U};
@@ -404,6 +694,104 @@ struct BiomeDungeonRaidOutcome final {
         .victory = victory,
         .lootDiamonds = lootDiamonds,
         .warScoreDelta = warScoreDelta,
+    };
+}
+
+// ----------------------------------------------------------------------------
+// Deterministic Fixed-Point (10,000 bps) Secret Realm Delve & Auction Escrow (v1.6.3)
+// Mirrors src/game/secretRealmsAuctionSystem.ts
+// ----------------------------------------------------------------------------
+struct SecretRealmDelveParams final {
+    uint8_t cultivationRealmIndex{2U};
+    uint8_t minRealmTierIndex{0U};
+    uint16_t castleLevel{12U};
+    uint16_t heroAttackBonusPct{50U};
+    uint8_t totalFloors{5U};
+    bool favoredWeatherMatched{false};
+    uint64_t baseDifficultyPower{120'000ULL};
+    uint64_t troopsCommitted{0ULL};
+};
+
+struct SecretRealmDelveOutcome final {
+    u128 attackerPower{0U};
+    u128 guardianPower{0U};
+    uint8_t floorsCleared{0U};
+    bool victory{false};
+    uint64_t rewardSpiritStones{0ULL};
+    uint64_t rewardCopper{0ULL};
+    uint64_t rewardDiamonds{0ULL};
+};
+
+[[nodiscard]] inline SecretRealmDelveOutcome resolveSecretRealmDelveFixedPoint(
+    const SecretRealmDelveParams& input) noexcept {
+    const uint32_t safeRealm = static_cast<uint32_t>(std::min<uint8_t>(uint8_t{22U}, input.cultivationRealmIndex));
+    const uint32_t safeCastle =
+        static_cast<uint32_t>(std::clamp<uint16_t>(input.castleLevel, uint16_t{1U}, uint16_t{1000U}));
+    const uint32_t heroAtkBps =
+        std::min<uint32_t>(50'000U, static_cast<uint32_t>(input.heroAttackBonusPct) * 100U);
+    const uint32_t weatherAlignmentBps = input.favoredWeatherMatched ? 11'200U : 10'000U;
+    const u128 cultivationBps = static_cast<u128>(10'000U + safeRealm * 1'500U);
+    const u128 castleBps = static_cast<u128>(10'000U + safeCastle * 150U);
+    const u128 bps4 = static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL) *
+                      static_cast<u128>(10'000ULL) * static_cast<u128>(10'000ULL);
+
+    const u128 attackerPower =
+        (static_cast<u128>(input.troopsCommitted) * 20U *
+         static_cast<u128>(10'000U + heroAtkBps) * cultivationBps * castleBps *
+         static_cast<u128>(weatherAlignmentBps)) /
+        bps4;
+
+    const uint8_t safeFloors = std::max<uint8_t>(uint8_t{1U}, input.totalFloors);
+    const u128 guardianPower = static_cast<u128>(input.baseDifficultyPower);
+    const u128 floorStep = guardianPower / static_cast<u128>(safeFloors);
+
+    uint8_t floorsCleared = 0U;
+    for (uint8_t i = 0U; i < safeFloors; ++i) {
+        if (attackerPower >= floorStep * static_cast<u128>(i + 1U)) {
+            ++floorsCleared;
+        }
+    }
+
+    const bool victory = (floorsCleared == safeFloors);
+    const u128 tierFactor = static_cast<u128>(input.minRealmTierIndex) + 1U;
+    const u128 clearRatioBps =
+        (static_cast<u128>(floorsCleared) * 10'000U) / static_cast<u128>(safeFloors);
+    const u128 payoutMultBps = victory ? static_cast<u128>(13'000U) : ((clearRatioBps * 5'000U) / 10'000U);
+
+    const uint64_t rewardSpiritStones =
+        static_cast<uint64_t>((tierFactor * 350U * payoutMultBps) / 10'000U);
+    const uint64_t rewardCopper =
+        static_cast<uint64_t>((tierFactor * 4'500U * payoutMultBps) / 10'000U);
+    const uint64_t rewardDiamonds =
+        victory ? (15ULL + static_cast<uint64_t>(input.minRealmTierIndex) * 10ULL)
+                : (static_cast<uint64_t>(floorsCleared) * 2ULL);
+
+    return SecretRealmDelveOutcome{
+        .attackerPower = attackerPower,
+        .guardianPower = guardianPower,
+        .floorsCleared = floorsCleared,
+        .victory = victory,
+        .rewardSpiritStones = rewardSpiritStones,
+        .rewardCopper = rewardCopper,
+        .rewardDiamonds = rewardDiamonds,
+    };
+}
+
+struct AuctionEscrowSettlement final {
+    uint64_t grossPrice{0ULL};
+    uint64_t escrowLevy{0ULL};
+    uint64_t netSellerProceeds{0ULL};
+};
+
+[[nodiscard]] constexpr AuctionEscrowSettlement computeAuctionEscrowSettlementFixedPoint(
+    uint64_t grossPrice, bool sellerExemptFromLevy = false) noexcept {
+    const uint64_t levyBps = sellerExemptFromLevy ? 0ULL : 500ULL;
+    const uint64_t escrowLevy =
+        static_cast<uint64_t>((static_cast<u128>(grossPrice) * static_cast<u128>(levyBps)) / 10'000U);
+    return AuctionEscrowSettlement{
+        .grossPrice = grossPrice,
+        .escrowLevy = escrowLevy,
+        .netSellerProceeds = grossPrice - escrowLevy,
     };
 }
 

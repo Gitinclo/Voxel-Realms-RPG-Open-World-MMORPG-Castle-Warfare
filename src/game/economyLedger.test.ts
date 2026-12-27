@@ -406,3 +406,74 @@ test('verifyEconomyLedgerIntegrity detects hash-chain tampering', () => {
   assert.equal(check.valid, false);
   assert.equal(check.brokenAtSeq, 1);
 });
+
+test('applyAuthoritativeCastleUpgrade supports batch levels (1..10), idempotency, and enforces Lv 100 ceiling', () => {
+  const t0 = '2026-12-26T10:00:00.000Z';
+  const initial = createInitialEconomyAccount('cmdr-batch-castle', t0);
+  // Initial balances: wood=5000, steel=3000, grain=5000, castleLevel=1
+  // Lv.1->2 costs: wood=400, steel=250, grain=300
+  // Lv.2->3 costs: wood=1600, steel=1000, grain=1200
+  // Sum for 2 levels: wood=2000, steel=1250, grain=1500
+  const batch2 = applyAuthoritativeCastleUpgrade(
+    initial,
+    { idempotencyKey: 'castle-batch-2-levels', levels: 2 },
+    t0
+  );
+  assert.equal(batch2.ok, true);
+  if (!batch2.ok) return;
+  assert.equal(batch2.replayed, false);
+  assert.equal(batch2.newLevel, 3);
+  assert.equal(batch2.levelsUpgraded, 2);
+  assert.equal(batch2.costs.wood, '2000');
+  assert.equal(batch2.costs.steel, '1250');
+  assert.equal(batch2.costs.grain, '1500');
+  assert.equal(batch2.account.castleLevel, 3);
+  assert.equal(batch2.account.balances.wood, '3000');
+
+  // Replay returns cached result cleanly
+  const replay = applyAuthoritativeCastleUpgrade(
+    batch2.account,
+    { idempotencyKey: 'castle-batch-2-levels', levels: 2 },
+    t0
+  );
+  assert.equal(replay.ok, true);
+  if (!replay.ok) return;
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.newLevel, 3);
+  assert.equal(replay.levelsUpgraded, 2);
+
+  // Invalid levels (0 or 11) rejected with 400
+  for (const badLevels of [0, 11, 1.5]) {
+    const badRes = applyAuthoritativeCastleUpgrade(
+      batch2.account,
+      { idempotencyKey: `castle-bad-levels-${badLevels}`, levels: badLevels },
+      t0
+    );
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) {
+      assert.equal(badRes.statusCode, 400);
+    }
+  }
+
+  // Batch exceeding Castle Lv 100 rejected with 409 MAX_CASTLE_LEVEL_REACHED
+  const nearCapAccount = {
+    ...batch2.account,
+    castleLevel: 98,
+    balances: {
+      ...batch2.account.balances,
+      wood: '999999999999',
+      steel: '999999999999',
+      grain: '999999999999',
+    },
+  };
+  const overCap = applyAuthoritativeCastleUpgrade(
+    nearCapAccount,
+    { idempotencyKey: 'castle-batch-over-cap', levels: 5 },
+    t0
+  );
+  assert.equal(overCap.ok, false);
+  if (!overCap.ok) {
+    assert.equal(overCap.statusCode, 409);
+    assert.equal(overCap.code, 'MAX_CASTLE_LEVEL_REACHED');
+  }
+});

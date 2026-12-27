@@ -578,6 +578,101 @@ class SoundEngine {
       osc.stop(start + 0.5);
     });
   }
+
+  /**
+   * Procedural pentatonic jade harmonic shimmer for Secret Realm Dao Relic discovery.
+   */
+  public playRelicChime() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const pentatonic = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    pentatonic.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.065;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.58);
+    });
+  }
+
+  /**
+   * Procedural wooden auction gavel double-strike + coin sparkle cue.
+   */
+  public playAuctionGavel() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + offset;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, start);
+      osc.frequency.exponentialRampToValueAtTime(88, start + 0.09);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.18, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.12);
+    });
+    const chime = ctx.createOscillator();
+    const chimeGain = ctx.createGain();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(1174.66, now + 0.24);
+    chimeGain.gain.setValueAtTime(0.001, now + 0.24);
+    chimeGain.gain.linearRampToValueAtTime(0.09, now + 0.26);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    chime.connect(chimeGain);
+    chimeGain.connect(ctx.destination);
+    chime.start(now + 0.24);
+    chime.stop(now + 0.68);
+  }
+
+  /**
+   * Procedural resonant bronze celestial temple bell for Immortal Assembly pledges.
+   */
+  public playAssemblyBell() {
+    if (this.muted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const partials = [
+      { freq: 261.63, peak: 0.14, dur: 1.1 },
+      { freq: 523.25, peak: 0.09, dur: 0.85 },
+      { freq: 783.99, peak: 0.06, dur: 0.65 },
+    ];
+    for (const p of partials) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(p.peak, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + p.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.03);
+    }
+  }
 }
 
 export const sound = new SoundEngine();

@@ -2,7 +2,7 @@
 
 All notable changes to the **Voxel Realms RPG** project are documented in this file.
 
-> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.6.2]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.6.2` is prepared in [`docs/releases/v1.6.2-evidence.md`](./docs/releases/v1.6.2-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
+> **Release Publication Status:** Version entries (`[1.0.0]`–`[1.6.3]`) track implemented codebase milestones and `package.json` versions on the source branch. Local release candidate `v1.6.3` is prepared in [`docs/releases/v1.6.3-evidence.md`](./docs/releases/v1.6.3-evidence.md); pushing a signed `v*.*.*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to publish checksummed GitHub Release artifacts after protected environment approvals.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -13,8 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Planned (`v1.7.0+` Roadmap)
 
-- Procedural dungeon delves with ancient Dao relics and heavenly tribulations (`src/game/secretRealms.ts` & `src/game/secretRealms.test.ts`).
-- WebGPU compute shader upgrade for 10,000+ simultaneous flocking entities.
+- WebGPU compute shader upgrade for 10,000+ simultaneous flocking entities and expanded astral pocket dimensions.
+
+---
+
+## [1.6.3] - 2026-12-15 (15/12/2026)
+
+### Added
+
+- **Procedural Secret Realms, Player Auction House & Cross-Server Immortal Assembly (`src/game/secretRealmsAuctionSystem.ts`, `src/game/secretRealmsAuctionSystem.test.ts`, `src/server/routes/secretRealmsAuctionRoutes.ts`, `src/server/secretRealmsAuctionRoutes.test.ts`, `src/lib/apiClient.ts`, `src/lib/siegeWsClient.ts`)**: Added 7 live Express 5 HTTP endpoints (`GET /api/online/secret-realms/state`, `POST /api/online/secret-realms/delve`, `GET /api/online/auction/listings`, `POST /api/online/auction/list`, `POST /api/online/auction/buyout`, `GET /api/online/assembly/state`, `POST /api/online/assembly/contribute` — 62 HTTP operations across 13 route modules) featuring FNV-1a seeded 5-floor Dao Relic delves, `5%` (`500` bps) auction escrow levy (Root Owner exempt), anti-manipulation rarity price floors/ceilings, self-buyout rejection, atomic ACID ledger settlement, Charge-Safe USB Guard `423` enforcement, idempotency deduplication, and live `/ws/siege` broadcasts.
+- **3D Secret Realm Obelisk Rifts, Celestial Immortal Assembly Spire, Damped Weather Atmosphere & Audio (`src/game/secretRealms3DVisuals.ts`, `src/game/audio.ts`, `src/components/GameCanvas.tsx`)**: Mounted 3 composite 9-part grounded Secret Realm Obelisk Rifts and 1 composite 10-part Celestial Immortal Assembly Spire with zero-GC per-frame orbit/pulse animation, raycast click-to-open callbacks, full GPU `dispose()` cleanup, zero-allocation damped weather sun/sky/fog transitions, and new procedural WebAudio cues (`playRelicChime`, `playAuctionGavel`, `playAssemblyBell`).
+- **Secret Realms / Auction / Assembly Modal & Mobile Touch Quick Drawer (`src/components/SecretRealmsAssemblyModal.tsx`, `src/components/ActionCombatOverlay.tsx`, `src/App.tsx`)**: Added lazy-loaded `SecretRealmsAssemblyModal` (3 tabs: Secret Realms, Auction House with live 5% escrow levy preview & vault-to-listing workflow, and Immortal Assembly global milestones/leaderboard) and a collapsible `>=44×44 px` mobile thumb-zone quick drawer on `ActionCombatOverlay`.
+- **C++20 Fixed-Point Delve & Escrow Parity (`cpp/ProgressionEconomyKernel.hpp`, `cpp/engine_full_suite_test.cpp`)**: Added `resolveSecretRealmDelveFixedPoint` and `computeAuctionEscrowSettlementFixedPoint` in 128-bit fixed-point C++20 matching TypeScript `secretRealmsAuctionSystem.ts` under `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion`.
+
+### Changed
+
+- **Cross-Stack `v1.6.3` Sync (`package.json`, `package-lock.json`, `bun.lock`, `src/game/releaseMetadata.ts`, `docs/openapi.yaml`, `docs/openapi.3.1.yaml`, `docs/asyncapi.yaml`, `CMakeLists.txt`, `vcpkg.json`, `k8s/base/deployment.yaml`, `.github/workflows/*.yml`, `AGENTS.md`, `README.md`, `ROADMAP.md`, `RELEASE_NOTES.md`, `badges.md`, `docs/releases/v1.6.3-evidence.md`)**: Bumped canonical SemVer to `1.6.3`, documented all 62 live HTTP endpoints across OpenAPI `3.2.0` and `3.1.0` with 100% route parity, and generated the `v1.6.3` 24-gate release evidence record.
 
 ---
 

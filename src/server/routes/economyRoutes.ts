@@ -258,6 +258,7 @@ export function registerEconomyRoutes(app: Express, ctx: ServerContext): void {
         eventId: result.eventId,
         previousLevel: result.previousLevel,
         newLevel: result.newLevel,
+        levelsUpgraded: result.levelsUpgraded,
         costs: result.costs,
         entries: result.entries,
         castleLevel: result.account.castleLevel,

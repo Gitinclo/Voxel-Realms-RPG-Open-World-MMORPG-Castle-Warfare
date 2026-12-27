@@ -13,6 +13,7 @@ import {
 import type { PersistedMultiRegionStore } from './types';
 import { createInitialGuildWarState } from '../game/guildWarSystem';
 import { createInitialDungeonArenaState } from '../game/dungeonArenaSystem';
+import { createInitialSecretRealmAuctionState } from '../game/secretRealmsAuctionSystem';
 
 export function isValidPersistedStore(raw: unknown): raw is PersistedMultiRegionStore {
   if (!raw || typeof raw !== 'object') return false;
@@ -69,6 +70,7 @@ export function createDefaultStore(): PersistedMultiRegionStore {
     sectStatesByCommander: {},
     guildWarState: createInitialGuildWarState(nowIso),
     dungeonArenaState: createInitialDungeonArenaState(nowIso),
+    secretRealmAuctionState: createInitialSecretRealmAuctionState(nowIso),
     leaderboardEntries: {
       'sovereign-han-jue': {
         commanderId: 'sovereign-han-jue',

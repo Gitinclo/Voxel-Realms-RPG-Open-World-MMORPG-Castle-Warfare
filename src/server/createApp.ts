@@ -71,6 +71,7 @@ import { registerProgressionRoutes } from './routes/progressionRoutes';
 import { registerUsbGuardRoutes } from './routes/usbGuardRoutes';
 import { registerGuildWarRoutes } from './routes/guildWarRoutes';
 import { registerDungeonArenaRoutes } from './routes/dungeonArenaRoutes';
+import { registerSecretRealmsAuctionRoutes } from './routes/secretRealmsAuctionRoutes';
 import { attachSiegeWebSocketGateway, startSiegeTickLoop } from './wsGateway';
 import { logStructured } from './logger';
 
@@ -646,6 +647,7 @@ export function createVoxelServerRuntime(options: CreateVoxelServerOptions): Vox
   registerUsbGuardRoutes(app, ctx);
   registerGuildWarRoutes(app, ctx);
   registerDungeonArenaRoutes(app, ctx);
+  registerSecretRealmsAuctionRoutes(app, ctx);
 
   const siegeTickInterval = options.enableTickLoop === false ? null : startSiegeTickLoop(ctx);
   const sweepInterval = setInterval(() => {

@@ -86,7 +86,10 @@ export interface SecurityAuditEntry {
     | 'GUILD_WAR_ACTION'
     | 'DUNGEON_RAID'
     | 'ARENA_DUEL'
-    | 'GUILD_DIPLOMACY';
+    | 'GUILD_DIPLOMACY'
+    | 'SECRET_REALM_DELVE'
+    | 'AUCTION_HOUSE_TX'
+    | 'IMMORTAL_ASSEMBLY_PLEDGE';
   actorEmail: string;
   actorRole: StaffRole | 'anonymous';
   outcome: 'allowed' | 'denied' | 'clamped';

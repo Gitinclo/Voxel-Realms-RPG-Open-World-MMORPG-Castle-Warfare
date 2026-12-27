@@ -2,7 +2,7 @@ openapi: 3.2.0
 $self: https://voxelrealms.example.com/docs/openapi.yaml
 info:
   title: Voxel Realms RPG Authoritative Server API
-  version: 1.6.2
+  version: 1.6.3
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -655,6 +655,234 @@ paths:
         '429':
           summary: Diplomacy cooldown active
           description: Alliance diplomacy cooldown active between consecutive decrees
+  /api/online/secret-realms/state:
+    get:
+      operationId: getSecretRealmsState
+      summary: Retrieve canonical Procedural Secret Realms, recent delves, and authenticated commander Dao Relic vault
+      tags: [realm]
+      responses:
+        '200':
+          summary: Procedural Secret Realms snapshot
+          description: Canonical Secret Realm obelisks, recent delve logs, and commander Dao Relic vault
+  /api/online/secret-realms/delve:
+    post:
+      operationId: launchSecretRealmDelve
+      summary: Resolve seeded 5-floor Procedural Secret Realm delve with fixed-point combat, Dao Relic vault drop, and ACID ledger rewards
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, realmId, troopsCommitted]
+              properties:
+                idempotencyKey:
+                  type: string
+                realmId:
+                  type: string
+                  enum: [realm-jade-grotto, realm-astral-abyss, realm-celestial-vault]
+                weather:
+                  type: string
+                  enum: [clear, rain, snow, storm]
+                allianceTag:
+                  type: string
+                heroAttackBonusPct:
+                  type: number
+                troopsCommitted:
+                  type: string
+                cultivationRealmIndex:
+                  type: integer
+                  minimum: 0
+                  maximum: 22
+            examples:
+              jadeGrottoDelve:
+                summary: Golden Core delve into Jade Spirit Grotto
+                dataValue:
+                  idempotencyKey: delve_jade_0001
+                  realmId: realm-jade-grotto
+                  weather: clear
+                  allianceTag: SOL
+                  heroAttackBonusPct: 65
+                  troopsCommitted: '2500'
+                  cultivationRealmIndex: 4
+      responses:
+        '200':
+          summary: Secret Realm delve resolved
+          description: 5-floor outcome, optional Dao Relic vault drop, credited ACID ledger balances, and /ws/siege sync
+        '400':
+          summary: Invalid delve payload or realm gate unmet
+          description: Missing idempotencyKey, unknown realmId, zero troopsCommitted, or insufficient cultivation tier
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Secret Realm cooldown active
+          description: Secret Realm rift stabilization cooldown active between consecutive delves
+  /api/online/auction/listings:
+    get:
+      operationId: getAuctionHouseListings
+      summary: Retrieve live Player Auction House listings and authenticated commander Dao Relic vault
+      tags: [economy-marketplace]
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [dao_relic, inscribed_scroll, alchemy_pill]
+        - name: includeSettled
+          in: query
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          summary: Live Auction House listings snapshot
+          description: Active or settled Auction House listings, 500 bps escrow levy metadata, and commander vault items
+  /api/online/auction/list:
+    post:
+      operationId: createAuctionHouseListing
+      summary: List a Dao Relic or Inscribed Skill Scroll on the Player Auction House with anti-manipulation price floors and 5% escrow levy
+      tags: [economy-marketplace]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, currency, priceWire]
+              properties:
+                idempotencyKey:
+                  type: string
+                vaultItemId:
+                  type: string
+                itemName:
+                  type: string
+                category:
+                  type: string
+                  enum: [dao_relic, inscribed_scroll, alchemy_pill]
+                rarity:
+                  type: string
+                  enum: [rare, epic, legendary, mythic]
+                inscribedEffect:
+                  type: string
+                currency:
+                  type: string
+                  enum: [copper, spiritStones]
+                priceWire:
+                  type: string
+                allianceTag:
+                  type: string
+      responses:
+        '200':
+          summary: Auction House listing created
+          description: Created listing with computed 5% escrow levy (Root Owner exempt), updated vault, and /ws/siege broadcast
+        '400':
+          summary: Invalid listing payload or price out of bounds
+          description: Missing required fields or price outside anti-manipulation floor/ceiling for item rarity
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '404':
+          summary: Vault item not found
+          description: Requested vaultItemId not found in commander vault
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+  /api/online/auction/buyout:
+    post:
+      operationId: buyoutAuctionHouseListing
+      summary: Execute atomic Player Auction House buyout with self-buyout block and ACID ledger buyer debit / seller net credit
+      tags: [economy-marketplace]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, listingId]
+              properties:
+                idempotencyKey:
+                  type: string
+                listingId:
+                  type: string
+      responses:
+        '200':
+          summary: Auction House buyout settled
+          description: Settled listing, transferred vault item, updated ACID balances, and /ws/siege broadcast
+        '400':
+          summary: Invalid buyout, insufficient funds, or self-buyout blocked
+          description: Wash-trading self-buyout rejected or buyer ledger balance insufficient
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '404':
+          summary: Listing not found
+          description: Requested listingId does not exist
+        '409':
+          summary: Listing already settled
+          description: Auction listing is no longer active
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+  /api/online/assembly/state:
+    get:
+      operationId: getImmortalAssemblyState
+      summary: Retrieve Cross-Server Immortal Assembly global world event cycle, shared milestone tiers, and contributor leaderboard
+      tags: [realm]
+      responses:
+        '200':
+          summary: Live Immortal Assembly state
+          description: Active world event cycle, 4 shared global milestone tiers, realm yield bonus, and contributor standings
+  /api/online/assembly/contribute:
+    post:
+      operationId: contributeImmortalAssembly
+      summary: Pledge authoritative economy resources to the Cross-Server Immortal Assembly world event and unlock global milestones
+      tags: [realm]
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotencyKey, resource, amountWire]
+              properties:
+                idempotencyKey:
+                  type: string
+                resource:
+                  type: string
+                  enum: [spiritStones, steel, copper]
+                amountWire:
+                  type: string
+                allianceTag:
+                  type: string
+      responses:
+        '200':
+          summary: Immortal Assembly pledge recorded
+          description: Added tribute points, credited diamond reward, updated global milestones, and /ws/siege broadcast
+        '400':
+          summary: Invalid pledge payload or insufficient balance
+          description: Missing idempotencyKey, invalid resource/amount, or insufficient ACID ledger balance
+        '401':
+          summary: Authentication required
+          description: SessionCookie authentication required
+        '423':
+          summary: USB Charge-Safe Lock active
+          description: Commander session locked by Charge-Safe USB Guard
+        '429':
+          summary: Assembly channeling cooldown active
+          description: Immortal Assembly pledge cooldown active between consecutive contributions
   /api/online/economy/balance:
     get:
       operationId: getEconomyBalance
@@ -760,11 +988,17 @@ paths:
               properties:
                 eventId:
                   type: string
+                levels:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  default: 1
             examples:
               upgradeCitadel:
                 summary: Idempotent citadel upgrade event
                 dataValue:
                   eventId: evt_castle_upgrade_0001
+                  levels: 1
       responses:
         '200':
           summary: Castle upgraded atomically

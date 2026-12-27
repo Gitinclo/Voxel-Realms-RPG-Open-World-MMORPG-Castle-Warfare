@@ -170,6 +170,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
 
   const computeMaxAffordableBatch = (): bigint => {
     if (remainingCapacity <= 0n) return 100n;
+    if (zeroResourceCost) return remainingCapacity;
     let limit = remainingCapacity;
     const clampByResource = (available: bigint, unitCost: bigint) => {
       if (unitCost > 0n) {
@@ -190,15 +191,16 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
   const tenPctCapBatch = maxCapacity / 10n > 1000n ? maxCapacity / 10n : 1000n;
   const maxAffordableBatch = computeMaxAffordableBatch();
 
-  const canAfford =
-    !queueFull &&
-    availableResources.wood >= totalWood &&
-    availableResources.steel >= totalSteel &&
-    availableResources.copper >= totalCopper &&
-    availableResources.grain >= totalGrain &&
-    availableResources.oil >= totalOil &&
-    availableResources.diamond >= totalDiamond &&
-    totalTroopsCount + reservedTroops + trainMultiplier <= maxCapacity;
+  const hasEnoughResources =
+    zeroResourceCost ||
+    (availableResources.wood >= totalWood &&
+      availableResources.steel >= totalSteel &&
+      availableResources.copper >= totalCopper &&
+      availableResources.grain >= totalGrain &&
+      availableResources.oil >= totalOil &&
+      availableResources.diamond >= totalDiamond);
+  const fitsCapacity = totalTroopsCount + reservedTroops + trainMultiplier <= maxCapacity;
+  const canAfford = !queueFull && hasEnoughResources && fitsCapacity;
 
   // High-frequency tick loop while an active training job is running
   useEffect(() => {
@@ -750,7 +752,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
             >
               <div
                 className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                  availableResources.wood >= totalWood
+                  zeroResourceCost || availableResources.wood >= totalWood
                     ? 'bg-slate-800/60 border-slate-700 text-slate-300'
                     : 'bg-red-950/30 border-red-500/40 text-red-300'
                 }`}
@@ -759,7 +761,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
               </div>
               <div
                 className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                  availableResources.steel >= totalSteel
+                  zeroResourceCost || availableResources.steel >= totalSteel
                     ? 'bg-slate-800/60 border-slate-700 text-slate-300'
                     : 'bg-red-950/30 border-red-500/40 text-red-300'
                 }`}
@@ -768,7 +770,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
               </div>
               <div
                 className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                  availableResources.copper >= totalCopper
+                  zeroResourceCost || availableResources.copper >= totalCopper
                     ? 'bg-slate-800/60 border-slate-700 text-slate-300'
                     : 'bg-red-950/30 border-red-500/40 text-red-300'
                 }`}
@@ -777,7 +779,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
               </div>
               <div
                 className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                  availableResources.grain >= totalGrain
+                  zeroResourceCost || availableResources.grain >= totalGrain
                     ? 'bg-slate-800/60 border-slate-700 text-slate-300'
                     : 'bg-red-950/30 border-red-500/40 text-red-300'
                 }`}
@@ -786,7 +788,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
               </div>
               <div
                 className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                  availableResources.oil >= totalOil
+                  zeroResourceCost || availableResources.oil >= totalOil
                     ? 'bg-slate-800/60 border-slate-700 text-slate-300'
                     : 'bg-red-950/30 border-red-500/40 text-red-300'
                 }`}
@@ -796,7 +798,7 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
               {totalDiamond > 0n && (
                 <div
                   className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono tabular-nums whitespace-nowrap ${
-                    availableResources.diamond >= totalDiamond
+                    zeroResourceCost || availableResources.diamond >= totalDiamond
                       ? 'bg-slate-800/60 border-slate-700 text-cyan-300'
                       : 'bg-red-950/30 border-red-500/40 text-red-300'
                   }`}
@@ -812,10 +814,12 @@ export const TroopBarracksModal: React.FC<TroopBarracksModalProps> = ({
         <div className="px-5 py-3.5 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between gap-4">
           <div className="text-xs text-slate-400">
             {canAfford
-              ? `Ready to enlist ${formatBigInt(trainMultiplier)} ${currentInfo.name} (${formatTrainingCountdown(durationEstimate.durationMs)} drill).`
+              ? `Ready to enlist ${formatBigInt(trainMultiplier)} ${currentInfo.name} (${formatTrainingCountdown(durationEstimate.durationMs)} drill · ${formatBigInt(remainingCapacity)} cap left).`
               : activeJob && !multiQueueAccess.allowed
                 ? multiQueueAccess.reason
-                : 'Insufficient supplies or exceeded castle troop capacity.'}
+                : !fitsCapacity
+                  ? `Exceeds remaining Castle garrison capacity (${formatBigInt(remainingCapacity)} free). Upgrade Castle!`
+                  : 'Insufficient supplies for selected batch.'}
           </div>
           <button
             data-testid="barracks-recruit-btn"

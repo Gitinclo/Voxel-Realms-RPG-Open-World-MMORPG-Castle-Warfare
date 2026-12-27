@@ -177,6 +177,29 @@ class SpatialAoiGrid final {
         }
     }
 
+    // Zero-allocation span-backed AOI query for per-frame scratch arenas
+    [[nodiscard]] std::size_t queryNeighborhoodSpan(float observerX, float observerZ,
+                                                    int32_t cellRadius,
+                                                    std::span<std::size_t> outBuffer) const noexcept {
+        std::size_t written = 0U;
+        const std::size_t maxOut = outBuffer.size();
+        const SpatialCellCoord center = worldToAoiCell(observerX, observerZ);
+        for (int32_t dz = -cellRadius; dz <= cellRadius && written < maxOut; ++dz) {
+            for (int32_t dx = -cellRadius; dx <= cellRadius && written < maxOut; ++dx) {
+                const auto it = cells.find(SpatialCellCoord{center.cx + dx, center.cz + dz});
+                if (it != cells.end()) {
+                    for (const std::size_t idx : it->second) {
+                        if (written >= maxOut) {
+                            break;
+                        }
+                        outBuffer[written++] = idx;
+                    }
+                }
+            }
+        }
+        return written;
+    }
+
     [[nodiscard]] std::size_t activeCellCount() const noexcept {
         std::size_t nonEmpty = 0U;
         for (const auto& [coord, bucket] : cells) {

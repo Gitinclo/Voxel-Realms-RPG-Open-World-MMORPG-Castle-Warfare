@@ -31,6 +31,12 @@ import {
 } from '../game/dungeonArenaSystem';
 import { createDungeonArena3DVisualsRig } from '../game/dungeonArena3DVisuals';
 import {
+  type SecretRealmDefinition,
+  IMMORTAL_ASSEMBLY_LANDMARK,
+  getSecretRealmById,
+} from '../game/secretRealmsAuctionSystem';
+import { createSecretRealms3DVisualsRig } from '../game/secretRealms3DVisuals';
+import {
   GraphicsQualityPreset,
   applyCrossPlatformPipeline,
   createMonsterMesh,
@@ -214,6 +220,8 @@ interface GameCanvasProps {
   onSelectBeacon?: (beacon: SpiritBeaconState) => void;
   onSelectDungeonPortal?: (dungeon: BiomeDungeonDefinition) => void;
   onSelectPvpArena?: () => void;
+  onSelectSecretRealmObelisk?: (realm: SecretRealmDefinition) => void;
+  onSelectImmortalAssemblySpire?: () => void;
   onToggleZenMode?: () => void;
 }
 
@@ -265,6 +273,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onSelectBeacon,
   onSelectDungeonPortal,
   onSelectPvpArena,
+  onSelectSecretRealmObelisk,
+  onSelectImmortalAssemblySpire,
   onToggleZenMode,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -318,6 +328,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     onSelectBeacon,
     onSelectDungeonPortal,
     onSelectPvpArena,
+    onSelectSecretRealmObelisk,
+    onSelectImmortalAssemblySpire,
     onToggleZenMode,
   });
 
@@ -370,6 +382,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onSelectBeacon,
       onSelectDungeonPortal,
       onSelectPvpArena,
+      onSelectSecretRealmObelisk,
+      onSelectImmortalAssemblySpire,
       onToggleZenMode,
     };
   }, [
@@ -420,6 +434,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     onSelectBeacon,
     onSelectDungeonPortal,
     onSelectPvpArena,
+    onSelectSecretRealmObelisk,
+    onSelectImmortalAssemblySpire,
     onToggleZenMode,
   ]);
 
@@ -906,8 +922,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     scene.add(spiritBeaconRig.group);
     const dungeonArenaRig = createDungeonArena3DVisualsRig();
     scene.add(dungeonArenaRig.rootGroup);
+    const secretRealmsRig = createSecretRealms3DVisualsRig();
+    scene.add(secretRealmsRig.rootGroup);
     const combatVfxRig = createCombatAndTacticalVfxRig();
     scene.add(combatVfxRig.group);
+    const targetSunColor = new THREE.Color(0xfff8e7);
+    const targetHemiSkyColor = new THREE.Color(0x87ceeb);
+    const targetHemiGroundColor = new THREE.Color(0x3a4a3a);
+    const targetBgColor = new THREE.Color(0x87ceeb);
+    const targetFogColor = new THREE.Color(0x87ceeb);
+    let smoothedFogDensity = 0.011;
     let fovKickOffset = 0;
 
     // GPU-Instanced Live /ws/siege Marching Troop Cohorts (supports up to 128 visible battalions in 1 draw call)
@@ -1113,6 +1137,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             });
             sound.playArenaDuelHorn();
             propsRef.current.onSelectPvpArena?.();
+            return;
+          }
+          if (hitObj.name.startsWith('SecretRealmObelisk_')) {
+            const realmId = hitObj.name.replace('SecretRealmObelisk_', '');
+            const foundRealm = getSecretRealmById(realmId);
+            if (foundRealm) {
+              combatVfxRig.setTargetLock({
+                x: foundRealm.x,
+                z: foundRealm.z,
+                radius: 3.1,
+                colorHex: foundRealm.accentColorHex,
+              });
+              sound.playRelicChime();
+              propsRef.current.onSelectSecretRealmObelisk?.(foundRealm);
+              return;
+            }
+          }
+          if (hitObj.name.startsWith('ImmortalAssemblySpire_')) {
+            combatVfxRig.setTargetLock({
+              x: IMMORTAL_ASSEMBLY_LANDMARK.x,
+              z: IMMORTAL_ASSEMBLY_LANDMARK.z,
+              radius: 4.8,
+              colorHex: IMMORTAL_ASSEMBLY_LANDMARK.accentColorHex,
+            });
+            sound.playAssemblyBell();
+            propsRef.current.onSelectImmortalAssemblySpire?.();
             return;
           }
           if (hitObj.name.startsWith('ResourceNode_')) {
@@ -1359,14 +1409,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ? 0.08
             : 0.0;
 
+      const atmosLerp = Math.min(1, dt * 3.4);
       renderer.toneMappingExposure = skyParams.exposure * hdrExposureMult;
-      sunLight.intensity = skyParams.sunLightIntensity;
-      sunLight.color.setHex(skyParams.sunLightHex);
-      hemiLight.color.setHex(skyParams.hemiSkyHex);
-      hemiLight.groundColor.setHex(skyParams.hemiGroundHex);
-      hemiLight.intensity = lightingStrategy.enableRealtimeGI
+      sunLight.intensity += (skyParams.sunLightIntensity - sunLight.intensity) * atmosLerp;
+      targetSunColor.setHex(skyParams.sunLightHex);
+      sunLight.color.lerp(targetSunColor, atmosLerp);
+      targetHemiSkyColor.setHex(skyParams.hemiSkyHex);
+      targetHemiGroundColor.setHex(skyParams.hemiGroundHex);
+      hemiLight.color.lerp(targetHemiSkyColor, atmosLerp);
+      hemiLight.groundColor.lerp(targetHemiGroundColor, atmosLerp);
+      const targetHemiIntensity = lightingStrategy.enableRealtimeGI
         ? skyParams.hemiIntensity
         : skyParams.hemiIntensity * 1.18;
+      hemiLight.intensity += (targetHemiIntensity - hemiLight.intensity) * atmosLerp;
       rimLight.color.setHex(skyParams.rimLightHex);
       rimLight.intensity = skyParams.rimLightIntensity;
       citadelHeartLight.intensity = sunY < 0 ? 1.15 : 0.35;
@@ -1375,19 +1430,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const weatherCfg = WEATHER_CONFIGS[activeWeather] || WEATHER_CONFIGS.clear;
       const pocketActive = Boolean(propsRef.current.activePocketRealmId);
-      bgColor.setHex(pocketActive ? 0x1a0b2e : sunY < 0 ? 0x090d16 : weatherCfg.skyColorHex);
+      targetBgColor.setHex(pocketActive ? 0x1a0b2e : sunY < 0 ? 0x090d16 : weatherCfg.skyColorHex);
+      bgColor.lerp(targetBgColor, atmosLerp);
       if (scene.fog) {
-        scene.fog.color.setHex(skyParams.fogHex);
+        targetFogColor.setHex(skyParams.fogHex);
         if (pocketActive) {
           zoneFogColor.setHex(0xc084fc);
-          scene.fog.color.lerp(zoneFogColor, 0.38);
+          targetFogColor.lerp(zoneFogColor, 0.38);
         } else if (typeof propsRef.current.zoneFogTintHex === 'number') {
           zoneFogColor.setHex(propsRef.current.zoneFogTintHex);
-          scene.fog.color.lerp(zoneFogColor, 0.24);
+          targetFogColor.lerp(zoneFogColor, 0.24);
         }
-        (scene.fog as THREE.FogExp2).density = lightingStrategy.enableVolumetricFog
-          ? skyParams.fogDensity * (pocketActive ? 1.3 : 1.0)
-          : skyParams.fogDensity * 0.45;
+        scene.fog.color.lerp(targetFogColor, atmosLerp);
+        const weatherFogBoost =
+          activeWeather === 'storm'
+            ? 1.24
+            : activeWeather === 'rain'
+              ? 1.14
+              : activeWeather === 'snow'
+                ? 1.18
+                : 1.0;
+        const targetFogDensity =
+          (lightingStrategy.enableVolumetricFog
+            ? skyParams.fogDensity * (pocketActive ? 1.3 : 1.0)
+            : skyParams.fogDensity * 0.45) * weatherFogBoost;
+        smoothedFogDensity += (targetFogDensity - smoothedFogDensity) * atmosLerp;
+        (scene.fog as THREE.FogExp2).density = smoothedFogDensity;
       }
 
       // Sync Post-Processing Bloom & Next-Gen Color Grading Uniforms
@@ -1902,6 +1970,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const timeSec = now * 0.001;
       spiritBeaconRig.sync(propsRef.current.spiritBeacons ?? [], timeSec, dt);
       dungeonArenaRig.update(dt, timeSec);
+      secretRealmsRig.update(dt, timeSec);
       combatVfxRig.syncTacticalPings(propsRef.current.tacticalPings ?? [], timeSec);
       combatVfxRig.update(dt, timeSec);
 
@@ -2039,6 +2108,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       tribulationRig.dispose();
       spiritBeaconRig.dispose();
       dungeonArenaRig.dispose();
+      secretRealmsRig.dispose();
       combatVfxRig.dispose();
       if (composer) {
         composer.dispose();

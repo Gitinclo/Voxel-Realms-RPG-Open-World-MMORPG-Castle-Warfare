@@ -23,7 +23,12 @@ import type {
   SpiritBeaconState,
 } from '../game/guildWarSystem';
 import type { SeasonalTournamentSnapshot } from '../game/dungeonArenaSystem';
-import type { DungeonArenaSnapshotPayload } from './apiClient';
+import type { AuctionHouseListing } from '../game/secretRealmsAuctionSystem';
+import type {
+  DungeonArenaSnapshotPayload,
+  ImmortalAssemblySnapshotPayload,
+  SecretRealmsSnapshotPayload,
+} from './apiClient';
 
 export interface LiveGuildWarSnapshot {
   beacons: SpiritBeaconState[];
@@ -46,6 +51,9 @@ export interface LiveSiegeTelemetry {
   guildWar: LiveGuildWarSnapshot | null;
   arena: DungeonArenaSnapshotPayload | null;
   tournament: SeasonalTournamentSnapshot | null;
+  secretRealms: SecretRealmsSnapshotPayload | null;
+  auctionListings: AuctionHouseListing[] | null;
+  assembly: ImmortalAssemblySnapshotPayload | null;
   lastError: string | null;
 }
 
@@ -74,6 +82,9 @@ export class SiegeWebSocketClient {
       guildWar: null,
       arena: null,
       tournament: null,
+      secretRealms: null,
+      auctionListings: null,
+      assembly: null,
       lastError: null,
     };
   }
@@ -225,6 +236,10 @@ export class SiegeWebSocketClient {
             const guildWar = msg.payload?.guildWar as LiveGuildWarSnapshot | undefined;
             const arena = msg.payload?.arena as DungeonArenaSnapshotPayload | undefined;
             const tournament = msg.payload?.tournament as SeasonalTournamentSnapshot | undefined;
+            const secretRealms = msg.payload?.secretRealms as
+              SecretRealmsSnapshotPayload | undefined;
+            const listings = msg.payload?.listings as AuctionHouseListing[] | undefined;
+            const assembly = msg.payload?.assembly as ImmortalAssemblySnapshotPayload | undefined;
             this.emit({
               serverTick:
                 typeof msg.serverTick === 'number' ? msg.serverTick : this.state.serverTick,
@@ -235,6 +250,13 @@ export class SiegeWebSocketClient {
                 tournament && Array.isArray(tournament.matchups)
                   ? tournament
                   : this.state.tournament,
+              secretRealms:
+                secretRealms && Array.isArray(secretRealms.realms)
+                  ? secretRealms
+                  : this.state.secretRealms,
+              auctionListings: Array.isArray(listings) ? listings : this.state.auctionListings,
+              assembly:
+                assembly && Array.isArray(assembly.milestones) ? assembly : this.state.assembly,
               packetsReceived: this.state.packetsReceived + 1,
               lastPacketBytes: packetBytes,
             });

@@ -14,10 +14,10 @@ import { normalizeSemVer } from './releasePackaging';
  * decoupled from patch releases so existing player acceptance receipts remain valid unless legal
  * terms themselves are amended.
  */
-export const APP_RELEASE_VERSION = '1.6.2' as const;
+export const APP_RELEASE_VERSION = '1.6.3' as const;
 export const APP_RELEASE_TAG = `v${APP_RELEASE_VERSION}` as const;
-export const APP_RELEASE_DATE_DISPLAY = '14/12/2026' as const;
-export const APP_RELEASE_DATE_ISO = '2026-12-14' as const;
+export const APP_RELEASE_DATE_DISPLAY = '15/12/2026' as const;
+export const APP_RELEASE_DATE_ISO = '2026-12-15' as const;
 export const REQUIRED_RELEASE_GATE_COUNT = 24 as const;
 
 export const REQUIRED_INDEPENDENT_SIGN_OFF_ROLES = [

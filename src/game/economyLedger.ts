@@ -270,6 +270,7 @@ export type CastleUpgradeResult =
       eventId: string;
       previousLevel: number;
       newLevel: number;
+      levelsUpgraded: number;
       costs: Record<'wood' | 'steel' | 'grain', string>;
       entries: EconomyLedgerEntry[];
       account: CommanderEconomyAccount;
@@ -369,6 +370,23 @@ export function computeAuthoritativeCastleUpgradeCost(currentLevel: number): Cas
     steel: 250n * lvl * lvl,
     grain: 300n * lvl * lvl,
   };
+}
+
+export function computeAuthoritativeCastleBatchUpgradeCost(
+  currentLevel: number,
+  levels: number
+): CastleUpgradeCost {
+  const safeLevels = Math.max(1, Math.min(10, Math.floor(levels)));
+  let wood = 0n;
+  let steel = 0n;
+  let grain = 0n;
+  for (let i = 0; i < safeLevels; i += 1) {
+    const step = computeAuthoritativeCastleUpgradeCost(currentLevel + i);
+    wood += step.wood;
+    steel += step.steel;
+    grain += step.grain;
+  }
+  return { wood, steel, grain };
 }
 
 export function computeAuthoritativeTroopPurchaseCost(
@@ -828,7 +846,7 @@ export function validateAndApplyGameplayEvent(
  */
 export function applyAuthoritativeCastleUpgrade(
   rawAccount: CommanderEconomyAccount,
-  rawPayload: { idempotencyKey?: unknown; [extra: string]: unknown },
+  rawPayload: { idempotencyKey?: unknown; levels?: unknown; [extra: string]: unknown },
   nowIso: string = new Date().toISOString()
 ): CastleUpgradeResult {
   const account = normalizeAccountDefaults(rawAccount);
@@ -861,6 +879,22 @@ export function applyAuthoritativeCastleUpgrade(
     };
   }
 
+  const requestedLevels =
+    rawPayload.levels === undefined || rawPayload.levels === null ? 1 : rawPayload.levels;
+  if (
+    typeof requestedLevels !== 'number' ||
+    !Number.isInteger(requestedLevels) ||
+    requestedLevels < 1 ||
+    requestedLevels > 10
+  ) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'INVALID_EVENT_CONTEXT',
+      error: 'levels must be an integer between 1 and 10.',
+    };
+  }
+
   const woodKey = `${key}:wood`;
   const steelKey = `${key}:steel`;
   const grainKey = `${key}:grain`;
@@ -873,8 +907,9 @@ export function applyAuthoritativeCastleUpgrade(
         ok: true,
         replayed: true,
         eventId: existingEntries[0].eventId,
-        previousLevel: Math.max(1, account.castleLevel - 1),
+        previousLevel: Math.max(1, account.castleLevel - requestedLevels),
         newLevel: account.castleLevel,
+        levelsUpgraded: requestedLevels,
         costs: {
           wood: existingEntries[0].amountWire,
           steel: existingEntries[1].amountWire,
@@ -886,16 +921,22 @@ export function applyAuthoritativeCastleUpgrade(
     }
   }
 
-  if (account.castleLevel >= MAX_AUTHORITATIVE_CASTLE_LEVEL) {
+  if (
+    account.castleLevel >= MAX_AUTHORITATIVE_CASTLE_LEVEL ||
+    account.castleLevel + requestedLevels > MAX_AUTHORITATIVE_CASTLE_LEVEL
+  ) {
     return {
       ok: false,
       statusCode: 409,
       code: 'MAX_CASTLE_LEVEL_REACHED',
-      error: `Castle has already reached maximum authoritative level ${MAX_AUTHORITATIVE_CASTLE_LEVEL}.`,
+      error:
+        account.castleLevel >= MAX_AUTHORITATIVE_CASTLE_LEVEL
+          ? `Castle has already reached maximum authoritative level ${MAX_AUTHORITATIVE_CASTLE_LEVEL}.`
+          : `Batch upgrade of +${requestedLevels} levels from Lv.${account.castleLevel} exceeds maximum authoritative level ${MAX_AUTHORITATIVE_CASTLE_LEVEL}.`,
     };
   }
 
-  const costs = computeAuthoritativeCastleUpgradeCost(account.castleLevel);
+  const costs = computeAuthoritativeCastleBatchUpgradeCost(account.castleLevel, requestedLevels);
   const availWood = BigInt(account.balances.wood || '0');
   const availSteel = BigInt(account.balances.steel || '0');
   const availGrain = BigInt(account.balances.grain || '0');
@@ -905,7 +946,7 @@ export function applyAuthoritativeCastleUpgrade(
       ok: false,
       statusCode: 409,
       code: 'INSUFFICIENT_FUNDS',
-      error: `Insufficient resources for Castle Lv.${account.castleLevel + 1}: need wood=${costs.wood}, steel=${costs.steel}, grain=${costs.grain}.`,
+      error: `Insufficient resources for Castle Lv.${account.castleLevel + requestedLevels}: need wood=${costs.wood}, steel=${costs.steel}, grain=${costs.grain}.`,
     };
   }
 
@@ -952,7 +993,7 @@ export function applyAuthoritativeCastleUpgrade(
   );
   if (!t3.ok) return t3;
 
-  const nextLevel = account.castleLevel + 1;
+  const nextLevel = account.castleLevel + requestedLevels;
   const finalAccount: CommanderEconomyAccount = {
     ...t3.account,
     castleLevel: nextLevel,
@@ -964,6 +1005,7 @@ export function applyAuthoritativeCastleUpgrade(
     eventId,
     previousLevel: account.castleLevel,
     newLevel: nextLevel,
+    levelsUpgraded: requestedLevels,
     costs: {
       wood: costs.wood.toString(),
       steel: costs.steel.toString(),

@@ -75,15 +75,33 @@ import { useDailySystems } from './hooks/useDailySystems';
 import { useLoreAndEula } from './hooks/useLoreAndEula';
 import { useUsbJuiceJackGuard } from './hooks/useUsbJuiceJackGuard';
 import {
+  authoritativeAssemblyClient,
+  authoritativeAuctionClient,
   authoritativeDungeonArenaClient,
   authoritativeEconomyClient,
   authoritativeGuildWarClient,
+  authoritativeSecretRealmsClient,
   createDeterministicEventId,
   type DungeonArenaSnapshotPayload,
   type GuildWarRallyResponse,
   type GuildWarSnapshotPayload,
+  type ImmortalAssemblySnapshotPayload,
   type LedgerResourceKey,
+  type SecretRealmsSnapshotPayload,
 } from './lib/apiClient';
+import {
+  CANONICAL_SECRET_REALMS,
+  IMMORTAL_ASSEMBLY_LANDMARK,
+  createInitialSecretRealmAuctionState,
+  sortAssemblyContributors,
+  type AssemblyContributionResource,
+  type AuctionCurrency,
+  type AuctionHouseListing,
+  type AuctionItemCategory,
+  type AuctionItemRarity,
+  type SecretRealmDelveOutcome,
+  type SecretRealmId,
+} from './game/secretRealmsAuctionSystem';
 import {
   CANONICAL_BIOME_DUNGEONS,
   PVP_ARENA_LANDMARK,
@@ -177,6 +195,10 @@ const MODAL_LOADERS = {
     import('./components/DungeonArenaModal').then((m) => ({
       default: m.DungeonArenaModal,
     })),
+  secret_realms_assembly: () =>
+    import('./components/SecretRealmsAssemblyModal').then((m) => ({
+      default: m.SecretRealmsAssemblyModal,
+    })),
 } as const;
 
 type PrefetchableModalKey = keyof typeof MODAL_LOADERS;
@@ -234,6 +256,7 @@ const MarketplaceModal = lazy(MODAL_LOADERS.marketplace);
 const OrbitalPlanetOverlay = lazy(MODAL_LOADERS.orbital_planet);
 const UsbSecurityShieldModal = lazy(MODAL_LOADERS.usb_shield);
 const DungeonArenaModal = lazy(MODAL_LOADERS.dungeon_arena);
+const SecretRealmsAssemblyModal = lazy(MODAL_LOADERS.secret_realms_assembly);
 import { ChunkGridDebugOverlay } from './components/ChunkGridDebugOverlay';
 import { ActionCombatOverlay, ActionCombatTrigger } from './components/ActionCombatOverlay';
 import { PauseMenuModal } from './components/PauseMenuModal';
@@ -369,7 +392,8 @@ type ActiveModal =
   | 'marketplace'
   | 'orbital_planet'
   | 'usb_shield'
-  | 'dungeon_arena';
+  | 'dungeon_arena'
+  | 'secret_realms_assembly';
 
 export default function App() {
   const {
@@ -496,6 +520,9 @@ export default function App() {
     guildWar: null,
     arena: null,
     tournament: null,
+    secretRealms: null,
+    auctionListings: null,
+    assembly: null,
     lastError: null,
   });
   const [isZenMode, setIsZenMode] = useState<boolean>(false);
@@ -535,6 +562,40 @@ export default function App() {
     CANONICAL_BIOME_DUNGEONS[0].id
   );
   const [arenaActionBusy, setArenaActionBusy] = useState<boolean>(false);
+  const [secretRealmsState, setSecretRealmsState] = useState<SecretRealmsSnapshotPayload>(() => {
+    const initial = createInitialSecretRealmAuctionState();
+    return {
+      realms: [...CANONICAL_SECRET_REALMS],
+      recentDelves: initial.recentDelves,
+      vaultItems: [],
+      updatedAtIso: initial.updatedAtIso,
+    };
+  });
+  const [auctionListings, setAuctionListings] = useState<AuctionHouseListing[]>(() => {
+    const initial = createInitialSecretRealmAuctionState();
+    return initial.auctionListings;
+  });
+  const [assemblyState, setAssemblyState] = useState<ImmortalAssemblySnapshotPayload>(() => {
+    const initial = createInitialSecretRealmAuctionState();
+    return {
+      landmark: IMMORTAL_ASSEMBLY_LANDMARK,
+      cycleId: initial.assembly.cycleId,
+      eventName: initial.assembly.eventName,
+      eventSubtitle: initial.assembly.eventSubtitle,
+      globalTributePoints: initial.assembly.globalTributePoints,
+      activeYieldBonusPct: initial.assembly.activeYieldBonusPct,
+      milestones: initial.assembly.milestones,
+      leaderboard: sortAssemblyContributors(initial.assembly.contributors),
+      updatedAtIso: initial.assembly.updatedAtIso,
+    };
+  });
+  const [secretRealmsTab, setSecretRealmsTab] = useState<'realms' | 'auction' | 'assembly'>(
+    'realms'
+  );
+  const [selectedSecretRealmId, setSelectedSecretRealmId] = useState<SecretRealmId>(
+    CANONICAL_SECRET_REALMS[0].id
+  );
+  const [sraActionBusy, setSraActionBusy] = useState<boolean>(false);
   const [selectedBeaconId, setSelectedBeaconId] = useState<string | null>(null);
   const [beaconActionBusy, setBeaconActionBusy] = useState<boolean>(false);
   const [selectedNpcId, setSelectedNpcId] = useState<string>(INITIAL_NPCS[0].id);
@@ -1443,15 +1504,50 @@ export default function App() {
     );
   };
 
-  // Castle Upgrade (with active VIP Castle Upgrade Discount or Creator God Immunity + server-authoritative RPC sync)
-  const handleUpgradeCastle = () => {
+  // Castle Upgrade (with batch +1/+5/+10 support, VIP Castle Upgrade Discount or Creator God Immunity + server-authoritative RPC sync)
+  const handleUpgradeCastle = (requestedLevels = 1) => {
     if (castleLevel >= MAX_CASTLE_LEVEL) return;
+    const safeLevels = Math.max(
+      1,
+      Math.min(10, Math.floor(requestedLevels), MAX_CASTLE_LEVEL - castleLevel)
+    );
+    const targetLevel = castleLevel + safeLevels;
+
     if (!godImmunity.immuneToAllThings) {
-      const baseCost = getCastleUpgradeCost(castleLevel);
+      const summedBaseCost: GameResources = {
+        wood: 0n,
+        steel: 0n,
+        copper: 0n,
+        grain: 0n,
+        oil: 0n,
+        diamond: 0n,
+      };
+      for (let step = 0; step < safeLevels; step += 1) {
+        const stepCost = getCastleUpgradeCost(castleLevel + step);
+        summedBaseCost.wood += stepCost.wood;
+        summedBaseCost.steel += stepCost.steel;
+        summedBaseCost.copper += stepCost.copper;
+        summedBaseCost.grain += stepCost.grain;
+        summedBaseCost.oil += stepCost.oil;
+        summedBaseCost.diamond += stepCost.diamond;
+      }
+
       const cost = applyVipDiscountToCosts(
-        baseCost,
+        summedBaseCost,
         vipEvaluation.tierConfig.perks.castleUpgradeDiscountPct
       );
+
+      if (
+        resources.wood < cost.wood ||
+        resources.steel < cost.steel ||
+        resources.copper < cost.copper ||
+        resources.grain < cost.grain ||
+        resources.oil < cost.oil ||
+        resources.diamond < cost.diamond
+      ) {
+        setToastMessage(`⚠️ Insufficient resources for Castle Lv.${targetLevel}.`);
+        return;
+      }
 
       setResources((prev) => ({
         wood: prev.wood - cost.wood,
@@ -1463,22 +1559,28 @@ export default function App() {
       }));
 
       if (serverSession) {
-        const idempotencyKey = createDeterministicEventId(`castle-lvl${castleLevel + 1}`);
-        void authoritativeEconomyClient.upgradeCastle({ idempotencyKey }).then((res) => {
-          if (!res.ok && res.status === 403) {
-            setToastMessage(`🛡️ Server Economy Guard: ${res.error}`);
-          }
-        });
+        const idempotencyKey = createDeterministicEventId(`castle-lvl${targetLevel}`);
+        void authoritativeEconomyClient
+          .upgradeCastle({ idempotencyKey, levels: safeLevels })
+          .then((res) => {
+            if (!res.ok && res.status === 403) {
+              setToastMessage(`🛡️ Server Economy Guard: ${res.error}`);
+            }
+          });
       }
     }
 
     setCastleLevel((prev) => {
-      const next = prev + 1;
+      const next = Math.min(MAX_CASTLE_LEVEL, prev + safeLevels);
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
-      setToastMessage(`🏰 Imperial Citadel upgraded to Level ${next}! Troop capacity expanded!`);
+      setToastMessage(
+        safeLevels > 1
+          ? `🏰 Imperial Citadel batch-fortified (+${safeLevels}) to Level ${next}!`
+          : `🏰 Imperial Citadel upgraded to Level ${next}! Troop capacity expanded!`
+      );
       return next;
     });
-    recordDailyMissionProgress('citadel_expansion', 1);
+    recordDailyMissionProgress('citadel_expansion', safeLevels);
   };
 
   // Troop Training (with server-authoritative RPC sync when authenticated)
@@ -3281,6 +3383,21 @@ export default function App() {
       if (snapshot.tournament) {
         setTournamentState(snapshot.tournament);
       }
+      if (snapshot.secretRealms) {
+        setSecretRealmsState((prev) => ({
+          ...snapshot.secretRealms!,
+          vaultItems:
+            snapshot.secretRealms!.vaultItems.length > 0
+              ? snapshot.secretRealms!.vaultItems
+              : prev.vaultItems,
+        }));
+      }
+      if (snapshot.auctionListings) {
+        setAuctionListings(snapshot.auctionListings);
+      }
+      if (snapshot.assembly) {
+        setAssemblyState(snapshot.assembly);
+      }
     });
     client.connect('B2');
     return () => {
@@ -3290,7 +3407,7 @@ export default function App() {
     };
   }, []);
 
-  // Load initial authoritative Open-World Guild War, Dungeon/Arena, and Tournament state
+  // Load initial authoritative Open-World Guild War, Dungeon/Arena, Secret Realms, Auction & Assembly state
   useEffect(() => {
     let active = true;
     void authoritativeGuildWarClient.fetchWarState().then((res) => {
@@ -3306,6 +3423,21 @@ export default function App() {
     void authoritativeDungeonArenaClient.fetchTournamentState().then((res) => {
       if (active && res.ok && res.data?.tournament) {
         setTournamentState(res.data.tournament);
+      }
+    });
+    void authoritativeSecretRealmsClient.fetchState().then((res) => {
+      if (active && res.ok && res.data?.secretRealms) {
+        setSecretRealmsState(res.data.secretRealms);
+      }
+    });
+    void authoritativeAuctionClient.fetchListings().then((res) => {
+      if (active && res.ok && Array.isArray(res.data?.listings)) {
+        setAuctionListings(res.data.listings);
+      }
+    });
+    void authoritativeAssemblyClient.fetchState().then((res) => {
+      if (active && res.ok && res.data?.assembly) {
+        setAssemblyState(res.data.assembly);
       }
     });
     return () => {
@@ -3571,6 +3703,161 @@ export default function App() {
     [clan.tag]
   );
 
+  const handleRefreshSecretRealmsAndAssembly = useCallback(async () => {
+    const [realmsRes, listingsRes, assemblyRes] = await Promise.all([
+      authoritativeSecretRealmsClient.fetchState(),
+      authoritativeAuctionClient.fetchListings(),
+      authoritativeAssemblyClient.fetchState(),
+    ]);
+    if (realmsRes.ok && realmsRes.data?.secretRealms) {
+      setSecretRealmsState(realmsRes.data.secretRealms);
+    }
+    if (listingsRes.ok && Array.isArray(listingsRes.data?.listings)) {
+      setAuctionListings(listingsRes.data.listings);
+    }
+    if (assemblyRes.ok && assemblyRes.data?.assembly) {
+      setAssemblyState(assemblyRes.data.assembly);
+    }
+  }, []);
+
+  const handleLaunchSecretRealmDelve = useCallback(
+    async (realmId: SecretRealmId): Promise<SecretRealmDelveOutcome | null> => {
+      if (sraActionBusy) return null;
+      setSraActionBusy(true);
+      try {
+        const res = await authoritativeSecretRealmsClient.launchDelve({
+          idempotencyKey: createDeterministicEventId(`delve_${realmId}`),
+          realmId,
+          weather,
+          cultivationRealmIndex: cultivation.currentRealmIndex,
+          heroAttackBonusPct: Math.min(250, Math.max(0, heroes.length * 8)),
+          troopsCommitted: totalTroopsCommittedWire,
+          allianceTag: clan.tag,
+        });
+        if (!res.ok) {
+          setToastMessage(
+            `⚠️ ${res.error || 'Secret Realm delve requires an active server commander session.'}`
+          );
+          return null;
+        }
+        setSecretRealmsState(res.data.secretRealms);
+        syncLedgerBalancesToResources(res.data.balances);
+        sound.playRelicChime();
+        setToastMessage(
+          res.data.delve.relicDropped
+            ? `✨ Delve Cleared: ${res.data.delve.realmName} · Found ${res.data.delve.relicDropped.name}!`
+            : `🌀 Secret Realm ${res.data.delve.realmName}: ${res.data.delve.floorsCleared}/${res.data.delve.totalFloors} floors cleared`
+        );
+        return res.data.delve;
+      } finally {
+        setSraActionBusy(false);
+      }
+    },
+    [
+      clan.tag,
+      cultivation.currentRealmIndex,
+      heroes.length,
+      sraActionBusy,
+      syncLedgerBalancesToResources,
+      totalTroopsCommittedWire,
+      weather,
+    ]
+  );
+
+  const handleCreateAuctionListing = useCallback(
+    async (params: {
+      vaultItemId?: string;
+      itemName?: string;
+      category?: AuctionItemCategory;
+      rarity?: AuctionItemRarity;
+      inscribedEffect?: string;
+      currency: AuctionCurrency;
+      priceWire: string;
+    }): Promise<boolean> => {
+      if (sraActionBusy) return false;
+      setSraActionBusy(true);
+      try {
+        const res = await authoritativeAuctionClient.createListing({
+          idempotencyKey: createDeterministicEventId('auc_list'),
+          ...params,
+          allianceTag: clan.tag,
+        });
+        if (!res.ok) {
+          setToastMessage(`⚠️ ${res.error || 'Unable to post auction listing.'}`);
+          return false;
+        }
+        setAuctionListings(res.data.listings);
+        setSecretRealmsState((prev) => ({ ...prev, vaultItems: res.data.vaultItems }));
+        sound.playAuctionGavel();
+        setToastMessage(
+          `🏛️ Listed ${res.data.listing.itemName} for ${Number(res.data.listing.priceWire).toLocaleString()} ${res.data.listing.currency}.`
+        );
+        return true;
+      } finally {
+        setSraActionBusy(false);
+      }
+    },
+    [clan.tag, sraActionBusy]
+  );
+
+  const handleBuyoutAuctionListing = useCallback(
+    async (listingId: string): Promise<boolean> => {
+      if (sraActionBusy) return false;
+      setSraActionBusy(true);
+      try {
+        const res = await authoritativeAuctionClient.buyoutListing({
+          idempotencyKey: createDeterministicEventId(`auc_buy_${listingId}`),
+          listingId,
+        });
+        if (!res.ok) {
+          setToastMessage(`⚠️ ${res.error || 'Auction buyout failed.'}`);
+          return false;
+        }
+        setAuctionListings(res.data.listings);
+        setSecretRealmsState((prev) => ({ ...prev, vaultItems: res.data.vaultItems }));
+        syncLedgerBalancesToResources(res.data.balances);
+        sound.playAuctionGavel();
+        setToastMessage(`📜 Acquired ${res.data.listing.itemName} via Auction House escrow!`);
+        return true;
+      } finally {
+        setSraActionBusy(false);
+      }
+    },
+    [sraActionBusy, syncLedgerBalancesToResources]
+  );
+
+  const handleContributeAssembly = useCallback(
+    async (params: {
+      resource: AssemblyContributionResource;
+      amountWire: string;
+    }): Promise<boolean> => {
+      if (sraActionBusy) return false;
+      setSraActionBusy(true);
+      try {
+        const res = await authoritativeAssemblyClient.contribute({
+          idempotencyKey: createDeterministicEventId(`assembly_${params.resource}`),
+          resource: params.resource,
+          amountWire: params.amountWire,
+          allianceTag: clan.tag,
+        });
+        if (!res.ok) {
+          setToastMessage(`⚠️ ${res.error || 'Immortal Assembly pledge failed.'}`);
+          return false;
+        }
+        setAssemblyState(res.data.assembly);
+        syncLedgerBalancesToResources(res.data.balances);
+        sound.playAssemblyBell();
+        setToastMessage(
+          `🔔 Immortal Assembly Tribute +${res.data.tributePointsAdded.toLocaleString()} pts · +${res.data.rewardDiamondsWire} Diamonds!`
+        );
+        return true;
+      } finally {
+        setSraActionBusy(false);
+      }
+    },
+    [clan.tag, sraActionBusy, syncLedgerBalancesToResources]
+  );
+
   // Subscribe to Global Firestore Leaderboard when authenticated & email-verified
   useEffect(() => {
     if (authLoading || !authUser || !authUser.emailVerified) {
@@ -3755,6 +4042,17 @@ export default function App() {
           setDungeonArenaTab('arena');
           setActiveModal('dungeon_arena');
         }}
+        onSelectSecretRealmObelisk={(realm) => {
+          sound.playRelicChime();
+          setSelectedSecretRealmId(realm.id);
+          setSecretRealmsTab('realms');
+          setActiveModal('secret_realms_assembly');
+        }}
+        onSelectImmortalAssemblySpire={() => {
+          sound.playAssemblyBell();
+          setSecretRealmsTab('assembly');
+          setActiveModal('secret_realms_assembly');
+        }}
         onToggleZenMode={() => setIsZenMode((prev) => !prev)}
         onSelectMonster={(m) => {
           setSelectedMonster(m);
@@ -3842,7 +4140,7 @@ export default function App() {
         onCameraYawChange={(yawRad) => {
           cameraYawRef.current = yawRad;
         }}
-        isPaused={gameState === 'paused'}
+        isPaused={gameState === 'paused' || activeModal === 'cpp_core'}
         canSprint={actionCombat.stamina > 2}
         onSprintChange={(sprinting) => {
           isSprintingRef.current = sprinting;
@@ -4055,6 +4353,11 @@ export default function App() {
             setDungeonArenaTab('raids');
             setActiveModal('dungeon_arena');
           }}
+          onOpenSecretRealms={() => {
+            setSecretRealmsTab('realms');
+            setActiveModal('secret_realms_assembly');
+          }}
+          onOpenWeather={() => setActiveModal('weather')}
         />
       )}
 
@@ -4833,6 +5136,25 @@ export default function App() {
             onRefresh={handleRefreshArenaAndTournament}
             onLaunchDungeonRaid={handleLaunchDungeonRaid}
             onLaunchArenaDuel={handleLaunchArenaDuel}
+            onClose={() => setActiveModal('none')}
+          />
+        )}
+
+        {activeModal === 'secret_realms_assembly' && (
+          <SecretRealmsAssemblyModal
+            initialTab={secretRealmsTab}
+            initialRealmId={selectedSecretRealmId}
+            secretRealmsState={secretRealmsState}
+            auctionListings={auctionListings}
+            assemblyState={assemblyState}
+            allianceTag={clan.tag || 'SOL'}
+            availableTroopsWire={totalTroopsCommittedWire}
+            busy={sraActionBusy}
+            onRefresh={() => void handleRefreshSecretRealmsAndAssembly()}
+            onLaunchDelve={handleLaunchSecretRealmDelve}
+            onCreateListing={handleCreateAuctionListing}
+            onBuyoutListing={handleBuyoutAuctionListing}
+            onContributeAssembly={handleContributeAssembly}
             onClose={() => setActiveModal('none')}
           />
         )}

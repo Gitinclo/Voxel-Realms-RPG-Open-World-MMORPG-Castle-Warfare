@@ -4,6 +4,10 @@
 
 #include "AndroidHdr10Renderer.hpp"
 #include "AndroidJniBridge.hpp"
+#include "DayNightCycleEngine.hpp"
+#include "EngineMemoryAllocator.hpp"
+#include "GameLoopEngine.hpp"
+#include "OpenWorldTerrainStreamer.hpp"
 #include "ProgressionEconomyKernel.hpp"
 #include "VoxelEngineCore.hpp"
 #include "VoxelNetFramework.hpp"
@@ -138,8 +142,13 @@ int main() {
     if (calculateCastleTroopCapacity(100U) != 1'000'000'000'000'000ULL) {
         return fail("Castle Lv 100 capacity must be exactly 1,000 Trillion");
     }
-    if (getUnlockedTroopTier(100U) != 20U || getTroopTierUnitPower(20U) <= getTroopTierUnitPower(1U)) {
-        return fail("T20 unlock or tier power scaling mismatch");
+    if (calculateRallyCapacity(0U) != 5'000ULL || calculateRallyCapacity(100U) != 1'000'000'000'000ULL) {
+        return fail("Rally Lv 0..100 capacity must scale from 5,000 to 1 Trillion");
+    }
+    if (getUnlockedTroopTier(0U) != 1U || getUnlockedTroopTier(50U) != 11U ||
+        getUnlockedTroopTier(95U) != 20U || getUnlockedTroopTier(100U) != 20U ||
+        getTroopTierUnitPower(20U) <= getTroopTierUnitPower(1U)) {
+        return fail("T1..T20 unlock or tier power scaling mismatch");
     }
 
     const u128 sovereignPower = calculateMultiplicativePowerRating(
@@ -281,8 +290,255 @@ int main() {
         return fail("Biome Dungeon Raid fixed-point victory parity mismatch");
     }
 
+    // ------------------------------------------------------------------------
+    // 9. Secret Realm 5-Floor Delve & Auction House Escrow Parity (v1.6.3)
+    // ------------------------------------------------------------------------
+    const SecretRealmDelveOutcome delveClear = resolveSecretRealmDelveFixedPoint(SecretRealmDelveParams{
+        .cultivationRealmIndex = 3U,
+        .minRealmTierIndex = 0U,
+        .castleLevel = 20U,
+        .heroAttackBonusPct = 80U,
+        .totalFloors = 5U,
+        .favoredWeatherMatched = true,
+        .baseDifficultyPower = 120'000ULL,
+        .troopsCommitted = 8'000ULL,
+    });
+    if (!delveClear.victory || delveClear.floorsCleared != 5U ||
+        delveClear.rewardSpiritStones != 455ULL || delveClear.rewardCopper != 5'850ULL ||
+        delveClear.rewardDiamonds != 15ULL) {
+        return fail("Secret Realm fixed-point delve parity mismatch");
+    }
+
+    const AuctionEscrowSettlement stdEscrow = computeAuctionEscrowSettlementFixedPoint(20'000ULL, false);
+    const AuctionEscrowSettlement rootEscrow = computeAuctionEscrowSettlementFixedPoint(20'000ULL, true);
+    if (stdEscrow.escrowLevy != 1'000ULL || stdEscrow.netSellerProceeds != 19'000ULL ||
+        rootEscrow.escrowLevy != 0ULL || rootEscrow.netSellerProceeds != 20'000ULL) {
+        return fail("Auction House 5% escrow levy fixed-point parity mismatch");
+    }
+
+    // ------------------------------------------------------------------------
+    // 10. Dynamic Day & Night Cycle and Atmospheric Scattering Engine
+    // ------------------------------------------------------------------------
+    using namespace voxel::render::day_night;
+    DayNightCycleEngine dayNightSim(12.0F, 60.0F); // Initial noon (12:00)
+    const DynamicCelestialLighting noonLight = dayNightSim.evaluateLighting(0.0F, 0.0F);
+
+    if (noonLight.phase != DiurnalPhase::Noon || !noonLight.sun.isAboveHorizon ||
+        noonLight.sun.elevationRad <= 0.9F || noonLight.sunPeakNits < 3000.0F ||
+        noonLight.colorTemperatureKelvin < 5500.0F || noonLight.colorTemperatureKelvin > 6600.0F) {
+        return fail("DayNightCycleEngine noon astronomical zenith lighting mismatch");
+    }
+
+    // Midnight evaluation (00:00)
+    dayNightSim.setTimeOfDayHours(0.0F);
+    const DynamicCelestialLighting midnightLight = dayNightSim.evaluateLighting(0.0F, 0.0F);
+    if (midnightLight.phase != DiurnalPhase::Night || midnightLight.sun.isAboveHorizon ||
+        midnightLight.sunPeakNits != 0.0F || midnightLight.skyAmbientNits > 5.0F ||
+        !midnightLight.moon.isAboveHorizon || midnightLight.moonPeakNits <= 0.0F) {
+        return fail("DayNightCycleEngine midnight lunar / starlight lighting mismatch");
+    }
+
+    // Dawn / Sunset Kelvin & Rayleigh scattering check
+    dayNightSim.setTimeOfDayHours(6.0F); // Dawn
+    const DynamicCelestialLighting dawnLight = dayNightSim.evaluateLighting(0.0F, 0.0F);
+    if (dawnLight.colorTemperatureKelvin > 3000.0F || dawnLight.atmosphere.opticalDepth < 2.0F) {
+        return fail("DayNightCycleEngine dawn low-Kelvin Rayleigh scattering mismatch");
+    }
+
+    // Weather overcast and lightning flash surge check
+    const DynamicCelestialLighting stormLight = dayNightSim.evaluateLighting(0.8F, 1.0F);
+    if (stormLight.sunPeakNits < 3500.0F || stormLight.skyAmbientNits < 1000.0F ||
+        stormLight.atmosphere.turbidity < 5.0F) {
+        return fail("DayNightCycleEngine thunderstorm lightning flash peak nits surge mismatch");
+    }
+
+    // Time advancement
+    dayNightSim.setTimeOfDayHours(23.5F);
+    dayNightSim.advanceSimulationTime(60.0F); // 60s * 60 timeScale = 3600s = 1.0 hour -> 00.5 hours
+    if (dayNightSim.getTimeOfDayHours() < 0.4F || dayNightSim.getTimeOfDayHours() > 0.6F) {
+        return fail("DayNightCycleEngine time advancement rollover mismatch");
+    }
+
+    // ------------------------------------------------------------------------
+    // 11. Open-World Terrain Streamer, Frustum Culling & Memory Trim Engine
+    // ------------------------------------------------------------------------
+    using namespace voxel::terrain;
+    OpenWorldTerrainStreamer terrainStreamer(1337U, 64U);
+
+    // Initial streaming around origin camera looking north (+Z)
+    const auto streamMetrics1 = terrainStreamer.streamTerrain(
+        0.0F, 50.0F, 0.0F, // cam pos
+        0.0F, 0.0F, 1.0F,  // look dir +Z
+        75.0F,             // fov deg
+        256.0F             // radius in meters (4 chunks = 256m)
+    );
+
+    if (streamMetrics1.totalCachedChunks == 0U || streamMetrics1.visibleChunks == 0U ||
+        streamMetrics1.culledChunks == 0U || streamMetrics1.totalCachedChunks > 64U) {
+        return fail("OpenWorldTerrainStreamer initial stream metrics or frustum culling mismatch");
+    }
+
+    // Elevation determinism & multi-octave continuity
+    const float elev0 = terrainStreamer.getElevationAt(0.0F, 0.0F);
+    const float elev1 = terrainStreamer.getElevationAt(0.0F, 0.0F);
+    const float elevNeighbor = terrainStreamer.getElevationAt(1.0F, 1.0F);
+    if (elev0 != elev1 || std::abs(elev0 - elevNeighbor) > 10.0F) {
+        return fail("FractalTerrainNoise elevation determinism / continuity failure");
+    }
+
+    // Zero-copy vertex export verification
+    std::vector<TerrainVertex> exportedVerts(8192U);
+    const std::size_t exportedCount = terrainStreamer.exportVisibleMeshVertices(exportedVerts);
+    if (exportedCount == 0U || exportedCount > exportedVerts.size()) {
+        return fail("OpenWorldTerrainStreamer zero-copy vertex export failed");
+    }
+    // Check first vertex has valid normal and non-zero plains/rock/snow weights
+    const auto& firstV = exportedVerts[0];
+    const float normLenSq = firstV.normalX * firstV.normalX + firstV.normalY * firstV.normalY + firstV.normalZ * firstV.normalZ;
+    if (std::abs(normLenSq - 1.0F) > 0.02F || (firstV.weightPlains + firstV.weightRock + firstV.weightSnow) <= 0.5F) {
+        return fail("Exported TerrainVertex normal normalization or biome weights invalid");
+    }
+
+    // Android onTrimMemory cache budget reduction
+    // TRIM_MEMORY_RUNNING_CRITICAL (15) shrinks cache to kMaxCachedChunksTrimmed (36)
+    const std::size_t trimmedCount = terrainStreamer.onTrimMemory(15);
+    if (terrainStreamer.getLoadedChunks().size() > kMaxCachedChunksTrimmed || trimmedCount == 0U) {
+        return fail("OpenWorldTerrainStreamer Android onTrimMemory cache compaction failed");
+    }
+
+    // ------------------------------------------------------------------------
+    // 12. Cache-Aligned MonotonicScratchArena, FixedSlabPoolAllocator & GameLoopEngine
+    // ------------------------------------------------------------------------
+    using namespace voxel::memory;
+    using namespace voxel::loop;
+    MonotonicScratchArena scratch(4096U);
+    const std::span<uint64_t> buf = scratch.allocateArray<uint64_t>(64U);
+    if (buf.size() != 64U || scratch.getUsedBytes() < 512U) {
+        return fail("MonotonicScratchArena failed aligned typed allocation");
+    }
+    if (scratch.allocate(8192U) != nullptr) {
+        return fail("MonotonicScratchArena must return nullptr on capacity overflow");
+    }
+    const std::size_t peakBeforeReset = scratch.getPeakBytes();
+    scratch.resetFrame();
+    if (scratch.getUsedBytes() != 0U || scratch.getPeakBytes() != peakBeforeReset ||
+        scratch.getFrameResetCount() != 1U) {
+        return fail("MonotonicScratchArena resetFrame semantics mismatch");
+    }
+
+    FixedSlabPoolAllocator<PendingMoveCommand, 4U> slabPool;
+    PendingMoveCommand* c0 = slabPool.acquire(PendingMoveCommand{0U, 10.0F, 20.0F, FormationType::WedgeCharge});
+    PendingMoveCommand* c1 = slabPool.acquire(PendingMoveCommand{1U, 12.0F, 24.0F, FormationType::ShieldWall});
+    PendingMoveCommand* c2 = slabPool.acquire(PendingMoveCommand{2U, 14.0F, 28.0F, FormationType::LooseSkirmish});
+    PendingMoveCommand* c3 = slabPool.acquire(PendingMoveCommand{3U, 16.0F, 32.0F, FormationType::PhalanxAdvance});
+    if (c0 == nullptr || c1 == nullptr || c2 == nullptr || c3 == nullptr ||
+        slabPool.acquire() != nullptr || slabPool.activeCount() != 4U) {
+        return fail("FixedSlabPoolAllocator exhaustion / activeCount mismatch");
+    }
+    if (!slabPool.release(c1) || slabPool.release(c1) || slabPool.activeCount() != 3U) {
+        return fail("FixedSlabPoolAllocator release or double-free guard failed");
+    }
+    PendingMoveCommand* reused = slabPool.acquire();
+    if (reused == nullptr || slabPool.activeCount() != 4U) {
+        return fail("FixedSlabPoolAllocator failed O(1) slot reuse");
+    }
+
+    GameLoopEngine gameLoop(512U, 0x1234U);
+    const std::size_t loopCohortIdx = gameLoop.mutableSim().mutableCohorts().spawnCohort(
+        101U, 1U, 0.0F, 0.0F, 0.0F, 0.0F, 50'000ULL, 5U, TroopBranch::Shooter);
+    if (!gameLoop.enqueueMoveCommand(loopCohortIdx, 40.0F, 0.0F, FormationType::WedgeCharge)) {
+        return fail("GameLoopEngine failed to enqueue move command via slab pool");
+    }
+    // Step 0.075s -> clamps ok, executes 1 fixed 20Hz step (0.05s), leaves 0.025s => alpha ~0.5
+    const FrameLoopMetrics frame1 = gameLoop.runFrame(GameLoopFrameInput{
+        .frameDeltaSec = 0.075F,
+        .observerX = 0.0F,
+        .observerY = 40.0F,
+        .observerZ = 0.0F,
+        .aoiRadius = 2,
+        .fovDeg = 75.0F,
+        .streamRadiusMeters = 256.0F,
+        .weatherOvercast = 0.0F,
+        .lightningFlash = 0.0F,
+        .displayPeakNits = 2400.0F,
+        .thermalStatus = AndroidThermalStatus::None,
+        .hdr10PlusSupported = true,
+        .lowMemoryTrimRequested = false,
+    });
+    if (frame1.fixedStepsExecuted != 1U || frame1.interpolationAlpha < 0.45F ||
+        frame1.interpolationAlpha > 0.55F || gameLoop.getCommandPoolActiveCount() != 0U ||
+        gameLoop.getScratchArena().getUsedBytes() != 0U || frame1.scratchPeakBytes == 0U ||
+        frame1.hdr10Metadata.targetDisplayPeakNits != 2400.0F) {
+        return fail("GameLoopEngine fixed-timestep interpolation / pool drain / arena reset mismatch");
+    }
+
+    // Clamp spike above kMaxFrameDeltaSec (0.25s => max 5 fixed steps)
+    const FrameLoopMetrics spikeFrame = gameLoop.runFrame(GameLoopFrameInput{
+        .frameDeltaSec = 3.0F,
+    });
+    if (spikeFrame.clampedDeltaSec != kMaxFrameDeltaSec || spikeFrame.fixedStepsExecuted != 5U) {
+        return fail("GameLoopEngine anti-spiral-of-death delta clamp mismatch");
+    }
+
+    // AndroidEngineSession interpolated frame parity check
+    const auto jniLoopMetrics = session.runInterpolatedFrame(0.06F, 0.0F, 40.0F, 0.0F, 2);
+    if (jniLoopMetrics.fixedStepsExecuted != 1U || session.getTelemetrySnapshot().fixedStepsLastFrame != 1U) {
+        return fail("AndroidEngineSession runInterpolatedFrame telemetry mismatch");
+    }
+
+    // ------------------------------------------------------------------------
+    // 13. Stateful C++20 Castle Lv 0..100 + 6-Resource Wallet + T1..T20 Barracks
+    // ------------------------------------------------------------------------
+    CastleProgressionEngine prog(
+        0U,
+        ResourceWallet6{
+            .wood = 5'000'000'000ULL,
+            .steel = 5'000'000'000ULL,
+            .copper = 5'000'000'000ULL,
+            .diamond = 1'000'000ULL,
+            .grain = 5'000'000'000ULL,
+            .oil = 5'000'000'000ULL,
+        });
+    if (prog.getMaxUnlockedTier() != 1U || prog.getTroopCapacity() != 10'000ULL) {
+        return fail("CastleProgressionEngine Lv 0 initial state mismatch");
+    }
+    if (prog.trainTroops(TroopBranchCpp::Shooter, 2U, 100ULL) !=
+        ProgressionActionStatus::TroopTierLockedByCastle) {
+        return fail("CastleProgressionEngine must reject locked T2 training at Castle Lv 0");
+    }
+    if (prog.upgradeCastleBatch(5U) != ProgressionActionStatus::Ok ||
+        prog.getCastleLevel() != 5U || prog.getMaxUnlockedTier() != 2U) {
+        return fail("CastleProgressionEngine +5 batch upgrade failed to unlock T2");
+    }
+    if (prog.trainTroops(TroopBranchCpp::Shooter, 2U, 500ULL) != ProgressionActionStatus::Ok ||
+        prog.getTroopCount(TroopBranchCpp::Shooter, 2U) != 500ULL) {
+        return fail("CastleProgressionEngine T2 training failed after Lv 5 unlock");
+    }
+    if (prog.trainTroops(TroopBranchCpp::Shieldbearer, 1U, prog.getTroopCapacity() + 1ULL) !=
+        ProgressionActionStatus::GarrisonCapacityExceeded) {
+        return fail("CastleProgressionEngine must enforce garrison capacity ceiling");
+    }
+
+    // Verify Lv 100 sovereign cap reaches 1,000T garrison & T20 unlocks
+    CastleProgressionEngine maxProg(
+        100U,
+        ResourceWallet6{
+            .wood = 100'000'000'000'000ULL,
+            .steel = 100'000'000'000'000ULL,
+            .copper = 100'000'000'000'000ULL,
+            .diamond = 10'000'000ULL,
+            .grain = 100'000'000'000'000ULL,
+            .oil = 100'000'000'000'000ULL,
+        });
+    if (maxProg.getTroopCapacity() != 1'000'000'000'000'000ULL ||
+        maxProg.getRallyCapacity() != 1'000'000'000'000ULL ||
+        maxProg.getMaxUnlockedTier() != 20U ||
+        maxProg.upgradeCastleOne() != ProgressionActionStatus::MaxCastleLevelReached) {
+        return fail("CastleProgressionEngine Lv 100 cap / T20 / max-level guard mismatch");
+    }
+
     std::cout << "[PASS] C++20 Engine Suite: 10,000 AOI cohorts, " << deltaPkt.size()
               << "B delta vs " << fullPkt.size()
-              << "B snapshot, HDR10+ PQ, Android JNI, USB Guard, Guild War, Dungeon/Arena & 1,000T Castle math OK\n";
+              << "B snapshot, Arena/SlabPool/FixedLoop, HDR10+ PQ, Android JNI, Day/Night & Terrain, USB Guard, Guild War, Dungeon/Arena, Secret Realms/Auction & 1,000T Castle math OK\n";
     return 0;
 }
