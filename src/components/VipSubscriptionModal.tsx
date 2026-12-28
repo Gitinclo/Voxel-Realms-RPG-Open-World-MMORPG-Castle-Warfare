@@ -25,6 +25,7 @@ import {
 } from '../game/vipSubscription';
 import { formatBigInt } from '../game/math';
 import { sound } from '../game/audio';
+import { FAIR_MONETIZATION_DISCLOSURES, auditVipTierCompliance } from '../game/shopCompliance';
 
 interface VipSubscriptionModalProps {
   vipState: PersistedVipSubscriptionState;
@@ -63,6 +64,8 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
       return 'border-amber-400 bg-slate-900/95 shadow-lg shadow-amber-500/15';
     }
     switch (tier.accentColor) {
+      case 'rose':
+        return 'border-rose-500/50 bg-slate-950/90 hover:border-rose-400';
       case 'purple':
         return 'border-purple-500/40 bg-slate-950/90 hover:border-purple-400';
       case 'amber':
@@ -147,6 +150,20 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+          {evaluation.isSandboxGmActive && (
+            <div
+              data-testid="vip-sandbox-isolation-banner"
+              className="px-3.5 py-2.5 rounded-xl bg-rose-950/70 border border-rose-500/60 text-xs text-rose-100 flex items-center justify-between gap-2 flex-wrap"
+            >
+              <span className="font-bold">
+                SANDBOX GM ISOLATION ACTIVE: Your $999/mo Grand GM Sandbox Pass powers are active in
+                Single-Player/Sandbox and strictly excluded from Ranked PvP Arena &amp; Global
+                Leaderboards.
+              </span>
+              <span className="font-mono text-rose-300">Ranked Integrity Enforced</span>
+            </div>
+          )}
+
           {/* Top Summary Strip: Loyalty Progress + Daily VIP Stipend Chest */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
             {/* Left 5 Cols: Active Subscription Status & Loyalty Level */}
@@ -324,8 +341,17 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                 01. Choose Covenant Duration &amp; Diamond Tier
               </h3>
               <p className="text-xs text-slate-400">
-                Exchange in-game Diamonds from your Citadel treasury to unlock VIP perks. Real-money
-                billing is disabled in this build.
+                Exchange in-game Diamonds from your Citadel treasury to unlock VIP perks. Optional{' '}
+                <strong className="text-rose-300">$999/mo Grand GM Sandbox Pass</strong> is isolated
+                from Ranked PvP &amp; Leaderboards. Real-money billing is disabled in this web
+                build.
+              </p>
+              <p
+                data-testid="vip-fair-shop-disclosure"
+                className="text-[11px] text-emerald-300 font-mono mt-1"
+              >
+                ✓ {auditVipTierCompliance().summaryLabel} ·{' '}
+                {FAIR_MONETIZATION_DISCLOSURES.vipCovenant}
               </p>
             </div>
 
@@ -367,8 +393,8 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
             </div>
           </div>
 
-          {/* 4-Column VIP Tier Comparison Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
+          {/* 5-Column VIP Tier Comparison Grid (Free .. VIP 4 Optional $999/mo Sandbox GM) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3 items-stretch">
             {VIP_TIER_LIST.map((tier) => {
               const isCurrent = activeTierConfig.id === tier.id;
               const diamondCost =
@@ -379,6 +405,12 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                   : selectedCycle === 'annual'
                     ? `${formatBigInt(diamondCost)} 💎 / yr`
                     : `${formatBigInt(diamondCost)} 💎 / 30d`;
+              const fiatReferenceLabel =
+                tier.id === 'free'
+                  ? '$0.00'
+                  : selectedCycle === 'annual'
+                    ? `${tier.annualPriceUsd}/yr`
+                    : `${tier.monthlyPriceUsd}/mo`;
               const instantBonus =
                 selectedCycle === 'annual'
                   ? tier.instantActivationDiamonds * 3n
@@ -396,7 +428,11 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-bold text-amber-300">
+                      <span
+                        className={`text-xs font-mono font-bold ${
+                          tier.isSandboxGmTier ? 'text-rose-300' : 'text-amber-300'
+                        }`}
+                      >
                         {tier.badgeLabel}
                       </span>
                       {isCurrent && (
@@ -408,13 +444,22 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
 
                     <div>
                       <h4 className="text-base font-bold font-cinzel text-white">{tier.name}</h4>
-                      <p className="text-xs text-slate-400 truncate">{tier.subtitle}</p>
+                      <p className="text-xs text-slate-400 line-clamp-2">{tier.subtitle}</p>
                     </div>
+
+                    {tier.excludedFromRankedPvpAndLeaderboards && (
+                      <div className="px-2 py-1 rounded bg-rose-950/90 border border-rose-500/50 text-[10px] font-mono font-bold text-rose-200">
+                        SANDBOX ONLY · NO RANKED PVP / LEADERBOARD
+                      </div>
+                    )}
 
                     {/* Price & Instant Activation Bonus */}
                     <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800 space-y-0.5">
-                      <div className="text-base font-black font-mono tabular-nums text-white">
+                      <div className="text-sm font-black font-mono tabular-nums text-white">
                         {priceLabel}
+                      </div>
+                      <div className="text-[10px] font-mono tabular-nums text-slate-400">
+                        Ref Tier: {fiatReferenceLabel}
                       </div>
                       {tier.id !== 'free' ? (
                         <div className="text-[11px] font-mono tabular-nums text-cyan-300">
@@ -486,7 +531,9 @@ export const VipSubscriptionModal: React.FC<VipSubscriptionModalProps> = ({
                         }}
                         className={`w-full py-2 px-3 rounded-xl border text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           canAffordDiamonds
-                            ? 'bg-amber-500 hover:bg-amber-400 border-amber-400 text-slate-950'
+                            ? tier.isSandboxGmTier
+                              ? 'bg-rose-500 hover:bg-rose-400 border-rose-300 text-white'
+                              : 'bg-amber-500 hover:bg-amber-400 border-amber-400 text-slate-950'
                             : 'bg-slate-900/50 border-slate-800 text-slate-500 cursor-not-allowed'
                         }`}
                       >

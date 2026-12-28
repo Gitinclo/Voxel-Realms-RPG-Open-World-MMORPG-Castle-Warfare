@@ -6,12 +6,7 @@
 import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import { useAuth } from './contexts/AuthContext';
-import {
-  publishGlobalLeaderboardEntry,
-  subscribeToCommanderSave,
-  subscribeToGlobalLeaderboard,
-  syncUserAccountDocuments,
-} from './lib/firestore';
+import { publishGlobalLeaderboardEntry, subscribeToGlobalLeaderboard } from './lib/firestore';
 import {
   CharacterAppearance,
   Clan,
@@ -47,7 +42,10 @@ import {
   INITIAL_MONSTERS,
   INITIAL_NPCS,
   INITIAL_RESOURCE_NODES,
-  INITIAL_TROOPS,
+  INITIAL_STARTER_APPEARANCE,
+  INITIAL_STARTER_HEROES,
+  INITIAL_STARTER_RESOURCES,
+  INITIAL_STARTER_TROOPS,
 } from './game/initialData';
 import {
   calculateCastleTroopCapacity,
@@ -74,6 +72,10 @@ import { useSovereignFlightAndTeleport } from './hooks/useSovereignFlightAndTele
 import { useDailySystems } from './hooks/useDailySystems';
 import { useLoreAndEula } from './hooks/useLoreAndEula';
 import { useUsbJuiceJackGuard } from './hooks/useUsbJuiceJackGuard';
+import {
+  loadInitialRealmSaveFromStorage,
+  usePersistentRealmSave,
+} from './hooks/usePersistentRealmSave';
 import {
   authoritativeAssemblyClient,
   authoritativeAuctionClient,
@@ -140,6 +142,8 @@ import {
   type LiveMarchingCohortVisual,
 } from './components/GameCanvas';
 import { GameHUD } from './components/GameHUD';
+import { RealismPipelineBar } from './components/hud/RealismPipelineBar';
+import { ALL_REALISM_STAGES_ON, type RenderingPipelineFlags } from './game/renderingPipeline10';
 import { TitleScreen } from './components/TitleScreen';
 
 const MODAL_LOADERS = {
@@ -288,7 +292,12 @@ import {
   evaluateWorldMapStreamingProgress,
 } from './game/openWorld3DEngine';
 import { calculateVeteranScrollBonuses } from './game/dailyLogin';
-import { applyVipDiscountToCosts, checkVipFeatureAccess } from './game/vipSubscription';
+import {
+  INITIAL_VIP_SUBSCRIPTION_STATE,
+  applyVipDiscountToCosts,
+  checkVipFeatureAccess,
+  isCommanderExcludedFromRanked,
+} from './game/vipSubscription';
 import { tickWorldAI, generateRadiantQuestForNPC } from './game/worldAI';
 import {
   AnyCultivationPath,
@@ -447,34 +456,33 @@ export default function App() {
     };
   }, [gameState]);
 
-  const [initialGodBundle] = useState(() =>
-    buildMaxedGodCharacterBundle({ baseHeroes: INITIAL_HEROES })
-  );
-
-  // Player State (Initialized to Max-Out God Character for Root Creator creatergame31@gmail.com)
+  // Player State: new commanders begin at Castle Lv.0 with starter resources & T1 troops,
+  // automatically hydrating any saved progress from localStorage / Firestore / Cloud SQL.
+  // Root Creator / Admin Mode remains explicitly opt-in via Admin Console (`~`).
+  const initialHydratedSave = useMemo(() => loadInitialRealmSaveFromStorage(), []);
   const [playerAppearance, setPlayerAppearance] = useState<CharacterAppearance>(
-    initialGodBundle.appearance
+    () => initialHydratedSave?.playerAppearance ?? INITIAL_STARTER_APPEARANCE
   );
-  const [castleLevel, setCastleLevel] = useState<number>(initialGodBundle.castleLevel);
-  const [resources, setResources] = useState<GameResources>(initialGodBundle.resources);
-  const [troops, setTroops] = useState<PlayerTroopRoster>(() => {
-    const reserveTotal = Object.values(INITIAL_TROOPS).reduce((sum, count) => sum + count, 0n);
-    const recruitmentHeadroom = 50_000_000n;
-    const baseT20Bombers = initialGodBundle.troops.bomber_t20 ?? 0n;
-    return {
-      ...INITIAL_TROOPS,
-      ...initialGodBundle.troops,
-      bomber_t20:
-        baseT20Bombers > reserveTotal + recruitmentHeadroom
-          ? baseT20Bombers - reserveTotal - recruitmentHeadroom
-          : baseT20Bombers,
-    };
-  });
-  const [heroes, setHeroes] = useState<Hero[]>(initialGodBundle.heroes);
-  const [playerExp, setPlayerExp] = useState<bigint>(initialGodBundle.playerExp);
-  const [clan, setClan] = useState<Clan>(INITIAL_CLAN);
+  const [castleLevel, setCastleLevel] = useState<number>(
+    () => initialHydratedSave?.castleLevel ?? 0
+  );
+  const [resources, setResources] = useState<GameResources>(
+    () => initialHydratedSave?.resources ?? INITIAL_STARTER_RESOURCES
+  );
+  const [troops, setTroops] = useState<PlayerTroopRoster>(
+    () => initialHydratedSave?.troops ?? INITIAL_STARTER_TROOPS
+  );
+  const [heroes, setHeroes] = useState<Hero[]>(
+    () => initialHydratedSave?.heroes ?? INITIAL_STARTER_HEROES
+  );
+  const [playerExp, setPlayerExp] = useState<bigint>(
+    () => initialHydratedSave?.playerExp ?? 2_500n
+  );
+  const [clan, setClan] = useState<Clan>(() =>
+    initialHydratedSave ? { ...INITIAL_CLAN, tag: initialHydratedSave.allianceTag } : INITIAL_CLAN
+  );
   const [clanMembers, setClanMembers] = useState<ClanMember[]>(INITIAL_CLAN_MEMBERS);
-  const [clanCoins, setClanCoins] = useState<bigint>(initialGodBundle.clanCoins);
+  const [clanCoins, setClanCoins] = useState<bigint>(() => initialHydratedSave?.clanCoins ?? 500n);
   const [clanChat, setClanChat] = useState<ClanChatMessage[]>(INITIAL_CLAN_CHAT);
   const [clanLeaderboard, setClanLeaderboard] =
     useState<ClanLeaderboardEntry[]>(INITIAL_CLAN_LEADERBOARD);
@@ -671,9 +679,12 @@ export default function App() {
   ]);
 
   // Multi-Path Cultivation State: starts in Mortal Realm M01 (Layer 1/15) across Qi, Body, Soul, Mind & Weapon
-  const [cultivation, setCultivation] = useState<PlayerCultivationState>(() =>
-    createInitialMortalCultivationState()
-  );
+  const [cultivation, setCultivation] = useState<PlayerCultivationState>(() => {
+    const base = createInitialMortalCultivationState();
+    return initialHydratedSave && initialHydratedSave.cultivationRealmIndex > 0
+      ? { ...base, currentRealmIndex: initialHydratedSave.cultivationRealmIndex }
+      : base;
+  });
   const [sectState, setSectState] = useState<SectHierarchyState>(() =>
     createInitialSectHierarchyState()
   );
@@ -711,10 +722,15 @@ export default function App() {
     return detectInitialTargetPlatform(window.innerWidth, hasCoarsePointer);
   });
   const [hdPackMounted, setHdPackMounted] = useState<boolean>(false);
+  const [renderingPipelineFlags, setRenderingPipelineFlags] =
+    useState<RenderingPipelineFlags>(ALL_REALISM_STAGES_ON);
+  const [isRealismPipelineOpen, setIsRealismPipelineOpen] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(sound.isMuted());
-  const [godmode, setGodmode] = useState<boolean>(true);
+  const [godmode, setGodmode] = useState<boolean>(false);
   const [isTimeFrozen, setIsTimeFrozen] = useState<boolean>(false);
-  const [activeAccountEmail, setActiveAccountEmail] = useState<string>(PRIMARY_ADMIN_EMAIL);
+  const [activeAccountEmail, setActiveAccountEmail] = useState<string>(
+    'commander@voxelrealms.example'
+  );
   const [moderatedPlayers, setModeratedPlayers] =
     useState<ModeratedPlayerRecord[]>(INITIAL_MODERATED_PLAYERS);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(INITIAL_SUPPORT_TICKETS);
@@ -842,8 +858,8 @@ export default function App() {
     handleToggleVipAutoRenew,
     handleCancelVipSubscription,
   } = useDailySystems({
-    initialCultivation: initialGodBundle.cultivation,
-    initialVipState: initialGodBundle.vipState,
+    initialCultivation: cultivation,
+    initialVipState: INITIAL_VIP_SUBSCRIPTION_STATE,
     castleLevel,
     cultivation,
     resources,
@@ -856,6 +872,12 @@ export default function App() {
     setSelectedMonster,
     onOpenDestinationModal: (destination) => setActiveModal(destination),
     setToastMessage,
+  });
+
+  const rankedExclusion = isCommanderExcludedFromRanked({
+    isGodmodeActive: godImmunity.immuneToAllThings || godmode,
+    isRootAdmin: isPrimaryAdminAccount(activeAccountEmail),
+    vipEvaluation,
   });
 
   // Extracted Lore Codex & EULA persistence/handlers
@@ -3187,186 +3209,32 @@ export default function App() {
 
   // Daily Login, Daily Missions, VIP Subscription & Lore/EULA handlers are managed by useDailySystems & useLoreAndEula hooks.
 
-  const handleSyncCloudAccount = useCallback(async () => {
-    const token = await getFreshIdToken();
-    if (!token) {
-      setToastMessage('Sign in with Google to save and sync your commander profile.');
-      return;
-    }
-
-    setIsSyncingAccount(true);
-    try {
-      const totalTroops = (Object.values(troops) as bigint[]).reduce((sum, n) => sum + n, 0n);
-      const discoveredIds = Object.keys(loreCodexState.discoveredRecords);
-      const discoveredCodexCount = discoveredIds.length;
-      const commanderName = authUser?.displayName || playerAppearance.name || 'Sovereign Vanguard';
-
-      if (authUser) {
-        await syncUserAccountDocuments(authUser, {
-          commanderName,
-          allianceTag: clan.tag || 'SOL',
-          castleLevel,
-          cultivationRealmIndex: cultivation.currentRealmIndex,
-          vipRank: vipEvaluation.tierConfig.rank,
-          karmaValue: cultivation.karma?.karmaValue ?? 0,
-          garrisonTroopsWire: totalTroops.toString(),
-          discoveredCodexIds: discoveredIds,
-        });
-      }
-
-      const profileRes = await authorizedFetch('/api/db/profile', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          commanderName,
-          allianceTag: clan.tag || 'SOL',
-          castleLevel,
-          cultivationRealmIndex: cultivation.currentRealmIndex,
-          vipTier: vipEvaluation.tierConfig.rank,
-          karma: cultivation.karma?.karmaValue ?? 0,
-          garrisonTroopsWire: totalTroops.toString(),
-          discoveredCodexCount,
-        }),
-      });
-
-      if (!profileRes.ok && profileRes.status !== 503) {
-        const errPayload = (await profileRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errPayload.error || 'Unable to sync commander profile.');
-      }
-
-      const saveRes = await authorizedFetch('/api/db/save', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          version: 1,
-          snapshot: {
-            castleLevel,
-            cultivationRealmIndex: cultivation.currentRealmIndex,
-            allianceTag: clan.tag,
-            garrisonTroopsWire: totalTroops.toString(),
-            savedAtIso: new Date().toISOString(),
-          },
-        }),
-      });
-
-      if (!saveRes.ok && saveRes.status !== 503) {
-        const errPayload = (await saveRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errPayload.error || 'Unable to save realm snapshot.');
-      }
-
-      setToastMessage(`Commander progress synced for ${authUser?.email || 'your account'}.`);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to sync commander progress right now.';
-      if (msg.includes('Quota exceeded')) {
-        setToastMessage('Daily storage quota exceeded. Free tier quota resets tomorrow.');
-      } else {
-        setToastMessage(msg);
-      }
-    } finally {
-      setIsSyncingAccount(false);
-    }
-  }, [
+  // Default persistent saves across localStorage (debounced) + Firestore & Cloud SQL (throttled when signed in)
+  const { handleSyncCloudAccount } = usePersistentRealmSave({
     authUser,
+    authLoading,
+    hasServerSession: Boolean(serverSession),
+    serverSessionEmail: serverSession?.email,
+    isChargeSafeLocked: usbGuard.chargeSafeState.locked,
+    getFreshIdToken,
     authorizedFetch,
     castleLevel,
-    clan.tag,
-    cultivation.currentRealmIndex,
-    cultivation.karma?.karmaValue,
-    getFreshIdToken,
-    loreCodexState.discoveredRecords,
-    playerAppearance.name,
+    resources,
     troops,
-    vipEvaluation.tierConfig.rank,
-  ]);
-
-  useEffect(() => {
-    if (serverSession?.email && serverSession.email !== 'guest@voxelrealms.example') {
-      setActiveAccountEmail(serverSession.email);
-    } else if (!authLoading && authUser?.email) {
-      setActiveAccountEmail(authUser.email);
-    }
-  }, [authLoading, authUser, serverSession]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (authLoading || !authUser) return;
-
-    const unsubscribeSave = subscribeToCommanderSave(
-      authUser.uid,
-      (save) => {
-        if (!save || cancelled) return;
-        setCastleLevel((prev) => Math.max(prev, save.castleLevel));
-        if (save.allianceTag) {
-          setClan((prev) => ({ ...prev, tag: save.allianceTag || prev.tag }));
-        }
-      },
-      (err) => {
-        if (!cancelled && err.message.includes('Quota exceeded')) {
-          setToastMessage('Daily storage quota exceeded. Free tier quota resets tomorrow.');
-        }
-      }
-    );
-
-    const loadAuthenticatedProfile = async () => {
-      const token = await getFreshIdToken();
-      if (!token || cancelled) return;
-      try {
-        const [profileRes, saveRes] = await Promise.all([
-          authorizedFetch('/api/db/profile'),
-          authorizedFetch('/api/db/save'),
-        ]);
-
-        if (profileRes.ok && !cancelled) {
-          const data = (await profileRes.json()) as {
-            ok?: boolean;
-            user?: { email?: string };
-            profile?: { castleLevel?: number; allianceTag?: string } | null;
-          };
-          if (data.user?.email && !cancelled) {
-            setActiveAccountEmail(data.user.email);
-          }
-          if (data.profile && typeof data.profile.castleLevel === 'number' && !cancelled) {
-            setCastleLevel((prev) => Math.max(prev, data.profile?.castleLevel ?? prev));
-          }
-          if (data.profile?.allianceTag && !cancelled) {
-            setClan((prev) => ({ ...prev, tag: data.profile?.allianceTag || prev.tag }));
-          }
-        }
-
-        if (saveRes.ok && !cancelled) {
-          const saveData = (await saveRes.json()) as {
-            ok?: boolean;
-            exists?: boolean;
-            snapshot?: { castleLevel?: number; allianceTag?: string } | null;
-          };
-          if (
-            saveData.exists &&
-            saveData.snapshot &&
-            typeof saveData.snapshot.castleLevel === 'number' &&
-            !cancelled
-          ) {
-            setCastleLevel((prev) => Math.max(prev, saveData.snapshot?.castleLevel ?? prev));
-          }
-          if (saveData.exists && saveData.snapshot?.allianceTag && !cancelled) {
-            setClan((prev) => ({ ...prev, tag: saveData.snapshot?.allianceTag || prev.tag }));
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load authenticated profile:', err);
-      }
-    };
-
-    loadAuthenticatedProfile();
-    return () => {
-      cancelled = true;
-      unsubscribeSave();
-    };
-  }, [authLoading, authUser, authorizedFetch, getFreshIdToken]);
+    heroes,
+    playerExp,
+    clanCoins,
+    clanTag: clan.tag || 'SOL',
+    playerAppearance,
+    cultivation,
+    vipRank: vipEvaluation.tierConfig.rank,
+    loreCodexState,
+    setCastleLevel,
+    setClan,
+    setActiveAccountEmail,
+    setIsSyncingAccount,
+    setToastMessage,
+  });
 
   // Connect Live RFC 6455 /ws/siege 20Hz Multiplayer WebSocket Client
   useEffect(() => {
@@ -3638,6 +3506,10 @@ export default function App() {
       mode: PvpArenaMode;
       opponentTier: PvpOpponentTier;
     }): Promise<PvpArenaMatchOutcome | null> => {
+      if (rankedExclusion.excluded) {
+        setToastMessage(`🛡️ ${rankedExclusion.reason}`);
+        return null;
+      }
       if (arenaActionBusy) return null;
       setArenaActionBusy(true);
       try {
@@ -3673,6 +3545,8 @@ export default function App() {
       arenaActionBusy,
       clan.tag,
       heroes.length,
+      rankedExclusion.excluded,
+      rankedExclusion.reason,
       syncLedgerBalancesToResources,
       totalTroopsCommittedWire,
     ]
@@ -3908,6 +3782,10 @@ export default function App() {
   }, [activeModal, fetchGlobalLeaderboard]);
 
   const handleSyncPlayerRank = useCallback(async () => {
+    if (rankedExclusion.excluded) {
+      setToastMessage(`🛡️ ${rankedExclusion.reason}`);
+      return;
+    }
     setLeaderboardSyncStatus('syncing');
     const monstersSlainCount = Math.max(0, actionCombatRef.current.totalKills ?? 0);
     const payload = {
@@ -3920,11 +3798,17 @@ export default function App() {
 
     try {
       if (serverSession) {
-        await authorizedFetch('/api/online/leaderboard/sync', {
+        const res = await authorizedFetch('/api/online/leaderboard/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+          setLeaderboardSyncStatus('error');
+          setToastMessage(`🛡️ ${errPayload.error || 'Ranked sync rejected by server.'}`);
+          return;
+        }
       }
       if (authUser && authUser.emailVerified) {
         await publishGlobalLeaderboardEntry(authUser, payload);
@@ -3945,6 +3829,8 @@ export default function App() {
     fetchGlobalLeaderboard,
     playerAppearance.name,
     playerPower,
+    rankedExclusion.excluded,
+    rankedExclusion.reason,
     serverSession,
   ]);
 
@@ -4024,6 +3910,7 @@ export default function App() {
         targetPlatform={targetPlatform}
         hdPackMounted={hdPackMounted}
         hdr10Preset={hdr10Preset}
+        renderingPipelineFlags={renderingPipelineFlags}
         liveMarchingCohorts={liveMarchingCohorts}
         spiritBeacons={guildWarState.beacons}
         tacticalPings={guildWarState.tacticalPings}
@@ -4140,7 +4027,7 @@ export default function App() {
         onCameraYawChange={(yawRad) => {
           cameraYawRef.current = yawRad;
         }}
-        isPaused={gameState === 'paused' || activeModal === 'cpp_core'}
+        isPaused={gameState === 'paused' || activeModal !== 'none'}
         canSprint={actionCombat.stamina > 2}
         onSprintChange={(sprinting) => {
           isSprintingRef.current = sprinting;
@@ -4330,25 +4217,6 @@ export default function App() {
           onOpenMarketplace={() =>
             setActiveModal((prev) => (prev === 'marketplace' ? 'none' : 'marketplace'))
           }
-          activeZoneName={activeWorldZone.name}
-          activeZoneSafe={activeWorldZone.safe}
-          onOpenPause={() => setGameState('paused')}
-          onOpenOrbitalPlanet={() => setActiveModal('orbital_planet')}
-          onOpenUsbShield={() => setActiveModal('usb_shield')}
-          isChargeSafeLocked={usbGuard.chargeSafeState.locked}
-        />
-      )}
-
-      {/* Real-Time Action Combat Strip & Low-HP / Domain Screen Vignette */}
-      {gameState === 'playing' && activeModal === 'none' && !isZenMode && (
-        <ActionCombatOverlay
-          combatState={actionCombat}
-          zone={activeWorldZone}
-          onTriggerAction={handleActionCombatTrigger}
-          onOpenPause={() => setGameState('paused')}
-          onToggleZenMode={() => setIsZenMode(true)}
-          isAudioMuted={isMuted}
-          onToggleAudioMute={() => setIsMuted(sound.toggleMute())}
           onOpenDungeonArena={() => {
             setDungeonArenaTab('raids');
             setActiveModal('dungeon_arena');
@@ -4357,7 +4225,35 @@ export default function App() {
             setSecretRealmsTab('realms');
             setActiveModal('secret_realms_assembly');
           }}
-          onOpenWeather={() => setActiveModal('weather')}
+          activeZoneName={activeWorldZone.name}
+          activeZoneSafe={activeWorldZone.safe}
+          onOpenPause={() => setGameState('paused')}
+          onOpenOrbitalPlanet={() => setActiveModal('orbital_planet')}
+          onOpenUsbShield={() => setActiveModal('usb_shield')}
+          isChargeSafeLocked={usbGuard.chargeSafeState.locked}
+          isRealismPipelineOpen={isRealismPipelineOpen}
+          onToggleRealismPipeline={() => setIsRealismPipelineOpen((prev) => !prev)}
+        />
+      )}
+
+      {/* Real-Time Action Combat Strip & Low-HP / Domain Screen Vignette */}
+      {gameState === 'playing' &&
+        activeModal === 'none' &&
+        !isZenMode &&
+        !isRealismPipelineOpen && (
+          <ActionCombatOverlay
+            combatState={actionCombat}
+            onTriggerAction={handleActionCombatTrigger}
+            onOpenPause={() => setGameState('paused')}
+          />
+        )}
+
+      {/* 10-Stage Realism Pipeline Showcase Bar */}
+      {gameState === 'playing' && activeModal === 'none' && !isZenMode && isRealismPipelineOpen && (
+        <RealismPipelineBar
+          flags={renderingPipelineFlags}
+          onChangeFlags={setRenderingPipelineFlags}
+          onClose={() => setIsRealismPipelineOpen(false)}
         />
       )}
 
@@ -4457,84 +4353,87 @@ export default function App() {
       )}
 
       {/* Open-World Chunk Streaming Loading Progress Bar */}
-      {gameState === 'playing' && activeModal === 'none' && !isZenMode && (
-        <div
-          data-testid="world-chunk-progress-container"
-          className="fixed bottom-[76px] sm:bottom-[86px] left-1/2 -translate-x-1/2 z-30 w-[184px] sm:w-72 pointer-events-none"
-        >
-          <div className="pointer-events-auto rounded-xl bg-slate-950/92 border border-slate-700/80 shadow-xl px-2.5 sm:px-3 py-1.5 space-y-1">
-            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  aria-hidden="true"
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isStreamingWorldChunks
-                      ? 'bg-amber-400'
-                      : worldMapStreamingProgress.isComplete
-                        ? 'bg-emerald-400'
-                        : currentBoundaryStatus.isNearChunkEdge
-                          ? 'bg-amber-400'
-                          : 'bg-sky-400'
-                  }`}
-                />
-                <span
-                  data-testid="world-chunk-progress-label"
-                  className="text-slate-200 font-semibold truncate"
-                >
-                  {worldMapStreamingProgress.statusLabel}
-                </span>
-                <span className="text-slate-500 hidden sm:inline shrink-0">
-                  C({currentBoundaryStatus.chunkX},{currentBoundaryStatus.chunkZ})
-                </span>
+      {gameState === 'playing' &&
+        activeModal === 'none' &&
+        !isZenMode &&
+        !isRealismPipelineOpen && (
+          <div
+            data-testid="world-chunk-progress-container"
+            className="fixed bottom-[118px] sm:bottom-[110px] left-1/2 -translate-x-1/2 z-30 w-[184px] sm:w-72 pointer-events-none"
+          >
+            <div className="pointer-events-auto rounded-xl bg-slate-950/92 border border-slate-700/80 shadow-xl px-2.5 sm:px-3 py-1.5 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isStreamingWorldChunks
+                        ? 'bg-amber-400'
+                        : worldMapStreamingProgress.isComplete
+                          ? 'bg-emerald-400'
+                          : currentBoundaryStatus.isNearChunkEdge
+                            ? 'bg-amber-400'
+                            : 'bg-sky-400'
+                    }`}
+                  />
+                  <span
+                    data-testid="world-chunk-progress-label"
+                    className="text-slate-200 font-semibold truncate"
+                  >
+                    {worldMapStreamingProgress.statusLabel}
+                  </span>
+                  <span className="text-slate-500 hidden sm:inline shrink-0">
+                    C({currentBoundaryStatus.chunkX},{currentBoundaryStatus.chunkZ})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span data-testid="world-chunk-progress-count" className="text-slate-300">
+                    {worldMapStreamingProgress.clampedStreamedChunks}/
+                    {worldMapStreamingProgress.totalExpectedChunks}
+                    {worldMapStreamingProgress.isExpandedBeyondRegion
+                      ? ` (+${worldMapStreamingProgress.expandedExtraChunks})`
+                      : ''}
+                  </span>
+                  <span
+                    data-testid="world-chunk-progress-percent"
+                    className={`font-bold ${
+                      worldMapStreamingProgress.isComplete
+                        ? 'text-emerald-300'
+                        : isStreamingWorldChunks || currentBoundaryStatus.isNearChunkEdge
+                          ? 'text-amber-300'
+                          : 'text-sky-300'
+                    }`}
+                  >
+                    {worldMapStreamingProgress.progressPercent}%
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span data-testid="world-chunk-progress-count" className="text-slate-300">
-                  {worldMapStreamingProgress.clampedStreamedChunks}/
-                  {worldMapStreamingProgress.totalExpectedChunks}
-                  {worldMapStreamingProgress.isExpandedBeyondRegion
-                    ? ` (+${worldMapStreamingProgress.expandedExtraChunks})`
-                    : ''}
-                </span>
-                <span
-                  data-testid="world-chunk-progress-percent"
-                  className={`font-bold ${
-                    worldMapStreamingProgress.isComplete
-                      ? 'text-emerald-300'
-                      : isStreamingWorldChunks || currentBoundaryStatus.isNearChunkEdge
-                        ? 'text-amber-300'
-                        : 'text-sky-300'
-                  }`}
-                >
-                  {worldMapStreamingProgress.progressPercent}%
-                </span>
-              </div>
-            </div>
 
-            <div
-              role="progressbar"
-              data-testid="world-chunk-progress-bar"
-              aria-label="Open-world map chunk streaming progress"
-              aria-valuemin={0}
-              aria-valuemax={worldMapStreamingProgress.totalExpectedChunks}
-              aria-valuenow={worldMapStreamingProgress.clampedStreamedChunks}
-              aria-valuetext={`${worldMapStreamingProgress.clampedStreamedChunks} of ${worldMapStreamingProgress.totalExpectedChunks} chunks streamed (${worldMapStreamingProgress.progressPercent}%)`}
-              className="h-1.5 w-full rounded-full bg-slate-800/95 border border-slate-700/60 overflow-hidden"
-            >
               <div
-                data-testid="world-chunk-progress-fill"
-                className={`h-full rounded-full transition-all duration-300 ${
-                  worldMapStreamingProgress.isComplete
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-300'
-                    : isStreamingWorldChunks || currentBoundaryStatus.isNearChunkEdge
-                      ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-300'
-                      : 'bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-400'
-                }`}
-                style={{ width: `${worldMapStreamingProgress.progressPercent}%` }}
-              />
+                role="progressbar"
+                data-testid="world-chunk-progress-bar"
+                aria-label="Open-world map chunk streaming progress"
+                aria-valuemin={0}
+                aria-valuemax={worldMapStreamingProgress.totalExpectedChunks}
+                aria-valuenow={worldMapStreamingProgress.clampedStreamedChunks}
+                aria-valuetext={`${worldMapStreamingProgress.clampedStreamedChunks} of ${worldMapStreamingProgress.totalExpectedChunks} chunks streamed (${worldMapStreamingProgress.progressPercent}%)`}
+                className="h-1.5 w-full rounded-full bg-slate-800/95 border border-slate-700/60 overflow-hidden"
+              >
+                <div
+                  data-testid="world-chunk-progress-fill"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    worldMapStreamingProgress.isComplete
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-300'
+                      : isStreamingWorldChunks || currentBoundaryStatus.isNearChunkEdge
+                        ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-300'
+                        : 'bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-400'
+                  }`}
+                  style={{ width: `${worldMapStreamingProgress.progressPercent}%` }}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Toggleable Admin 256×256 Voxel Chunk Grid Debug Overlay (streamedChunkKeysRef) */}
       {gameState === 'playing' && activeModal === 'none' && showChunkDebugOverlay && (
@@ -4802,6 +4701,8 @@ export default function App() {
             playerCastleLevel={castleLevel}
             globalSyncStatus={leaderboardSyncStatus}
             lastSyncedAtIso={lastLeaderboardSyncIso}
+            isSandboxGmExcluded={rankedExclusion.excluded}
+            rankedExclusionReason={rankedExclusion.reason}
             onRefreshLeaderboard={() => void fetchGlobalLeaderboard()}
             onSyncPlayerRank={() => void handleSyncPlayerRank()}
             onClose={() => setActiveModal('none')}
@@ -5133,6 +5034,8 @@ export default function App() {
             allianceTag={clan.tag || 'SOL'}
             availableTroopsWire={totalTroopsCommittedWire}
             busy={arenaActionBusy}
+            isSandboxGmExcluded={rankedExclusion.excluded}
+            rankedExclusionReason={rankedExclusion.reason}
             onRefresh={handleRefreshArenaAndTournament}
             onLaunchDungeonRaid={handleLaunchDungeonRaid}
             onLaunchArenaDuel={handleLaunchArenaDuel}

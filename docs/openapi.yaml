@@ -600,6 +600,9 @@ paths:
         '401':
           summary: Authentication required
           description: SessionCookie authentication required
+        '403':
+          summary: Excluded from ranked PvP in Sandbox GM mode
+          description: Sandbox GM subscription or Creator Godmode accounts cannot enter ranked PvP Arena duels
         '423':
           summary: USB Charge-Safe Lock active
           description: Commander session locked by Charge-Safe USB Guard
@@ -1526,6 +1529,9 @@ paths:
         '401':
           summary: Authentication required
           description: Missing or revoked server session
+        '403':
+          summary: Excluded from ranked leaderboards in Sandbox GM mode
+          description: Sandbox GM subscription or Creator Godmode accounts cannot submit entries to ranked global leaderboards
   /api/online/security/usb-guard:
     get:
       operationId: getUsbChargeSafeGuardState

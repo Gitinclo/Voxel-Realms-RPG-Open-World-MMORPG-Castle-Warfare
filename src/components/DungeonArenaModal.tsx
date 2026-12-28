@@ -27,6 +27,8 @@ export interface DungeonArenaModalProps {
   allianceTag: string;
   availableTroopsWire: string;
   busy: boolean;
+  isSandboxGmExcluded?: boolean;
+  rankedExclusionReason?: string | null;
   onRefresh: () => void | Promise<void>;
   onLaunchDungeonRaid: (params: {
     dungeonId: string;
@@ -56,6 +58,8 @@ export const DungeonArenaModal: React.FC<DungeonArenaModalProps> = ({
   allianceTag,
   availableTroopsWire,
   busy,
+  isSandboxGmExcluded = false,
+  rankedExclusionReason = null,
   onRefresh,
   onLaunchDungeonRaid,
   onLaunchArenaDuel,
@@ -410,15 +414,29 @@ export const DungeonArenaModal: React.FC<DungeonArenaModalProps> = ({
                   ))}
                 </div>
 
+                {isSandboxGmExcluded && (
+                  <div
+                    data-testid="arena-sandbox-exclusion-banner"
+                    className="p-3 rounded-lg bg-rose-950/80 border border-rose-500/50 text-xs text-rose-100"
+                  >
+                    {rankedExclusionReason ||
+                      'Sandbox GM / Creator Godmode accounts are excluded from Ranked PvP Arena matchmaking.'}
+                  </div>
+                )}
+
                 <div className="flex justify-end pt-2 border-t border-slate-800">
                   <button
                     type="button"
                     data-testid="launch-arena-duel-btn"
                     onClick={() => void handleArenaSubmit()}
-                    disabled={busy}
-                    className="min-h-[44px] px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                    disabled={busy || isSandboxGmExcluded}
+                    className="min-h-[44px] px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {busy ? 'Entering Arena...' : 'Enter Arena Match'}
+                    {isSandboxGmExcluded
+                      ? 'Excluded in Sandbox GM Mode'
+                      : busy
+                        ? 'Entering Arena...'
+                        : 'Enter Arena Match'}
                   </button>
                 </div>
               </div>

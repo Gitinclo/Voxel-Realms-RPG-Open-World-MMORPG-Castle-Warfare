@@ -82,7 +82,7 @@ function isValidUserPublicProfile(data: Record<string, unknown>): boolean {
     typeof data.vipRank === 'number' &&
     Number.isInteger(data.vipRank) &&
     data.vipRank >= 0 &&
-    data.vipRank <= 3 &&
+    data.vipRank <= 4 &&
     typeof data.karmaValue === 'number' &&
     Number.isInteger(data.karmaValue) &&
     data.karmaValue >= -100000 &&
@@ -341,6 +341,7 @@ test('Dirty Dozen #1–#12 adversarial payloads are all rejected (PERMISSION_DEN
   assert.match(rulesText, /incoming\(\)\.vipRank == 0/);
   assert.match(rulesText, /incoming\(\)\.vipRank == existing\(\)\.vipRank/);
   assert.match(rulesText, /match \/users\/\{userId\}\/entitlements\/vip/);
+  assert.match(rulesText, /'gm_sovereign'/);
   assert.match(rulesText, /isValidCodexId\(ids\[0\]\)/);
   assert.match(rulesText, /isValidCodexId\(ids\[ids\.size\(\) \/ 2\]\)/);
   assert.match(rulesText, /isValidCodexId\(ids\[ids\.size\(\) - 1\]\)/);

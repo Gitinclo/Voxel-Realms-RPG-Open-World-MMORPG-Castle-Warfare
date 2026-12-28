@@ -4,24 +4,10 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import {
-  Compass,
-  EyeOff,
-  Flame,
-  Heart,
-  Shield,
-  SlidersHorizontal,
-  Sparkles,
-  Swords,
-  Trophy,
-  Volume2,
-  VolumeX,
-  Wind,
-} from 'lucide-react';
+import { Flame, Heart, Pause, Shield, Sparkles, Swords, Wind } from 'lucide-react';
 import {
   ACTION_CLASSES,
   ActionCombatState,
-  WorldZoneInfo,
   getDomainSpec,
   listActiveStatusLabels,
 } from '../game/actionCombat';
@@ -30,28 +16,14 @@ export type ActionCombatTrigger = 'strike' | 'power' | 'heal' | 'dash' | 'domain
 
 interface ActionCombatOverlayProps {
   combatState: ActionCombatState;
-  zone: WorldZoneInfo;
   onTriggerAction: (action: ActionCombatTrigger) => void;
   onOpenPause: () => void;
-  onToggleZenMode?: () => void;
-  isAudioMuted?: boolean;
-  onToggleAudioMute?: () => void;
-  onOpenDungeonArena?: () => void;
-  onOpenSecretRealms?: () => void;
-  onOpenWeather?: () => void;
 }
 
 export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
   combatState,
-  zone,
   onTriggerAction,
   onOpenPause,
-  onToggleZenMode,
-  isAudioMuted = false,
-  onToggleAudioMute,
-  onOpenDungeonArena,
-  onOpenSecretRealms,
-  onOpenWeather,
 }) => {
   const cls = ACTION_CLASSES[combatState.classId];
   const domainSpec = getDomainSpec(combatState.domainLevel);
@@ -63,7 +35,6 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
       : 1;
   const activeStatuses = listActiveStatusLabels(combatState.statusEffects);
 
-  // Trailing damage ghost bar (delays downward HP transitions for crisp combat readability)
   const [ghostHpPct, setGhostHpPct] = useState(hpRatio * 100);
   useEffect(() => {
     const targetPct = hpRatio * 100;
@@ -77,7 +48,6 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
 
   const isLowHp = hpRatio < 0.25;
   const isDomainActive = combatState.domainActiveSec > 0;
-  const [mobileQuickDrawerOpen, setMobileQuickDrawerOpen] = useState(false);
 
   return (
     <>
@@ -95,12 +65,11 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
         />
       )}
 
-      {/* Compact Action Combat Strip — centered cleanly above the Chunk Progress Bar */}
+      {/* Compact Action Combat Strip — centered cleanly above the World Map Bar without touching side controls */}
       <div
         data-testid="action-combat-strip"
-        className="fixed bottom-[120px] sm:bottom-[142px] left-1/2 -translate-x-1/2 z-30 w-[184px] sm:w-[440px] pointer-events-none"
+        className="fixed bottom-[162px] sm:bottom-[158px] left-1/2 -translate-x-1/2 z-30 w-[216px] sm:w-[420px] max-w-[calc(100vw-16px)] pointer-events-none"
       >
-        {/* Combo / Streak Callout Pill */}
         {(combatState.comboCount >= 2 || isDomainActive) && (
           <div className="flex items-center justify-center gap-1.5 mb-1">
             {combatState.comboCount >= 2 && (
@@ -123,90 +92,34 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
           </div>
         )}
 
-        <div className="pointer-events-auto rounded-xl bg-slate-950/92 border border-slate-700/85 shadow-xl px-1.5 py-1 sm:px-2.5 sm:py-2 space-y-1 sm:space-y-1.5">
-          {/* Top Row: Class + Zone + Vitals Bars */}
-          <div className="flex items-center justify-between gap-1.5 text-[9px] sm:text-[10px] font-mono">
+        <div className="pointer-events-auto rounded-xl bg-slate-950/92 border border-slate-700/85 shadow-xl px-2 py-1.5 sm:px-2.5 sm:py-2 space-y-1.5">
+          {/* Top Row: Class Switcher Pill + Gold/Revive + Pause */}
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
             <button
               type="button"
               onClick={onOpenPause}
               data-testid="combat-class-pill"
-              className="flex items-center gap-1 text-slate-200 hover:text-amber-300 font-bold truncate cursor-pointer"
+              className="flex items-center gap-1.5 text-slate-200 hover:text-amber-300 font-bold truncate cursor-pointer min-h-[28px]"
               title="Open Pause & Class Switcher [Esc]"
             >
               <span>{cls.icon}</span>
               <span className="truncate">{cls.name}</span>
-              <span className="text-amber-400 hidden sm:inline">Lv.{combatState.playerLevel}</span>
+              <span className="text-amber-400">Lv.{combatState.playerLevel}</span>
             </button>
 
-            <span
-              data-testid="combat-zone-badge"
-              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold truncate max-w-[100px] sm:max-w-[190px] ${zone.badgeClass}`}
-            >
-              {zone.name}
-            </span>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <span className="hidden sm:inline text-amber-300 font-bold tabular-nums">
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-amber-300 font-bold tabular-nums">
                 {combatState.gold}g · 🪶{combatState.reviveTokens}
               </span>
-              {onOpenDungeonArena && (
-                <button
-                  type="button"
-                  data-testid="open-dungeon-arena-btn"
-                  onClick={onOpenDungeonArena}
-                  title="Open Biome Raids & Live PvP Arena"
-                  aria-label="Open Biome Raids and Live PvP Arena"
-                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-amber-500/50 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer touch-manipulation"
-                >
-                  <Trophy className="w-3 h-3" />
-                </button>
-              )}
-              {onOpenSecretRealms && (
-                <button
-                  type="button"
-                  data-testid="open-secret-realms-btn"
-                  onClick={onOpenSecretRealms}
-                  title="Open Secret Realms, Auction House & Immortal Assembly"
-                  aria-label="Open Secret Realms, Auction House and Immortal Assembly"
-                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-emerald-500/50 text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer touch-manipulation"
-                >
-                  <Compass className="w-3 h-3" />
-                </button>
-              )}
               <button
                 type="button"
-                data-testid="toggle-mobile-quick-drawer-btn"
-                onClick={() => setMobileQuickDrawerOpen((prev) => !prev)}
-                title="Mobile Quick Controls"
-                aria-label="Toggle Mobile Quick Controls"
-                className="sm:hidden p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-cyan-300 transition-colors cursor-pointer touch-manipulation"
+                onClick={onOpenPause}
+                title="Pause & Switch Class [Esc]"
+                aria-label="Pause and Switch Combat Class"
+                className="p-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
               >
-                <SlidersHorizontal className="w-3 h-3" />
+                <Pause className="w-3 h-3" />
               </button>
-              {onToggleAudioMute && (
-                <button
-                  type="button"
-                  data-testid="toggle-audio-mute-btn"
-                  onClick={onToggleAudioMute}
-                  title={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  aria-label={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer"
-                >
-                  {isAudioMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-                </button>
-              )}
-              {onToggleZenMode && (
-                <button
-                  type="button"
-                  data-testid="toggle-zen-mode-btn"
-                  onClick={onToggleZenMode}
-                  title="Hide HUD / Zen Mode [H]"
-                  aria-label="Hide HUD (Zen Mode)"
-                  className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-amber-300 transition-colors cursor-pointer"
-                >
-                  <EyeOff className="w-3 h-3" />
-                </button>
-              )}
             </div>
           </div>
 
@@ -247,7 +160,6 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
             </div>
           </div>
 
-          {/* Active Status Tags (if any) */}
           {activeStatuses.length > 0 && (
             <div className="flex items-center gap-1 flex-wrap">
               {activeStatuses.map((tag) => (
@@ -261,7 +173,7 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
             </div>
           )}
 
-          {/* 5 Action Combat Skill Buttons */}
+          {/* 5 Action Combat Skill Buttons (>=44px touch targets on mobile & desktop) */}
           <div className="grid grid-cols-5 gap-1">
             <button
               type="button"
@@ -270,13 +182,13 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               disabled={combatState.strikeCooldownSec > 0}
               aria-label="Basic Strike (Z)"
               title="Basic Strike [Z]"
-              className={`relative min-h-[40px] sm:min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              className={`relative min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 touch-manipulation ${
                 combatState.strikeCooldownSec > 0
                   ? 'bg-slate-900 border-slate-700 text-slate-500'
                   : 'bg-slate-900 hover:bg-rose-950/80 border-rose-500/50 text-rose-200'
               }`}
             >
-              <Swords className="w-3 h-3 text-rose-400" />
+              <Swords className="w-3.5 h-3.5 text-rose-400" />
               <span className="leading-tight mt-0.5">
                 {combatState.strikeCooldownSec > 0
                   ? `${combatState.strikeCooldownSec.toFixed(1)}s`
@@ -294,13 +206,13 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               disabled={combatState.powerCooldownSec > 0}
               aria-label={`Class Power: ${cls.powerSkillName} (X)`}
               title={`${cls.powerSkillName} [X] — ${cls.powerSkillDesc}`}
-              className={`relative min-h-[40px] sm:min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              className={`relative min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 touch-manipulation ${
                 combatState.powerCooldownSec > 0
                   ? 'bg-slate-900 border-slate-700 text-slate-500'
                   : 'bg-slate-900 hover:bg-sky-950/80 border-sky-400/50 text-sky-200'
               }`}
             >
-              <Flame className="w-3 h-3 text-sky-400" />
+              <Flame className="w-3.5 h-3.5 text-sky-400" />
               <span className="leading-tight mt-0.5">
                 {combatState.powerCooldownSec > 0
                   ? `${combatState.powerCooldownSec.toFixed(1)}s`
@@ -318,13 +230,13 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               disabled={combatState.healCooldownSec > 0}
               aria-label="Vitality Heal (C)"
               title="Vitality Heal [C]"
-              className={`relative min-h-[40px] sm:min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              className={`relative min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 touch-manipulation ${
                 combatState.healCooldownSec > 0
                   ? 'bg-slate-900 border-slate-700 text-slate-500'
                   : 'bg-slate-900 hover:bg-emerald-950/80 border-emerald-400/50 text-emerald-200'
               }`}
             >
-              <Heart className="w-3 h-3 text-emerald-400" />
+              <Heart className="w-3.5 h-3.5 text-emerald-400" />
               <span className="leading-tight mt-0.5">
                 {combatState.healCooldownSec > 0
                   ? `${combatState.healCooldownSec.toFixed(1)}s`
@@ -340,13 +252,13 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               disabled={combatState.dashCooldownSec > 0 || combatState.stamina < 20}
               aria-label="Phantom Dash (Ctrl)"
               title="Phantom Dash [Ctrl] (20 Stamina · i-frames)"
-              className={`relative min-h-[40px] sm:min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              className={`relative min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 touch-manipulation ${
                 combatState.dashCooldownSec > 0 || combatState.stamina < 20
                   ? 'bg-slate-900 border-slate-700 text-slate-500'
                   : 'bg-slate-900 hover:bg-cyan-950/80 border-cyan-400/50 text-cyan-200'
               }`}
             >
-              <Wind className="w-3 h-3 text-cyan-400" />
+              <Wind className="w-3.5 h-3.5 text-cyan-400" />
               <span className="leading-tight mt-0.5">
                 {combatState.dashCooldownSec > 0
                   ? `${combatState.dashCooldownSec.toFixed(1)}s`
@@ -362,7 +274,7 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               disabled={combatState.domainCooldownSec > 0}
               aria-label={`Ascendant Domain Lv.${combatState.domainLevel} (G)`}
               title={`Ascendant Domain Lv.${combatState.domainLevel} [G] — ${domainSpec.radiusMeters}m AoE · ${domainSpec.tickDps} DPS`}
-              className={`relative min-h-[40px] sm:min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              className={`relative min-h-[44px] rounded-lg px-1 py-1 border text-[9px] sm:text-[10px] font-mono font-bold tabular-nums flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 touch-manipulation ${
                 isDomainActive
                   ? 'bg-purple-600/90 border-purple-300 text-white shadow-md shadow-purple-500/40'
                   : combatState.domainCooldownSec > 0
@@ -371,9 +283,9 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               }`}
             >
               {isDomainActive ? (
-                <Sparkles className="w-3 h-3 text-amber-200" />
+                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
               ) : (
-                <Shield className="w-3 h-3 text-purple-400" />
+                <Shield className="w-3.5 h-3.5 text-purple-400" />
               )}
               <span className="leading-tight mt-0.5">
                 {combatState.domainCooldownSec > 0
@@ -385,50 +297,6 @@ export const ActionCombatOverlay: React.FC<ActionCombatOverlayProps> = ({
               </span>
             </button>
           </div>
-          {/* Collapsible Mobile Thumb-Zone Quick Drawer (>=44px targets, zero overflow) */}
-          {mobileQuickDrawerOpen && (
-            <div
-              data-testid="mobile-touch-quick-drawer"
-              className="sm:hidden pt-1 border-t border-slate-800 grid grid-cols-3 gap-1"
-            >
-              {onOpenSecretRealms && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileQuickDrawerOpen(false);
-                    onOpenSecretRealms();
-                  }}
-                  className="min-h-[44px] rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-[10px] font-mono font-bold text-emerald-200 touch-manipulation cursor-pointer"
-                >
-                  Realms
-                </button>
-              )}
-              {onOpenDungeonArena && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileQuickDrawerOpen(false);
-                    onOpenDungeonArena();
-                  }}
-                  className="min-h-[44px] rounded-lg bg-amber-950/90 border border-amber-500/50 text-[10px] font-mono font-bold text-amber-200 touch-manipulation cursor-pointer"
-                >
-                  Raids
-                </button>
-              )}
-              {onOpenWeather && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileQuickDrawerOpen(false);
-                    onOpenWeather();
-                  }}
-                  className="min-h-[44px] rounded-lg bg-cyan-950/90 border border-cyan-500/50 text-[10px] font-mono font-bold text-cyan-200 touch-manipulation cursor-pointer"
-                >
-                  Weather
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </>

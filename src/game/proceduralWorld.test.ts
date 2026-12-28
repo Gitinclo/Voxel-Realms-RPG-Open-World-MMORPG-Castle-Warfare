@@ -213,3 +213,43 @@ test('applyCrossPlatformPipeline mutates real Three.js LOD chains, InstancedMesh
   assert.equal(worldShaderUniforms.uUseRimLight.value, 1.0);
   assert.equal(worldShaderUniforms.uUseDetailNormals.value, 1.0);
 });
+
+test('createVolumetricCloudCanopy and applyRealismPipelineFlags toggle all 10 realism layers cleanly', async () => {
+  const THREE = await import('three');
+  const { createVolumetricCloudCanopy, updateVolumetricCloudCanopy, applyRealismPipelineFlags } =
+    await import('./proceduralWorld');
+  const { FLAT_BASELINE_FLAGS, ALL_REALISM_STAGES_ON } = await import('./renderingPipeline10');
+
+  const scene = new THREE.Scene();
+  const terrain = createVoxelTerrain();
+  const castle = createVoxelCastle(20);
+  const clouds = createVolumetricCloudCanopy();
+  scene.add(terrain, castle, clouds.group);
+
+  assert.ok(terrain.getObjectByName('VoxelPineGroveTrunkInstanced'));
+  assert.ok(terrain.getObjectByName('VoxelPineGroveCanopyInstanced'));
+  assert.ok(clouds.group.getObjectByName('VolumetricCloudStrataLower'));
+
+  updateVolumetricCloudCanopy(
+    clouds,
+    4.5,
+    new THREE.Vector3(0.4, 0.8, 0.3).normalize(),
+    0.5,
+    1.0,
+    0xfffbeb
+  );
+  assert.equal(clouds.uniforms.uTime.value, 4.5);
+
+  applyRealismPipelineFlags(scene, FLAT_BASELINE_FLAGS);
+  assert.equal(worldShaderUniforms.uUseDetailNormals.value, 0.0);
+  assert.equal(worldShaderUniforms.uUseRimLight.value, 0.0);
+  assert.equal(worldShaderUniforms.uUseSsrReflections.value, 0.0);
+  const grassTufts = terrain.getObjectByName('VoxelGrassTuftsInstanced');
+  assert.equal(grassTufts?.visible, false);
+
+  applyRealismPipelineFlags(scene, ALL_REALISM_STAGES_ON);
+  assert.equal(worldShaderUniforms.uUseDetailNormals.value, 1.0);
+  assert.equal(worldShaderUniforms.uUseRimLight.value, 1.0);
+  assert.equal(worldShaderUniforms.uUseSsrReflections.value, 1.0);
+  assert.equal(grassTufts?.visible, true);
+});

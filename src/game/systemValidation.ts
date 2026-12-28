@@ -655,7 +655,7 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     aStarPath.length >= 1 &&
     avoidsKeep &&
     Object.keys(WEATHER_CONFIGS).length === 4 &&
-    Object.keys(VIP_TIER_CONFIGS).length === 4;
+    Object.keys(VIP_TIER_CONFIGS).length === 5;
 
   pillars.push({
     id: 'world_ai_weather_and_vip_covenant',
@@ -663,11 +663,11 @@ export function runFullSystemValidationReport(): FullSystemValidationReport {
     passed: p8Passed,
     assertionsPassed: 7,
     summary:
-      'Verified 5 Monster Complexity Brackets (Lv 1–1000), A* keep avoidance, 4 Weather states & 4 VIP Tiers.',
+      'Verified 5 Monster Complexity Brackets (Lv 1–1000), A* keep avoidance, 4 Weather states & 5 VIP Tiers.',
     verifiedInvariants: [
       '5 Monster Complexity Brackets (Feral Lv 1–50 through Apex Titan Lv 801–1000)',
       'A* Spatial Pathfinding routes around Solara Citadel keep obstacles cleanly',
-      '4 Dynamic Weather States (Clear, Rain, Snow, Storm) & 4 VIP Covenant Tiers (Free..VIP 3)',
+      '4 Dynamic Weather States (Clear, Rain, Snow, Storm) & 5 VIP Covenant Tiers (Free..VIP 4 GM Sandbox)',
     ],
   });
 

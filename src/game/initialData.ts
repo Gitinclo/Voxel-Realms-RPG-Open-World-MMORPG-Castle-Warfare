@@ -42,6 +42,28 @@ export const INITIAL_APPEARANCE: CharacterAppearance = {
   clanTag: 'VALOR',
 };
 
+export const INITIAL_STARTER_APPEARANCE: CharacterAppearance = {
+  ...INITIAL_APPEARANCE,
+  name: 'Aiden Skyrender',
+  title: 'Recruit Commander',
+  armorTier: 1,
+};
+
+export const INITIAL_STARTER_RESOURCES: GameResources = {
+  wood: 8_000n,
+  steel: 6_000n,
+  copper: 4_500n,
+  grain: 10_000n,
+  oil: 3_000n,
+  diamond: 250n,
+};
+
+export const INITIAL_STARTER_TROOPS: PlayerTroopRoster = {
+  shieldbearer_t1: 600n,
+  shooter_t1: 600n,
+  bomber_t1: 300n,
+};
+
 export const INITIAL_RESOURCES: GameResources = {
   wood: 1_250_000n,
   steel: 980_000n,
@@ -141,6 +163,15 @@ export const INITIAL_HEROES: Hero[] = [
     },
     skillName: 'Wrath of Asgard',
     skillDesc: 'Summons celestial lightning bolts that stun enemy titans for 4 seconds.',
+  },
+];
+
+export const INITIAL_STARTER_HEROES: Hero[] = [
+  {
+    ...INITIAL_HEROES[0],
+    level: 1,
+    star: 1,
+    power: 25_000n,
   },
 ];
 

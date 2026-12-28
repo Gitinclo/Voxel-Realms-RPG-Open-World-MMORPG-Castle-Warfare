@@ -504,6 +504,8 @@ paths:
           description: Missing idempotencyKey, invalid mode/tier, or zero troopsCommitted
         '401':
           description: SessionCookie authentication required
+        '403':
+          description: Sandbox GM subscription or Creator Godmode accounts cannot enter ranked PvP Arena duels
         '423':
           description: Commander session locked by Charge-Safe USB Guard
         '429':
@@ -1302,6 +1304,8 @@ paths:
           description: Out-of-bounds castleLevel, powerWire, or monstersSlain
         '401':
           description: Missing or revoked server session
+        '403':
+          description: Sandbox GM subscription or Creator Godmode accounts cannot submit entries to ranked global leaderboards
   /api/online/security/usb-guard:
     get:
       operationId: getUsbChargeSafeGuardState

@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { CharacterAppearance, MonsterTarget, NPC, ResourceNode } from '../types/game';
 import { getSpeciesSpec } from './species';
+import type { RenderingPipelineFlags } from './renderingPipeline10';
 
 /**
  * Graphics Quality Preset Type
@@ -211,6 +212,8 @@ function createSoftContactShadow(radius: number, opacity: number = 0.48): THREE.
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = 0.03;
+  mesh.userData.isContactShadow = true;
+  mesh.userData.skipRealismMutation = true;
   return mesh;
 }
 
@@ -228,6 +231,7 @@ export const worldShaderUniforms = {
   uUseDetailNormals: { value: 1.0 },
   uUseParallax: { value: 1.0 },
   uUseSubsurface: { value: 1.0 },
+  uUseSsrReflections: { value: 1.0 },
   uBakedLightIntensity: { value: 0.75 },
 };
 
@@ -297,6 +301,7 @@ function attachUnifiedStoneUberShader(
     shader.uniforms.uUseRimLight = worldShaderUniforms.uUseRimLight;
     shader.uniforms.uUseDetailNormals = worldShaderUniforms.uUseDetailNormals;
     shader.uniforms.uUseParallax = worldShaderUniforms.uUseParallax;
+    shader.uniforms.uUseSsrReflections = worldShaderUniforms.uUseSsrReflections;
     shader.uniforms.uBakedLightIntensity = worldShaderUniforms.uBakedLightIntensity;
 
     shader.fragmentShader =
@@ -304,6 +309,7 @@ function attachUnifiedStoneUberShader(
       uniform float uUseRimLight;
       uniform float uUseDetailNormals;
       uniform float uUseParallax;
+      uniform float uUseSsrReflections;
       uniform float uBakedLightIntensity;
       ` +
       shader.fragmentShader.replace(
@@ -313,6 +319,11 @@ function attachUnifiedStoneUberShader(
           vec3 viewDirS = normalize(vViewPosition);
           float edgeSpec = pow(1.0 - abs(dot(viewDirS, normal)), 3.2);
           gl_FragColor.rgb += vec3(0.82, 0.90, 1.0) * edgeSpec * 0.12 * uUseRimLight;
+        }
+        if (uUseSsrReflections > 0.5) {
+          vec3 viewDirR = normalize(vViewPosition);
+          float wetGrazing = pow(1.0 - abs(dot(viewDirR, normal)), 2.8) * max(0.0, normal.y * 0.5 + 0.5);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb + vec3(0.28, 0.45, 0.65), wetGrazing * 0.18);
         }
         #include <dithering_fragment>
         `
@@ -324,6 +335,7 @@ function attachGerstnerWaterShader(mat: THREE.MeshPhysicalMaterial) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = worldShaderUniforms.uTime;
     shader.uniforms.uWaveHeight = worldShaderUniforms.uWaveHeight;
+    shader.uniforms.uUseSsrReflections = worldShaderUniforms.uUseSsrReflections;
 
     shader.vertexShader =
       `
@@ -345,6 +357,7 @@ function attachGerstnerWaterShader(mat: THREE.MeshPhysicalMaterial) {
     shader.fragmentShader =
       `
       uniform float uTime;
+      uniform float uUseSsrReflections;
       varying vec3 vWaterWorldPos;
       ` +
       shader.fragmentShader.replace(
@@ -354,8 +367,9 @@ function attachGerstnerWaterShader(mat: THREE.MeshPhysicalMaterial) {
         float foam = smoothstep(0.68, 0.96, caustic);
         vec3 viewDirW = normalize(vViewPosition);
         float skyFresnel = pow(1.0 - abs(dot(viewDirW, normal)), 3.0);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.38, 0.92, 1.0), skyFresnel * 0.45);
-        gl_FragColor.rgb += vec3(0.88, 0.98, 1.0) * foam * 0.22;
+        float ssrStrength = uUseSsrReflections > 0.5 ? 0.52 : 0.08;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.42, 0.92, 1.0), skyFresnel * ssrStrength);
+        gl_FragColor.rgb += vec3(0.88, 0.98, 1.0) * foam * (uUseSsrReflections > 0.5 ? 0.24 : 0.12);
         #include <dithering_fragment>
         `
       );
@@ -603,19 +617,316 @@ export function updateWorldShaderUniforms(
   stoneClearcoat: number,
   waterWaveHeight: number,
   windSwayStrength: number,
-  rimStrength: number
+  rimStrength: number,
+  pbrEnabled: boolean = true,
+  ssrEnabled: boolean = true
 ): void {
   worldShaderUniforms.uTime.value = elapsedSec;
   worldShaderUniforms.uWaveHeight.value = waterWaveHeight;
   worldShaderUniforms.uWindStrength.value = windSwayStrength;
   worldShaderUniforms.uRimStrength.value = rimStrength;
 
-  voxelMaterials.cobblestone.roughness = roadRoughness;
-  voxelMaterials.cobblestone.clearcoat = roadClearcoat;
-  voxelMaterials.stone.roughness = stoneRoughness;
-  voxelMaterials.stone.clearcoat = stoneClearcoat;
-  voxelMaterials.stoneDark.roughness = Math.max(0.14, stoneRoughness - 0.06);
-  voxelMaterials.stoneDark.clearcoat = Math.min(1.0, stoneClearcoat + 0.08);
+  if (pbrEnabled) {
+    voxelMaterials.cobblestone.roughness = roadRoughness;
+    voxelMaterials.stone.roughness = stoneRoughness;
+    voxelMaterials.stoneDark.roughness = Math.max(0.14, stoneRoughness - 0.06);
+  } else {
+    voxelMaterials.cobblestone.roughness = 0.94;
+    voxelMaterials.stone.roughness = 0.94;
+    voxelMaterials.stoneDark.roughness = 0.94;
+  }
+
+  if (ssrEnabled) {
+    voxelMaterials.cobblestone.clearcoat = roadClearcoat;
+    voxelMaterials.stone.clearcoat = stoneClearcoat;
+    voxelMaterials.stoneDark.clearcoat = Math.min(1.0, stoneClearcoat + 0.08);
+  } else {
+    voxelMaterials.cobblestone.clearcoat = 0;
+    voxelMaterials.stone.clearcoat = 0;
+    voxelMaterials.stoneDark.clearcoat = 0;
+  }
+}
+
+export interface VolumetricCloudCanopyHandle {
+  group: THREE.Group;
+  uniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uOvercast: { value: number };
+    uDayFactor: { value: number };
+    uSunColor: { value: THREE.Color };
+    uCloudBaseColor: { value: THREE.Color };
+  };
+}
+
+/**
+ * Builds an optimized 3-octave GLSL FBM Volumetric Cloud Canopy with solar forward scattering,
+ * silver-lining rim glow, self-shadowed cloud undersides, and smooth horizon attenuation.
+ */
+export function createVolumetricCloudCanopy(): VolumetricCloudCanopyHandle {
+  const group = new THREE.Group();
+  group.name = 'VolumetricVoxelClouds';
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0.45, 0.78, 0.42).normalize() },
+    uOvercast: { value: 0.32 },
+    uDayFactor: { value: 1.0 },
+    uSunColor: { value: new THREE.Color(0xfffbeb) },
+    uCloudBaseColor: { value: new THREE.Color(0xcbd5e1) },
+  };
+
+  const canopyMat = new THREE.ShaderMaterial({
+    uniforms: {
+      ...uniforms,
+      uOpacityScale: { value: 0.88 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform float uOvercast;
+      uniform float uDayFactor;
+      uniform vec3 uSunColor;
+      uniform vec3 uCloudBaseColor;
+      uniform float uOpacityScale;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 3; i++) {
+          v += a * noise2(p);
+          p = rot * p * 2.04 + vec2(17.1, 31.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 coord = vWorldPos.xz * 0.015 + vec2(uTime * 0.022, uTime * 0.009);
+        float baseNoise = fbm(coord);
+        float detailNoise = noise2(coord * 3.2 - vec2(uTime * 0.03, 0.0));
+        float density = baseNoise * 0.78 + detailNoise * 0.22;
+
+        float coverage = mix(0.41, 0.23, clamp(uOvercast, 0.0, 1.0));
+        float cloudMask = smoothstep(coverage, coverage + 0.34, density);
+
+        vec2 sunStep = normalize(uSunDir.xz + vec2(0.001, 0.001)) * 0.09;
+        float sunSample = fbm(coord + sunStep);
+        float selfShadow = clamp(1.0 - (sunSample - baseNoise) * 2.6, 0.35, 1.0);
+
+        vec3 viewRay = normalize(vWorldPos - cameraPosition);
+        float cosTheta = max(0.0, dot(viewRay, normalize(uSunDir)));
+        float forwardScatter = pow(cosTheta, 6.0) * 0.65 + pow(cosTheta, 20.0) * 0.82;
+
+        vec3 shadowCol = mix(vec3(0.08, 0.11, 0.20), uCloudBaseColor * 0.68, uDayFactor);
+        vec3 litCol = mix(vec3(0.24, 0.30, 0.48), uSunColor, uDayFactor);
+        vec3 finalCol = mix(shadowCol, litCol, selfShadow);
+        finalCol += uSunColor * forwardScatter * (1.0 - cloudMask * 0.42) * uDayFactor;
+
+        float radialDist = length(vUv - 0.5) * 2.0;
+        float horizonFade = 1.0 - smoothstep(0.55, 0.96, radialDist);
+
+        float alpha = cloudMask * horizonFade * uOpacityScale;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(finalCol, alpha);
+      }
+    `,
+  });
+
+  const lowerGeo = new THREE.PlaneGeometry(360, 360, 12, 12);
+  lowerGeo.rotateX(-Math.PI / 2);
+  const cloudPosAttr = lowerGeo.attributes.position;
+  for (let i = 0; i < cloudPosAttr.count; i++) {
+    const cx = cloudPosAttr.getX(i);
+    const cz = cloudPosAttr.getZ(i);
+    const distSq = (cx * cx + cz * cz) / (180 * 180);
+    cloudPosAttr.setY(i, -distSq * 14);
+  }
+  cloudPosAttr.needsUpdate = true;
+  const lowerCanopy = new THREE.Mesh(lowerGeo, canopyMat);
+  lowerCanopy.position.y = 33;
+  lowerCanopy.name = 'VolumetricCloudStrataLower';
+  lowerCanopy.userData.skipRealismMutation = true;
+
+  group.add(lowerCanopy);
+  return { group, uniforms };
+}
+
+export function updateVolumetricCloudCanopy(
+  handle: VolumetricCloudCanopyHandle,
+  timeSec: number,
+  sunDir: THREE.Vector3,
+  overcastAmount: number,
+  dayFactor: number,
+  sunColorHex: number
+): void {
+  handle.uniforms.uTime.value = timeSec;
+  handle.uniforms.uSunDir.value.copy(sunDir);
+  handle.uniforms.uOvercast.value = overcastAmount;
+  handle.uniforms.uDayFactor.value = dayFactor;
+  handle.uniforms.uSunColor.value.setHex(sunColorHex);
+}
+
+interface RealismMaterialOrigCache {
+  map: THREE.Texture | null;
+  normalMap: THREE.Texture | null;
+  bumpMap: THREE.Texture | null;
+  normalScaleX: number;
+  normalScaleY: number;
+  bumpScale: number;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  reflectivity: number;
+  aoMapIntensity: number;
+  flatShading: boolean;
+  emissiveIntensity: number;
+}
+
+/**
+ * Applies the 10-Stage Realism Pipeline toggles across materials, sculpted geometry details,
+ * instanced nature layers, contact shadows, and shader uniforms without tearing down the world.
+ */
+export function applyRealismPipelineFlags(scene: THREE.Scene, flags: RenderingPipelineFlags): void {
+  worldShaderUniforms.uUseDetailNormals.value = flags.normal_map ? 1.0 : 0.0;
+  worldShaderUniforms.uUseParallax.value = flags.normal_map ? 1.0 : 0.0;
+  worldShaderUniforms.uUseRimLight.value = flags.global_illumination ? 1.0 : 0.0;
+  worldShaderUniforms.uUseSubsurface.value = flags.global_illumination ? 1.0 : 0.0;
+  worldShaderUniforms.uBakedLightIntensity.value = flags.global_illumination ? 0.75 : 0.0;
+  worldShaderUniforms.uUseSsrReflections.value = flags.screen_space_reflections ? 1.0 : 0.0;
+
+  const mutatedMaterials = new Set<THREE.Material>();
+
+  scene.traverse((obj) => {
+    if (obj.userData.isSculptedDetail === true) {
+      obj.visible = flags.mesh_geometry;
+    }
+    if (obj.userData.isEnvironmentalInstanced === true && obj instanceof THREE.InstancedMesh) {
+      obj.visible = flags.instancing;
+    }
+    if (obj.userData.isContactShadow === true) {
+      obj.visible = flags.shadow_map;
+    }
+
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.userData.skipRealismMutation === true) return;
+
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat || mutatedMaterials.has(mat)) continue;
+      mutatedMaterials.add(mat);
+
+      if (
+        !(mat instanceof THREE.MeshStandardMaterial) &&
+        !(mat instanceof THREE.MeshPhysicalMaterial)
+      ) {
+        continue;
+      }
+      if (mat.userData.skipRealismMutation === true) continue;
+
+      let orig = mat.userData.__realismOrig as RealismMaterialOrigCache | undefined;
+      if (!orig) {
+        orig = {
+          map: mat.map ?? null,
+          normalMap: mat.normalMap ?? null,
+          bumpMap: mat.bumpMap ?? null,
+          normalScaleX: mat.normalScale?.x ?? 1,
+          normalScaleY: mat.normalScale?.y ?? 1,
+          bumpScale: mat.bumpScale ?? 0,
+          roughness: mat.roughness ?? 0.7,
+          metalness: mat.metalness ?? 0.0,
+          clearcoat: mat instanceof THREE.MeshPhysicalMaterial ? (mat.clearcoat ?? 0) : 0,
+          reflectivity: mat instanceof THREE.MeshPhysicalMaterial ? (mat.reflectivity ?? 0.5) : 0.5,
+          aoMapIntensity: mat.aoMapIntensity ?? 1,
+          flatShading: Boolean(mat.flatShading),
+          emissiveIntensity: mat.emissiveIntensity ?? 0,
+        };
+        mat.userData.__realismOrig = orig;
+      }
+
+      let needsShaderRecompile = false;
+
+      // 1. Sculpted Geometry vs Flat Shaded Low-Poly look
+      const targetFlat = !flags.mesh_geometry;
+      if (mat.flatShading !== targetFlat) {
+        mat.flatShading = targetFlat;
+        needsShaderRecompile = true;
+      }
+
+      // 2. PBR Materials (Albedo map, roughness/metalness calibration)
+      const targetMap = flags.pbr ? orig.map : null;
+      if (mat.map !== targetMap) {
+        mat.map = targetMap;
+        needsShaderRecompile = true;
+      }
+      mat.roughness = flags.pbr ? orig.roughness : 0.94;
+      mat.metalness = flags.pbr ? orig.metalness : 0.0;
+      mat.emissiveIntensity = flags.pbr ? orig.emissiveIntensity : orig.emissiveIntensity * 0.25;
+
+      // 3. Normal & Micro-Bump Maps
+      const targetNormalMap = flags.normal_map ? orig.normalMap : null;
+      const targetBumpMap = flags.normal_map ? orig.bumpMap : null;
+      if (mat.normalMap !== targetNormalMap || mat.bumpMap !== targetBumpMap) {
+        mat.normalMap = targetNormalMap;
+        mat.bumpMap = targetBumpMap;
+        needsShaderRecompile = true;
+      }
+      if (mat.normalScale) {
+        if (flags.normal_map) {
+          mat.normalScale.set(orig.normalScaleX, orig.normalScaleY);
+        } else {
+          mat.normalScale.set(0, 0);
+        }
+      }
+      mat.bumpScale = flags.normal_map ? orig.bumpScale : 0;
+
+      // 7. Global Illumination / Ambient Occlusion
+      mat.aoMapIntensity = flags.global_illumination ? orig.aoMapIntensity : 0;
+
+      // 8. Screen Space Reflections / Clearcoat Speculars
+      if (mat instanceof THREE.MeshPhysicalMaterial) {
+        mat.clearcoat = flags.screen_space_reflections ? orig.clearcoat : 0;
+        mat.reflectivity = flags.screen_space_reflections ? orig.reflectivity : 0;
+      }
+
+      if (needsShaderRecompile) {
+        mat.needsUpdate = true;
+      }
+    }
+  });
 }
 
 export interface AppliedPipelineExecutionSummary {
@@ -987,6 +1298,7 @@ export function createVoxelTerrain(): THREE.Group {
 
   grassTuftInstanced.name = 'VoxelGrassTuftsInstanced';
   grassTuftInstanced.userData.populatedInstanceCount = tIdx;
+  grassTuftInstanced.userData.isEnvironmentalInstanced = true;
   grassTuftInstanced.count = tIdx;
   grassTuftInstanced.instanceMatrix.needsUpdate = true;
   if (grassTuftInstanced.instanceColor) grassTuftInstanced.instanceColor.needsUpdate = true;
@@ -995,6 +1307,71 @@ export function createVoxelTerrain(): THREE.Group {
   terrainGroup.add(grassInstanced);
   terrainGroup.add(stoneInstanced);
   terrainGroup.add(grassTuftInstanced);
+
+  // 120 GPU-Instanced Alpine Valley Conifers (2 draw calls total: trunks + foliage cones)
+  const pineCount = 120;
+  const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 2.6, 8);
+  const pineCanopyGeo = new THREE.ConeGeometry(1.45, 3.8, 8);
+  const pineTrunkInstanced = new THREE.InstancedMesh(
+    pineTrunkGeo,
+    voxelMaterials.woodTrunk,
+    pineCount
+  );
+  pineTrunkInstanced.name = 'VoxelPineGroveTrunkInstanced';
+  pineTrunkInstanced.userData.isEnvironmentalInstanced = true;
+  pineTrunkInstanced.castShadow = true;
+  pineTrunkInstanced.receiveShadow = true;
+
+  const pineCanopyInstanced = new THREE.InstancedMesh(
+    pineCanopyGeo,
+    voxelMaterials.leaves,
+    pineCount
+  );
+  pineCanopyInstanced.name = 'VoxelPineGroveCanopyInstanced';
+  pineCanopyInstanced.userData.isEnvironmentalInstanced = true;
+  pineCanopyInstanced.castShadow = true;
+  pineCanopyInstanced.receiveShadow = true;
+
+  const dummyObj = new THREE.Object3D();
+  let pinePlaced = 0;
+  for (let p = 0; p < 180 && pinePlaced < pineCount; p++) {
+    const angle = p * 2.3999632; // Golden angle distribution
+    const radius = 23 + (p % 15) * 1.15;
+    const px = Math.cos(angle) * radius;
+    const pz = Math.sin(angle) * radius;
+    if (Math.abs(px) < 4.5 || Math.abs(pz) < 4.5) continue; // Keep Imperial avenues clear
+
+    const baseElevation = Math.floor(
+      Math.sin(px * 0.08) * 1.5 +
+        Math.cos(pz * 0.08) * 1.5 +
+        (radius > 28 ? (radius - 28) * 0.15 : 0)
+    );
+    const groundY = baseElevation * 2;
+    const treeScale = 0.85 + ((p * 37) % 30) * 0.012;
+
+    dummyObj.position.set(px, groundY + 1.3 * treeScale, pz);
+    dummyObj.rotation.set(0, angle, 0);
+    dummyObj.scale.set(treeScale, treeScale, treeScale);
+    dummyObj.updateMatrix();
+    pineTrunkInstanced.setMatrixAt(pinePlaced, dummyObj.matrix);
+
+    dummyObj.position.set(px, groundY + 3.45 * treeScale, pz);
+    dummyObj.updateMatrix();
+    pineCanopyInstanced.setMatrixAt(pinePlaced, dummyObj.matrix);
+
+    tempColor.setHex(p % 3 === 0 ? 0x16a34a : p % 3 === 1 ? 0x22c55e : 0x15803d);
+    pineCanopyInstanced.setColorAt(pinePlaced, tempColor);
+    pinePlaced++;
+  }
+  pineTrunkInstanced.count = pinePlaced;
+  pineCanopyInstanced.count = pinePlaced;
+  pineTrunkInstanced.instanceMatrix.needsUpdate = true;
+  pineCanopyInstanced.instanceMatrix.needsUpdate = true;
+  if (pineCanopyInstanced.instanceColor) pineCanopyInstanced.instanceColor.needsUpdate = true;
+  pineTrunkInstanced.computeBoundingSphere();
+  pineCanopyInstanced.computeBoundingSphere();
+  terrainGroup.add(pineTrunkInstanced);
+  terrainGroup.add(pineCanopyInstanced);
 
   // Imperial Avenue Lantern Posts + Golden Filigree Caps (High-Segment Cylinders & Beveled Lamps)
   const lanternCoords = [
@@ -1280,23 +1657,27 @@ export function createVoxelCastle(level: number): THREE.Group {
     const northMerlon = new THREE.Mesh(merlonGeo, voxelMaterials.stone);
     northMerlon.position.set(i, 4.65, -7.4);
     northMerlon.castShadow = true;
+    northMerlon.userData.isSculptedDetail = true;
     castle.add(northMerlon);
 
     if (Math.abs(i) > 2.2) {
       const southMerlon = new THREE.Mesh(merlonGeo, voxelMaterials.stone);
       southMerlon.position.set(i, 4.65, 7.4);
       southMerlon.castShadow = true;
+      southMerlon.userData.isSculptedDetail = true;
       castle.add(southMerlon);
     }
 
     const westMerlon = new THREE.Mesh(merlonGeo, voxelMaterials.stone);
     westMerlon.position.set(-7.4, 4.65, i);
     westMerlon.castShadow = true;
+    westMerlon.userData.isSculptedDetail = true;
     castle.add(westMerlon);
 
     const eastMerlon = new THREE.Mesh(merlonGeo, voxelMaterials.stone);
     eastMerlon.position.set(7.4, 4.65, i);
     eastMerlon.castShadow = true;
+    eastMerlon.userData.isSculptedDetail = true;
     castle.add(eastMerlon);
   }
 
@@ -1320,6 +1701,7 @@ export function createVoxelCastle(level: number): THREE.Group {
     buttress.position.set(bx, 4 + keepHeight * 0.34, bz);
     buttress.rotation.y = rotY;
     buttress.castShadow = true;
+    buttress.userData.isSculptedDetail = true;
     castle.add(buttress);
   });
 
@@ -1329,6 +1711,7 @@ export function createVoxelCastle(level: number): THREE.Group {
     voxelMaterials.goldAccent
   );
   crownTrim.position.y = 4 + keepHeight;
+  crownTrim.userData.isSculptedDetail = true;
   castle.add(crownTrim);
 
   // High-Poly Stained-Glass Gothic Rose Window on Front Keep Facade
@@ -1343,10 +1726,12 @@ export function createVoxelCastle(level: number): THREE.Group {
     voxelMaterials.goldAccent
   );
   roseWindow.position.set(0, 4 + keepHeight * 0.62, 5.18);
+  roseWindow.userData.isSculptedDetail = true;
   castle.add(roseWindow);
 
   const roseGlass = new THREE.Mesh(new THREE.CircleGeometry(1.12, 32), windowMat);
   roseGlass.position.set(0, 4 + keepHeight * 0.62, 5.14);
+  roseGlass.userData.isSculptedDetail = true;
   castle.add(roseGlass);
 
   // Glowing Arched Lancet Windows on the Keep facades
@@ -1399,10 +1784,12 @@ export function createVoxelCastle(level: number): THREE.Group {
     const eaveRing = new THREE.Mesh(eaveRingGeo, voxelMaterials.goldAccent);
     eaveRing.rotation.x = Math.PI / 2;
     eaveRing.position.set(ox, towerHeight + 0.15, oz);
+    eaveRing.userData.isSculptedDetail = true;
     castle.add(eaveRing);
 
     const finial = new THREE.Mesh(finialGeo, voxelMaterials.goldAccent);
     finial.position.set(ox, towerHeight + 4.5, oz);
+    finial.userData.isSculptedDetail = true;
     castle.add(finial);
   });
 
@@ -1420,6 +1807,7 @@ export function createVoxelCastle(level: number): THREE.Group {
     voxelMaterials.goldAccent
   );
   gateArchRing.position.set(0, 3.6, 9.28);
+  gateArchRing.userData.isSculptedDetail = true;
   castle.add(gateArchRing);
 
   const gateGeo = createChamferedBlockGeometry(3.8, 4.8, 2.6, 0.08, 2);
@@ -1438,6 +1826,7 @@ export function createVoxelCastle(level: number): THREE.Group {
   for (let bx = -1.4; bx <= 1.4; bx += 0.7) {
     const bar = new THREE.Mesh(barGeo, voxelMaterials.steelOre);
     bar.position.set(bx, 2.4, 9.4);
+    bar.userData.isSculptedDetail = true;
     castle.add(bar);
   }
 
@@ -1448,6 +1837,7 @@ export function createVoxelCastle(level: number): THREE.Group {
       voxelMaterials.stoneDark
     );
     pedestal.position.set(bx, 0.72, 9.8);
+    pedestal.userData.isSculptedDetail = true;
     castle.add(pedestal);
 
     const flame = new THREE.Mesh(
@@ -1455,6 +1845,7 @@ export function createVoxelCastle(level: number): THREE.Group {
       voxelMaterials.lanternGlow
     );
     flame.position.set(bx, 1.68, 9.8);
+    flame.userData.isSculptedDetail = true;
     castle.add(flame);
   });
 
@@ -1482,6 +1873,7 @@ export function createVoxelCastle(level: number): THREE.Group {
   );
   outerRing.rotation.x = Math.PI / 3;
   outerRing.name = 'CastleSpireRingOuter';
+  outerRing.userData.isSculptedDetail = true;
   spire.add(outerRing);
 
   const innerRing = new THREE.Mesh(
@@ -1490,6 +1882,7 @@ export function createVoxelCastle(level: number): THREE.Group {
   );
   innerRing.rotation.y = Math.PI / 4;
   innerRing.name = 'CastleSpireRingInner';
+  innerRing.userData.isSculptedDetail = true;
   spire.add(innerRing);
 
   castle.add(spire);

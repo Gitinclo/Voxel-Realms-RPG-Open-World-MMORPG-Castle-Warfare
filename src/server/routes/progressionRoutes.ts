@@ -26,6 +26,7 @@ import {
 } from '../../game/progressionSystem';
 import { INITIAL_HEROES, INITIAL_RESOURCE_NODES } from '../../game/initialData';
 import { createAuditEntry } from '../../game/serverAuth';
+import { evaluateVipSubscription, isCommanderExcludedFromRanked } from '../../game/vipSubscription';
 import { CRAFTING_RECIPES } from '../../game/cultivationDeepSystems';
 import {
   DAO_COMPANION_CANDIDATES,
@@ -645,6 +646,32 @@ export function registerProgressionRoutes(app: Express, ctx: ServerContext): voi
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
     if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
+
+    const commanderVip = ctx.store.vipSubscriptions?.[session.commanderId];
+    const vipEvaluation = commanderVip
+      ? evaluateVipSubscription(commanderVip, new Date().toISOString().slice(0, 10))
+      : null;
+    const rankedExclusion = isCommanderExcludedFromRanked({
+      isGodmodeActive: session.permissions.canUseGodmodeAndCheats,
+      vipEvaluation,
+    });
+    if (rankedExclusion.excluded) {
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'AUTHZ_DENIED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'denied',
+          detail: `Blocked ranked leaderboard sync for Sandbox GM / Creator Godmode commander ${session.commanderId}`,
+        })
+      );
+      res.status(403).json({
+        ok: false,
+        code: 'SANDBOX_GM_RANKED_EXCLUDED',
+        error: rankedExclusion.reason,
+      });
+      return;
+    }
 
     const validated = sanitizeLeaderboardSyncInput((req.body || {}) as Record<string, unknown>);
     if (!validated.ok) {

@@ -740,7 +740,7 @@ export function sanitizeAndValidateSyncPayload(params: {
     cultivationRealmIndex = realmCheck.value;
     if (realmCheck.clamped) sanitizedFields.push('cultivationRealmIndex');
 
-    const vipCheck = clampInteger(incomingBody.vipTier, vipTier, 0, 3);
+    const vipCheck = clampInteger(incomingBody.vipTier, vipTier, 0, 4);
     vipTier = vipCheck.value;
     if (vipCheck.clamped) sanitizedFields.push('vipTier');
 

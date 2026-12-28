@@ -43,6 +43,7 @@ import {
   evaluateCurioPriceAlerts,
 } from '../game/marketplaceSparklineD3';
 import { sound } from '../game/audio';
+import { FAIR_MONETIZATION_DISCLOSURES, auditMarketplaceCompliance } from '../game/shopCompliance';
 
 export interface BulkExchangeOffer {
   id: string;
@@ -521,6 +522,15 @@ export const MarketplaceModal: React.FC<MarketplaceModalProps> = ({
     [npcs, arbitrageExecutionCounts]
   );
 
+  const shopCompliance = useMemo(
+    () =>
+      auditMarketplaceCompliance({
+        bulkOfferIds: BULK_EXCHANGE_OFFERS.map((o) => o.id),
+        curioItemIds: CURIO_MARKET_ITEMS.map((c) => c.id),
+      }),
+    []
+  );
+
   // Compute Liquidity Score Matrix across Bulk Exchange, Caravan Barter, and Curio Market
   const liquidityRows = useMemo(
     () =>
@@ -804,6 +814,17 @@ export const MarketplaceModal: React.FC<MarketplaceModalProps> = ({
                 : 'Standard Imperial Escrow Active'}
             </span>
           </div>
+        </div>
+
+        {/* Fair-Shop & Cosmetic Compliance Strip */}
+        <div
+          data-testid="marketplace-fair-shop-disclosure"
+          className="px-6 py-1.5 bg-emerald-950/35 border-b border-emerald-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+        >
+          <span className="text-emerald-200">{FAIR_MONETIZATION_DISCLOSURES.marketplace}</span>
+          <span className="font-mono font-bold text-emerald-300">
+            {shopCompliance.summaryLabel}
+          </span>
         </div>
 
         {/* Segmented Filter Tabs */}

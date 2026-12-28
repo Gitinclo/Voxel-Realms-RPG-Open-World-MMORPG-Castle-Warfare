@@ -35,7 +35,7 @@
         },
         "vipRank": {
           "type": "integer",
-          "description": "Server-validated VIP rank tier (0 to 3)."
+          "description": "Server-validated VIP rank tier (0 to 4)."
         },
         "karmaValue": {
           "type": "integer",
@@ -286,7 +286,13 @@
         "activeTier": {
           "type": "string",
           "description": "Authoritative VIP tier identifier.",
-          "enum": ["free", "silver_vanguard", "golden_immortal", "celestial_sovereign"]
+          "enum": [
+            "free",
+            "silver_vanguard",
+            "golden_immortal",
+            "celestial_sovereign",
+            "gm_sovereign"
+          ]
         },
         "lifecycleStatus": {
           "type": "string",
@@ -304,7 +310,7 @@
         },
         "vipRank": {
           "type": "integer",
-          "description": "Numeric rank tier (0 to 3)."
+          "description": "Numeric rank tier (0 to 4)."
         },
         "updatedAt": {
           "type": "string",

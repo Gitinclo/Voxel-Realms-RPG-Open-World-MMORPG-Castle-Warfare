@@ -51,6 +51,7 @@ import {
   type HeroPityState,
 } from '../game/progressionSystem';
 import { sound } from '../game/audio';
+import { FAIR_MONETIZATION_DISCLOSURES, auditHeroSummonCompliance } from '../game/shopCompliance';
 
 interface HeroModalProps {
   heroes: Hero[];
@@ -332,6 +333,13 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 </div>
                 <div className="text-[10px] font-mono text-slate-400 leading-snug">
                   Rates: Common 45% · Rare 30% · Epic 15% · Legendary 7% · Mythic 2.5% · Divine 0.5%
+                </div>
+                <div
+                  data-testid="hero-fair-shop-disclosure"
+                  className="text-[10px] text-emerald-300/90 bg-emerald-950/30 border border-emerald-500/25 rounded-lg px-2 py-1 leading-snug"
+                >
+                  ✓ {auditHeroSummonCompliance().summaryLabel} ·{' '}
+                  {FAIR_MONETIZATION_DISCLOSURES.heroAltar}
                 </div>
                 {summonFeedback && (
                   <div className="text-[11px] font-mono text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 rounded-lg px-2.5 py-1.5">

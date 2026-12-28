@@ -7,7 +7,8 @@ import { GameResources } from '../types/game';
 
 export const VIP_SUBSCRIPTION_STORAGE_KEY = 'voxel_realms_vip_subscription_v1';
 
-export type VipTierId = 'free' | 'silver_vanguard' | 'golden_immortal' | 'celestial_sovereign';
+export type VipTierId =
+  'free' | 'silver_vanguard' | 'golden_immortal' | 'celestial_sovereign' | 'gm_sovereign';
 
 export type BillingCycle = 'monthly' | 'annual';
 
@@ -25,11 +26,11 @@ export interface VipDailyStipend {
 
 export interface VipTierConfig {
   id: VipTierId;
-  rank: number; // 0, 1, 2, 3
+  rank: number; // 0, 1, 2, 3, 4
   name: string;
   subtitle: string;
   badgeLabel: string;
-  accentColor: 'slate' | 'cyan' | 'amber' | 'purple';
+  accentColor: 'slate' | 'cyan' | 'amber' | 'purple' | 'rose';
   monthlyPriceUsd: string;
   annualPriceUsd: string;
   /** Integer minor-unit USD cents (zero floating-point drift) */
@@ -40,6 +41,8 @@ export interface VipTierConfig {
   instantActivationDiamonds: bigint;
   vipPointsPerDay: number;
   instantVipPoints: number;
+  isSandboxGmTier?: boolean;
+  excludedFromRankedPvpAndLeaderboards?: boolean;
   perks: {
     cultivationSpeedBonusPct: number;
     gatherSpeedBonusPct: number;
@@ -78,6 +81,7 @@ export interface VipSubscriptionEvaluation {
   tierConfig: VipTierConfig;
   lifecycleStatus: VipLifecycleStatus;
   isActiveSubscriber: boolean;
+  isSandboxGmActive: boolean;
   inGracePeriod: boolean;
   canClaimDailyStipend: boolean;
   vipLoyaltyLevel: number;
@@ -278,6 +282,55 @@ export const VIP_TIER_CONFIGS: Record<VipTierId, VipTierConfig> = {
       'Daily Stipend: 50,000 Diamonds, 120,000 Spirit Stones, 4 Veteran Scrolls & 500 Secluded Years',
     ],
   },
+  gm_sovereign: {
+    id: 'gm_sovereign',
+    rank: 4,
+    name: 'Grand GM Sandbox Pass',
+    subtitle: 'Optional $999/mo Sandbox Sovereign · Excluded from Ranked PvP & Leaderboards',
+    badgeLabel: 'VIP 4 · GM SANDBOX',
+    accentColor: 'rose',
+    monthlyPriceUsd: '$999.00',
+    annualPriceUsd: '$9,590.40',
+    monthlyPriceCents: 99_900,
+    annualPriceCents: 959_040,
+    monthlyDiamondCost: 2_500_000n,
+    annualDiamondCost: 24_000_000n,
+    instantActivationDiamonds: 1_000_000n,
+    vipPointsPerDay: 2_500,
+    instantVipPoints: 25_000,
+    isSandboxGmTier: true,
+    excludedFromRankedPvpAndLeaderboards: true,
+    perks: {
+      cultivationSpeedBonusPct: 400,
+      gatherSpeedBonusPct: 300,
+      combatMightBonusPct: 200,
+      rallyCapacityBonusPct: 100,
+      castleUpgradeDiscountPct: 50,
+      extraMarchQueues: 8,
+      instantTribulationShield: true,
+      customAuraCrown: true,
+    },
+    dailyStipend: {
+      diamonds: 250_000n,
+      spiritStones: 500_000n,
+      veteranScrolls: 10,
+      secludedYears: 2_000,
+      scriptureFragments: 200,
+      resources: {
+        wood: 50_000_000n,
+        steel: 45_000_000n,
+        copper: 40_000_000n,
+        grain: 60_000_000n,
+        oil: 30_000_000n,
+      },
+    },
+    featureHighlights: [
+      'Optional $999/mo Sandbox Covenant ($9,590.40/yr) — Zero impact on competitive integrity',
+      '+400% Four-Path Cultivation Speed, -50% Castle Upgrade Cost & 8 Extra March Queues',
+      'SANDBOX ISOLATED: Excluded from Ranked Global Leaderboards & Ranked PvP Arena Duels',
+      'Daily Sandbox Stipend: 250,000 Diamonds, 500,000 Spirit Stones & 10 Veteran Scrolls',
+    ],
+  },
 };
 
 export const VIP_TIER_LIST: VipTierConfig[] = [
@@ -285,6 +338,7 @@ export const VIP_TIER_LIST: VipTierConfig[] = [
   VIP_TIER_CONFIGS.silver_vanguard,
   VIP_TIER_CONFIGS.golden_immortal,
   VIP_TIER_CONFIGS.celestial_sovereign,
+  VIP_TIER_CONFIGS.gm_sovereign,
 ];
 
 export const INITIAL_VIP_SUBSCRIPTION_STATE: PersistedVipSubscriptionState = {
@@ -378,7 +432,8 @@ export function resolveVipLifecycleStatus(
   const hasValidPaidTier =
     state.activeTier === 'silver_vanguard' ||
     state.activeTier === 'golden_immortal' ||
-    state.activeTier === 'celestial_sovereign';
+    state.activeTier === 'celestial_sovereign' ||
+    state.activeTier === 'gm_sovereign';
 
   const hasValidRemainingDays =
     typeof state.expiresAtDaysRemaining === 'number' &&
@@ -421,6 +476,7 @@ export function evaluateVipSubscription(
 
   const effectiveTierId: VipTierId = isActiveSubscriber ? state.activeTier : 'free';
   const tierConfig = VIP_TIER_CONFIGS[effectiveTierId] || VIP_TIER_CONFIGS.free;
+  const isSandboxGmActive = isActiveSubscriber && Boolean(tierConfig.isSandboxGmTier);
 
   const canClaimDailyStipend = state.lastStipendClaimDateKey !== currentDateKey;
   const loyalty = calculateVipLoyaltyStatus(state.vipLoyaltyPoints);
@@ -438,6 +494,7 @@ export function evaluateVipSubscription(
     tierConfig,
     lifecycleStatus,
     isActiveSubscriber,
+    isSandboxGmActive,
     inGracePeriod,
     canClaimDailyStipend,
     vipLoyaltyLevel: loyalty.level,
@@ -449,6 +506,31 @@ export function evaluateVipSubscription(
     totalEffectiveCombatMultiplier,
     castleDiscountMultiplier,
   };
+}
+
+export function isCommanderExcludedFromRanked(params: {
+  isGodmodeActive?: boolean;
+  isRootAdmin?: boolean;
+  vipEvaluation?: VipSubscriptionEvaluation | null;
+}): { excluded: boolean; reason: string | null } {
+  if (params.isGodmodeActive || params.isRootAdmin) {
+    return {
+      excluded: true,
+      reason:
+        'Sandbox / Creator Godmode sessions are strictly isolated from Ranked PvP Arena duels and Global Leaderboards.',
+    };
+  }
+  if (
+    params.vipEvaluation?.isSandboxGmActive ||
+    params.vipEvaluation?.tierConfig.excludedFromRankedPvpAndLeaderboards
+  ) {
+    return {
+      excluded: true,
+      reason:
+        'Grand GM Sandbox Pass ($999/mo) is strictly isolated from Ranked PvP Arena duels and Global Leaderboards.',
+    };
+  }
+  return { excluded: false, reason: null };
 }
 
 /**
@@ -504,7 +586,7 @@ export function checkVipFeatureAccess(
       const maxAllowedQueues = tierConfig.perks.extraMarchQueues;
       const currentQueueCount = Math.max(0, context?.currentQueueCount ?? 0);
       const allowed = effectiveRank >= 1 && currentQueueCount < maxAllowedQueues;
-      const nextRank = Math.min(3, Math.max(1, effectiveRank + 1));
+      const nextRank = Math.min(4, Math.max(1, effectiveRank + 1));
       const requiredTier =
         VIP_TIER_LIST.find((t) => t.rank === nextRank) || VIP_TIER_CONFIGS.silver_vanguard;
 
@@ -557,7 +639,7 @@ export function checkVipFeatureAccess(
       const maxAllowedQueues = 1 + tierConfig.perks.extraMarchQueues;
       const activeGatherMarches = Math.max(0, context?.activeGatherMarches ?? 0);
       const allowed = activeGatherMarches < maxAllowedQueues;
-      const nextRank = Math.min(3, Math.max(1, effectiveRank + 1));
+      const nextRank = Math.min(4, Math.max(1, effectiveRank + 1));
       const requiredTier =
         VIP_TIER_LIST.find((t) => t.rank === nextRank) || VIP_TIER_CONFIGS.silver_vanguard;
 
@@ -569,7 +651,7 @@ export function checkVipFeatureAccess(
         requiredRank: nextRank,
         reason: allowed
           ? `Gathering march authorized (${activeGatherMarches + 1}/${maxAllowedQueues}).`
-          : `Reached ${tierConfig.badgeLabel} simultaneous gathering march limit (${maxAllowedQueues}). Upgrade VIP tier to dispatch up to 5 marches.`,
+          : `Reached ${tierConfig.badgeLabel} simultaneous gathering march limit (${maxAllowedQueues}). Upgrade VIP tier to dispatch up to 9 marches.`,
         maxAllowedQueues,
       };
     }

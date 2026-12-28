@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Compass,
   DownloadCloud,
@@ -88,6 +88,15 @@ export const Minimap: React.FC<MinimapProps> = ({
   const [isExpanded, setIsExpanded] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const handleChange = (e: MediaQueryListEvent) => {
+      setIsExpanded(!e.matches);
+    };
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
   const isNearEdge = Boolean(boundaryStatus?.isNearChunkEdge);
   const hudScale = getHudPlatformScale(targetPlatform);
 

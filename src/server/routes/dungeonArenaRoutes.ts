@@ -42,6 +42,7 @@ import {
   applyAuthoritativeEconomyTransaction,
 } from '../../game/economyLedger';
 import { createAuditEntry } from '../../game/serverAuth';
+import { evaluateVipSubscription, isCommanderExcludedFromRanked } from '../../game/vipSubscription';
 import type { WeatherType } from '../../game/weather';
 import type { ServerContext } from '../types';
 
@@ -340,6 +341,32 @@ export function registerDungeonArenaRoutes(app: Express, ctx: ServerContext): vo
     const session = ctx.requireAuthenticatedSession(req, res);
     if (!session) return;
     if (!ctx.requireChargeSafeUnlocked(req, res, session.commanderId)) return;
+
+    const commanderVip = ctx.store.vipSubscriptions?.[session.commanderId];
+    const vipEvaluation = commanderVip
+      ? evaluateVipSubscription(commanderVip, new Date().toISOString().slice(0, 10))
+      : null;
+    const rankedExclusion = isCommanderExcludedFromRanked({
+      isGodmodeActive: session.permissions.canUseGodmodeAndCheats,
+      vipEvaluation,
+    });
+    if (rankedExclusion.excluded) {
+      ctx.appendAuditEntry(
+        createAuditEntry({
+          eventType: 'AUTHZ_DENIED',
+          actorEmail: session.email,
+          actorRole: session.role,
+          outcome: 'denied',
+          detail: `Blocked ranked PvP Arena duel for Sandbox GM / Creator Godmode commander ${session.commanderId}`,
+        })
+      );
+      res.status(403).json({
+        ok: false,
+        code: 'SANDBOX_GM_RANKED_EXCLUDED',
+        error: rankedExclusion.reason,
+      });
+      return;
+    }
 
     const body = (req.body || {}) as {
       idempotencyKey?: unknown;

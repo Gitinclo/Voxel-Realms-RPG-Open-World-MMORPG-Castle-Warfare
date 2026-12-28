@@ -93,7 +93,7 @@ service cloud.firestore {
         data.cultivationRealmIndex <= 59 &&
         data.vipRank is int &&
         data.vipRank >= 0 &&
-        data.vipRank <= 3 &&
+        data.vipRank <= 4 &&
         data.karmaValue is int &&
         data.karmaValue >= -100000 &&
         data.karmaValue <= 100000 &&
@@ -249,7 +249,13 @@ service cloud.firestore {
         data.activeTier is string &&
         data.activeTier.size() >= 4 &&
         data.activeTier.size() <= 24 &&
-        data.activeTier in ['free', 'silver_vanguard', 'golden_immortal', 'celestial_sovereign'] &&
+        data.activeTier in [
+          'free',
+          'silver_vanguard',
+          'golden_immortal',
+          'celestial_sovereign',
+          'gm_sovereign'
+        ] &&
         data.lifecycleStatus is string &&
         data.lifecycleStatus.size() >= 4 &&
         data.lifecycleStatus.size() <= 16 &&
@@ -265,7 +271,7 @@ service cloud.firestore {
         ] &&
         data.vipRank is int &&
         data.vipRank >= 0 &&
-        data.vipRank <= 3 &&
+        data.vipRank <= 4 &&
         data.updatedAt is timestamp &&
         data.updatedAt == request.time;
     }

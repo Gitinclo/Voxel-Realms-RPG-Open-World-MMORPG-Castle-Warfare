@@ -7,6 +7,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -39,14 +40,22 @@ import { createSecretRealms3DVisualsRig } from '../game/secretRealms3DVisuals';
 import {
   GraphicsQualityPreset,
   applyCrossPlatformPipeline,
+  applyRealismPipelineFlags,
   createMonsterMesh,
   createNPCMesh,
   createPlayerMesh,
   createResourceNodeMesh,
+  createVolumetricCloudCanopy,
   createVoxelCastle,
   createVoxelTerrain,
+  updateVolumetricCloudCanopy,
   updateWorldShaderUniforms,
 } from '../game/proceduralWorld';
+import {
+  ALL_REALISM_STAGES_ON,
+  type RenderingPipelineFlags,
+  serializePipelineFlags,
+} from '../game/renderingPipeline10';
 import {
   TargetPlatform,
   computeAtmosphericSkyParams,
@@ -182,6 +191,7 @@ interface GameCanvasProps {
   targetPlatform?: TargetPlatform;
   hdPackMounted?: boolean;
   hdr10Preset?: Hdr10DisplayPreset;
+  renderingPipelineFlags?: RenderingPipelineFlags;
   liveMarchingCohorts?: readonly LiveMarchingCohortVisual[];
   onSelectMonster: (monster: MonsterTarget) => void;
   onSelectResourceNode: (node: ResourceNode) => void;
@@ -240,6 +250,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   targetPlatform = 'pc_console',
   hdPackMounted = false,
   hdr10Preset = 'hdr10_1000',
+  renderingPipelineFlags = ALL_REALISM_STAGES_ON,
   liveMarchingCohorts = [],
   onSelectMonster,
   onSelectResourceNode,
@@ -295,6 +306,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     targetPlatform,
     hdPackMounted,
     hdr10Preset,
+    renderingPipelineFlags,
     liveMarchingCohorts,
     onSelectMonster,
     onSelectResourceNode,
@@ -349,6 +361,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       targetPlatform,
       hdPackMounted,
       hdr10Preset,
+      renderingPipelineFlags,
       liveMarchingCohorts,
       onSelectMonster,
       onSelectResourceNode,
@@ -401,6 +414,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     targetPlatform,
     hdPackMounted,
     hdr10Preset,
+    renderingPipelineFlags,
     liveMarchingCohorts,
     onSelectMonster,
     onSelectResourceNode,
@@ -518,7 +532,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // Procedural RoomEnvironment for realistic PBR reflections & clearcoat highlights
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envMapTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envMapTexture;
     pmrem.dispose();
 
     // 3-Point Studio & Atmospheric Lighting Rig
@@ -597,33 +612,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     moonGroup.add(moonMesh, moonHalo);
     scene.add(moonGroup);
 
-    // Drifting High-Altitude Voxel Cloud Layer
-    const cloudGroup = new THREE.Group();
-    cloudGroup.name = 'VolumetricVoxelClouds';
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.95,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.82,
-    });
-    for (let c = 0; c < 14; c++) {
-      const cluster = new THREE.Group();
-      const puffs = 3 + (c % 3);
-      for (let p = 0; p < puffs; p++) {
-        const puff = new THREE.Mesh(
-          new THREE.BoxGeometry(5 + (p % 2) * 3, 1.8 + (p % 2) * 0.6, 4.2 + p * 1.2),
-          cloudMat
-        );
-        puff.position.set((p - 1) * 2.6, (p % 2) * 0.5, ((p * 3) % 2) * 1.2);
-        cluster.add(puff);
-      }
-      const angle = (c / 14) * Math.PI * 2;
-      const dist = 34 + (c % 4) * 16;
-      cluster.position.set(Math.cos(angle) * dist, 32 + (c % 3) * 4, Math.sin(angle) * dist);
-      cloudGroup.add(cluster);
-    }
-    scene.add(cloudGroup);
+    // Layered FBM Volumetric Cloud Canopy with Solar Silver-Lining Scattering
+    const volumetricClouds = createVolumetricCloudCanopy();
+    scene.add(volumetricClouds.group);
 
     // Starfield for night sky
     const starsGeo = new THREE.BufferGeometry();
@@ -713,6 +704,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Add Voxel Terrain + Dynamic Open-World Chunk Streaming Manager (seamless traversal beyond spawn)
     const terrain = createVoxelTerrain();
     scene.add(terrain);
+
+    const waterPlaneMesh = terrain.getObjectByName('VoxelWaterPlane') as THREE.Mesh | undefined;
+    let waterReflector: Reflector | null = null;
+    if (!isSoftwareGl) {
+      const reflectorGeo = new THREE.PlaneGeometry(160, 160);
+      waterReflector = new Reflector(reflectorGeo, {
+        clipBias: 0.003,
+        textureWidth: Math.min(512, Math.max(256, Math.floor(width / 2))),
+        textureHeight: Math.min(512, Math.max(256, Math.floor(height / 2))),
+        color: 0x3b6884,
+      });
+      waterReflector.rotation.x = -Math.PI / 2;
+      waterReflector.position.y = -2.12;
+      waterReflector.name = 'VoxelWaterReflector';
+      waterReflector.userData.skipRealismMutation = true;
+      scene.add(waterReflector);
+    }
 
     const chunkStreamer = new OpenWorldChunkStreamingManager({
       chunkSizeMeters: 256,
@@ -1209,10 +1217,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     dom.addEventListener('pointerdown', onPointerDown);
 
     // Resize Handler + ResizeObserver for iframe container layout shifts
+    let lastResizeW = width;
+    let lastResizeH = height;
     const onResize = () => {
       if (!container) return;
       const w = Math.max(container.clientWidth || window.innerWidth || 1280, 320);
       const h = Math.max(container.clientHeight || window.innerHeight || 720, 240);
+      if (w === lastResizeW && h === lastResizeH) return;
+      lastResizeW = w;
+      lastResizeH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -1224,6 +1237,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       if (colorGradePass) {
         colorGradePass.uniforms['uResolution'].value.set(w, h);
+      }
+      wasPausedLastTick = false;
+      if (!isContextLost) {
+        if (
+          !isSoftwareGl &&
+          composer &&
+          getPostProcessProfile(propsRef.current.graphicsQuality || 'ultra').enableComposer
+        ) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
       }
     };
     window.addEventListener('resize', onResize);
@@ -1252,6 +1277,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }
 
     let lastPipelineSignature = '';
+    let lastRealismSignature = '';
+    let renderedFrameCount = 0;
     let lastHandledTeleportSeq = 0;
     let lastHandledCombatVfxSeq = 0;
     let teleportFlashTimer = 0;
@@ -1259,29 +1286,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let hitstopTimer = 0;
     let lastSprintReported = false;
     let domainVisualScale = 1;
+    let pausePollId: ReturnType<typeof setTimeout> | null = null;
+    let wasPausedLastTick = false;
 
     const tick = () => {
+      pausePollId = null;
       const now = performance.now();
       const rawDt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      // Pause freezes simulation smoothly while keeping rendered frame live
+      // Pause freezes simulation smoothly and halts continuous WebGL draws until resumed
       if (propsRef.current.isPaused) {
-        if (
-          !isSoftwareGl &&
-          composer &&
-          getPostProcessProfile(propsRef.current.graphicsQuality || 'ultra').enableComposer
-        ) {
-          composer.render();
-        } else {
-          renderer.render(scene, camera);
+        if (!wasPausedLastTick && !isContextLost) {
+          if (
+            !isSoftwareGl &&
+            composer &&
+            getPostProcessProfile(propsRef.current.graphicsQuality || 'ultra').enableComposer
+          ) {
+            composer.render();
+          } else {
+            renderer.render(scene, camera);
+          }
         }
-        if (isSoftwareGl) {
-          afterDraw(tick);
-        } else {
-          animId = requestAnimationFrame(tick);
-        }
+        wasPausedLastTick = true;
+        pausePollId = setTimeout(tick, 250);
         return;
+      }
+      if (wasPausedLastTick) {
+        wasPausedLastTick = false;
+        lastTime = performance.now();
       }
 
       if (hitstopTimer > 0) {
@@ -1297,9 +1330,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const wetness = computeSurfaceWetnessParams(activeWeather);
       const lightingStrategy = computeLightingStrategy(platform, quality);
 
+      const realismFlags = propsRef.current.renderingPipelineFlags ?? ALL_REALISM_STAGES_ON;
+      const realismSig = serializePipelineFlags(realismFlags);
+
       // Sync Cross-Platform Pipeline (Procedural CanvasTexture Resizing, LOD Bias, InstancedMesh Count, Small-Prop Shadow Culling, Uber Shader Uniforms & Material Channels)
       const pipelineSig = `${platform}_${quality}_${hdPack}`;
-      if (pipelineSig !== lastPipelineSignature) {
+      const pipelineChanged = pipelineSig !== lastPipelineSignature;
+      if (pipelineChanged) {
         lastPipelineSignature = pipelineSig;
         const texOverride = computeMasterTextureImportOverride(platform, quality, hdPack);
         const meshBudget = computeMeshAndTextureBudget(quality);
@@ -1325,7 +1362,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           useSubsurface: uberKeywords.USE_SUBSURFACE_SCATTERING,
         });
 
-        sunLight.castShadow = !isSoftwareGl && lightingStrategy.enableDynamicSoftShadows;
+        renderer.setPixelRatio(
+          isSoftwareGl
+            ? 1
+            : platform === 'mobile' && !hdPack
+              ? 1
+              : Math.min(window.devicePixelRatio, quality === 'ultra' ? 2 : 1.5)
+        );
+      }
+
+      if (pipelineChanged || realismSig !== lastRealismSignature) {
+        lastRealismSignature = realismSig;
+        applyRealismPipelineFlags(scene, realismFlags);
+
+        volumetricClouds.group.visible = realismFlags.volumetric_clouds;
+        sunLight.castShadow =
+          !isSoftwareGl && lightingStrategy.enableDynamicSoftShadows && realismFlags.shadow_map;
         if (
           !isSoftwareGl &&
           sunLight.castShadow &&
@@ -1335,14 +1387,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           sunLight.shadow.map?.dispose();
           sunLight.shadow.map = null;
         }
-        renderer.setPixelRatio(
-          isSoftwareGl
-            ? 1
-            : platform === 'mobile' && !hdPack
-              ? 1
-              : Math.min(window.devicePixelRatio, quality === 'ultra' ? 2 : 1.5)
-        );
-        rimLight.visible = lightingStrategy.enableRealtimeGI;
+        scene.environment = realismFlags.global_illumination ? envMapTexture : null;
+        rimLight.visible = lightingStrategy.enableRealtimeGI && realismFlags.global_illumination;
+
+        if (waterReflector) {
+          waterReflector.visible = realismFlags.screen_space_reflections;
+        }
+        if (waterPlaneMesh && waterPlaneMesh.material instanceof THREE.MeshPhysicalMaterial) {
+          waterPlaneMesh.material.opacity =
+            !isSoftwareGl && realismFlags.screen_space_reflections
+              ? 0.62
+              : realismFlags.pbr
+                ? 0.92
+                : 1.0;
+        }
+
+        renderer.toneMapping = realismFlags.bloom
+          ? THREE.ACESFilmicToneMapping
+          : THREE.NoToneMapping;
+        if (bloomPass) {
+          bloomPass.enabled = realismFlags.bloom;
+        }
+        if (colorGradePass) {
+          colorGradePass.enabled = realismFlags.bloom;
+        }
       }
 
       // Update GLSL foliage wind, Gerstner water waves & GTA V wet-surface PBR reflections
@@ -1354,7 +1422,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         wetness.stoneClearcoat,
         wetness.waterWaveHeight,
         wetness.windSwayStrength,
-        postProfile.rimLightShaderStrength
+        postProfile.rimLightShaderStrength,
+        realismFlags.pbr,
+        realismFlags.screen_space_reflections
       );
 
       // Rebuild Castle if castleLevel changed (dispose previous GPU buffers cleanly)
@@ -1368,6 +1438,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         castleAnimRefs = resolveCastleAnimRefs(castleMesh);
         buildSceneBVHTrees(castleMesh);
         scene.add(castleMesh);
+        lastRealismSignature = '';
       }
 
       // 1. Calculate Physical Atmospheric Sky Scattering & Lighting (GTA V / Genshin Impact)
@@ -1410,7 +1481,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             : 0.0;
 
       const atmosLerp = Math.min(1, dt * 3.4);
-      renderer.toneMappingExposure = skyParams.exposure * hdrExposureMult;
+      renderer.toneMappingExposure = realismFlags.bloom
+        ? skyParams.exposure * hdrExposureMult
+        : 1.0;
       sunLight.intensity += (skyParams.sunLightIntensity - sunLight.intensity) * atmosLerp;
       targetSunColor.setHex(skyParams.sunLightHex);
       sunLight.color.lerp(targetSunColor, atmosLerp);
@@ -1418,9 +1491,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       targetHemiGroundColor.setHex(skyParams.hemiGroundHex);
       hemiLight.color.lerp(targetHemiSkyColor, atmosLerp);
       hemiLight.groundColor.lerp(targetHemiGroundColor, atmosLerp);
-      const targetHemiIntensity = lightingStrategy.enableRealtimeGI
+      const giBaseHemi = lightingStrategy.enableRealtimeGI
         ? skyParams.hemiIntensity
         : skyParams.hemiIntensity * 1.18;
+      const targetHemiIntensity = realismFlags.global_illumination ? giBaseHemi : 0.42;
       hemiLight.intensity += (targetHemiIntensity - hemiLight.intensity) * atmosLerp;
       rimLight.color.setHex(skyParams.rimLightHex);
       rimLight.intensity = skyParams.rimLightIntensity;
@@ -1506,17 +1580,39 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Animate Drifting Volumetric Clouds & Ambient Spirit Fireflies
-      cloudGroup.rotation.y += dt * 0.012;
-      const ffArr = fireflyGeo.attributes.position.array as Float32Array;
-      for (let i = 0; i < fireflyCount * 3; i += 3) {
-        ffArr[i + 1] += Math.sin(now * 0.002 + i) * 0.008;
-        ffArr[i] += Math.cos(now * 0.0015 + i) * 0.006;
+      // Animate Volumetric FBM Clouds & Ambient Spirit Fireflies
+      if (realismFlags.volumetric_clouds) {
+        const cloudOvercast =
+          activeWeather === 'storm'
+            ? 0.92
+            : activeWeather === 'rain'
+              ? 0.72
+              : activeWeather === 'snow'
+                ? 0.65
+                : 0.25;
+        const cloudDayFactor = Math.max(0, Math.min(1, (sunY + 12) / 36));
+        updateVolumetricCloudCanopy(
+          volumetricClouds,
+          now * 0.001,
+          skySunVec,
+          cloudOvercast,
+          cloudDayFactor,
+          skyParams.sunLightHex
+        );
       }
-      fireflyGeo.attributes.position.needsUpdate = true;
+
+      fireflyParticles.visible = realismFlags.particle_system;
+      if (realismFlags.particle_system) {
+        const ffArr = fireflyGeo.attributes.position.array as Float32Array;
+        for (let i = 0; i < fireflyCount * 3; i += 3) {
+          ffArr[i + 1] += Math.sin(now * 0.002 + i) * 0.008;
+          ffArr[i] += Math.cos(now * 0.0015 + i) * 0.006;
+        }
+        fireflyGeo.attributes.position.needsUpdate = true;
+      }
 
       // Animate Crystal Water Ripples & Teleport Waypoint Crystals
-      const waterPlane = terrain.getObjectByName('VoxelWaterPlane') as THREE.Mesh | undefined;
+      const waterPlane = waterPlaneMesh;
       if (waterPlane) {
         waterPlane.position.y = -2.05 + Math.sin(now * 0.002) * 0.06;
       }
@@ -1535,7 +1631,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Weather Particle Systems & Atmospheric Effects
-      if (activeWeather === 'rain') {
+      if (!realismFlags.particle_system) {
+        rainParticles.visible = false;
+        snowParticles.visible = false;
+        lightningLight.intensity = 0;
+      } else if (activeWeather === 'rain') {
         rainParticles.visible = true;
         snowParticles.visible = false;
         lightningLight.intensity = 0;
@@ -2066,6 +2166,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else {
           renderer.render(scene, camera);
         }
+        renderedFrameCount += 1;
+        container.dataset.realismApplied = realismSig;
+        container.dataset.renderFrame = String(renderedFrameCount);
       }
 
       if (isSoftwareGl) {
@@ -2078,6 +2181,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     tick();
 
     return () => {
+      if (pausePollId !== null) {
+        clearTimeout(pausePollId);
+        pausePollId = null;
+      }
       if (isSoftwareGl) {
         clearTimeout(animId);
       } else {
@@ -2110,16 +2217,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       dungeonArenaRig.dispose();
       secretRealmsRig.dispose();
       combatVfxRig.dispose();
+      if (waterReflector) {
+        waterReflector.dispose();
+      }
       if (composer) {
         composer.dispose();
       }
       chunkStreamer.disposeAll();
       disposeSceneBVHTrees(scene);
       disposeObject3DResources(scene);
-      if (scene.environment) {
-        scene.environment.dispose();
-        scene.environment = null;
-      }
+      envMapTexture.dispose();
+      scene.environment = null;
       renderer.dispose();
       container.replaceChildren();
     };

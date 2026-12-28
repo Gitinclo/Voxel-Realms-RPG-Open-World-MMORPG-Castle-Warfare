@@ -19,6 +19,8 @@ interface LeaderboardModalProps {
   playerCastleLevel: number;
   globalSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncedAtIso?: string | null;
+  isSandboxGmExcluded?: boolean;
+  rankedExclusionReason?: string | null;
   onRefreshLeaderboard?: () => void;
   onSyncPlayerRank?: () => void;
   onClose: () => void;
@@ -31,6 +33,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   playerCastleLevel,
   globalSyncStatus = 'idle',
   lastSyncedAtIso = null,
+  isSandboxGmExcluded = false,
+  rankedExclusionReason = null,
   onRefreshLeaderboard,
   onSyncPlayerRank,
   onClose,
@@ -135,15 +139,34 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                   sound.playUpgradeFanfare();
                   onSyncPlayerRank();
                 }}
-                disabled={globalSyncStatus === 'syncing'}
-                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                disabled={globalSyncStatus === 'syncing' || isSandboxGmExcluded}
+                title={
+                  isSandboxGmExcluded
+                    ? rankedExclusionReason || 'Disabled in Sandbox GM / Godmode'
+                    : 'Publish global rank'
+                }
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <UploadCloud className="w-3.5 h-3.5" />
-                {globalSyncStatus === 'syncing' ? 'Syncing...' : 'Sync Global Rank'}
+                {isSandboxGmExcluded
+                  ? 'Sandbox Isolated'
+                  : globalSyncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : 'Sync Global Rank'}
               </button>
             )}
           </div>
         </div>
+
+        {isSandboxGmExcluded && (
+          <div
+            data-testid="leaderboard-sandbox-exclusion-banner"
+            className="px-4 sm:px-6 py-2.5 bg-rose-950/80 border-b border-rose-500/40 text-xs text-rose-100 font-medium"
+          >
+            {rankedExclusionReason ||
+              'Sandbox GM / Creator Godmode sessions are excluded from Ranked Global Leaderboards.'}
+          </div>
+        )}
 
         {/* Filter Tabs */}
         <div className="flex border-b border-slate-800 bg-slate-950/60 px-4 sm:px-6 gap-2 pt-2 overflow-x-auto scrollbar-none">

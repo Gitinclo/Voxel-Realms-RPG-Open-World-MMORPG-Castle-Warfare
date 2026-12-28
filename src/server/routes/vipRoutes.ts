@@ -38,6 +38,7 @@ const VALID_VIP_TIERS = new Set<VipTierId>([
   'silver_vanguard',
   'golden_immortal',
   'celestial_sovereign',
+  'gm_sovereign',
 ]);
 
 const VALID_BILLING_CYCLES = new Set<BillingCycle>(['monthly', 'annual']);
@@ -129,6 +130,10 @@ function serializeVipResponse(state: PersistedVipSubscriptionState, dateKey: str
     effectiveTier: evaluation.tierConfig.id,
     effectiveRank: evaluation.tierConfig.rank,
     isActiveSubscriber: evaluation.isActiveSubscriber,
+    isSandboxGmActive: evaluation.isSandboxGmActive,
+    excludedFromRankedPvpAndLeaderboards: Boolean(
+      evaluation.tierConfig.excludedFromRankedPvpAndLeaderboards
+    ),
     inGracePeriod: evaluation.inGracePeriod,
     canClaimDailyStipend: evaluation.canClaimDailyStipend,
     vipLoyaltyLevel: evaluation.vipLoyaltyLevel,

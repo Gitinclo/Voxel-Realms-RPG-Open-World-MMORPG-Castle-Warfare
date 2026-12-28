@@ -311,7 +311,7 @@ test('sanitizeAndValidateSyncPayload blocks stat spoofing by non-staff and binds
       defaultClusterId: 'us-east-solara-1',
     });
     assert.equal(clampedGm.snapshot.castleLevel, 100);
-    assert.equal(clampedGm.snapshot.vipTier, 3);
+    assert.equal(clampedGm.snapshot.vipTier, 4);
     assert.equal(clampedGm.snapshot.garrisonTroopsWire, MAX_CASTLE_TROOP_CAPACITY.toString());
   }
 });
